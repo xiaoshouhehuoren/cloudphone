@@ -91,6 +91,12 @@ int V4L2Camera::connect() {
     return connection_->status();
   }
 
+  {
+    std::lock_guard<std::mutex> lock(in_flight_lock_);
+    in_flight_buffer_count_ = 0;
+    tear_down_ = false;
+  }
+
   // TODO(b/29185945): confirm this is a supported device.
   // This is checked by the HAL, but the device at |device_|'s path may
   // not be the same one that was there when the HAL was loaded.
@@ -106,6 +112,14 @@ int V4L2Camera::connect() {
 void V4L2Camera::disconnect() {
   HAL_LOG_ENTER();
 
+  {
+    // Keep the dequeue worker parked on buffers_in_flight_ while the device is
+    // closed. Leaving tear_down_ = true after flushBuffers() caused the worker
+    // to skip wait() and busy-spin at 100% CPU per camera on -EAGAIN forever.
+    std::lock_guard<std::mutex> lock(in_flight_lock_);
+    in_flight_buffer_count_ = 0;
+    tear_down_ = false;
+  }
   connection_.reset();
 
   // TODO(b/29158098): Inform service of any flashes that are available again
@@ -317,6 +331,12 @@ bool V4L2Camera::dequeueRequestBuffers() {
     // EAGAIN just means nothing to dequeue right now.
     // Wait until something is available before looping again.
     std::unique_lock<std::mutex> lock(in_flight_lock_);
+    if (in_flight_buffer_count_ == 0 && tear_down_) {
+      // flushBuffers() has already turned off the stream; reset tear_down_ so
+      // this worker parks quietly until the next capture request is enqueued
+      // instead of spinning at 100% CPU while the camera is idle/closed.
+      tear_down_ = false;
+    }
     while (in_flight_buffer_count_ == 0 && !tear_down_) {
       buffers_in_flight_.wait(lock);
     }

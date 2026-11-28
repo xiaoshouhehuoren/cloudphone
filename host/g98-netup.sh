@@ -28,3 +28,25 @@ sleep 1
 echo "$C direct pid=$PID"
 nsenter -t "$PID" -n iptables -t nat -S OUTPUT | grep -c REDIRECT || true
 nsenter -t "$PID" -n ss -lun 2>/dev/null | grep ':53 ' || echo "dns relay not listening"
+
+# 4) prune orphan netns_dns processes left behind by recreated containers
+python3 - <<'PY' 2>/dev/null || true
+import os, signal, subprocess
+live = set()
+for cid in subprocess.check_output(["docker", "ps", "-q"]).decode().split():
+    pid = subprocess.check_output(["docker", "inspect", "-f", "{{.State.Pid}}", cid]).decode().strip()
+    if pid and pid != "0":
+        try:
+            live.add(os.readlink(f"/proc/{pid}/ns/net"))
+        except Exception:
+            pass
+for d in os.listdir("/proc"):
+    if not d.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{d}/cmdline", "rb").read().decode("utf-8", "replace")
+        if "netns_dns.py" in cmd and os.readlink(f"/proc/{d}/ns/net") not in live:
+            os.kill(int(d), signal.SIGTERM)
+    except Exception:
+        pass
+PY
