@@ -236,24 +236,28 @@ def rotate_filters(rot):
     return []
 
 
-def jpeg_vf(mirror=False, rotate=0, ystretch=None):
-    # 尺寸无关：手机推来的 JPEG 可能是任意分辨率，先旋转/镜像再 standard fit。
+def jpeg_vf(mirror=False, rotate=0, ystretch=None, fit="contain"):
+    # 尺寸无关：手机推来的帧可能是任意分辨率，先旋转/镜像再按 fit 适配。
     parts = rotate_filters(rotate)
     if mirror:
         parts.append("hflip")
     ys = ystretch_filter(YSTRETCH if ystretch is None else float(ystretch))
     if ys:
         parts.append(ys)
-    parts.append("scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H))
-    parts.append("pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black" % (W, H))
+    if fit == "cover":
+        parts.append("scale=%d:%d:force_original_aspect_ratio=increase" % (W, H))
+        parts.append("crop=%d:%d:(iw-%d)/2:(ih-%d)/2" % (W, H, W, H))
+    else:
+        parts.append("scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H))
+        parts.append("pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black" % (W, H))
     parts.append("format=yuv420p")
     return ",".join(parts)
 
 
-def jpeg_one_cmd(path, mirror=False, rotate=0, ystretch=None):
+def jpeg_one_cmd(path, mirror=False, rotate=0, ystretch=None, fit="contain"):
     """Decode ONE JPEG file into one YU12 frame (about 44 ms per frame)."""
     return [FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "mjpeg",
-            "-i", path, "-vf", jpeg_vf(mirror, rotate, ystretch), "-f", "rawvideo",
+            "-i", path, "-vf", jpeg_vf(mirror, rotate, ystretch, fit=fit), "-f", "rawvideo",
             "-pix_fmt", "yuv420p", "-"]
 
 
@@ -670,13 +674,14 @@ class Reader(threading.Thread):
 class JpegDecoder(threading.Thread):
     """Decode pushed JPEG frames into YU12 frames, one ffmpeg per frame."""
 
-    def __init__(self, node, on_frame, mirror=False, rotate=0, ystretch=None):
+    def __init__(self, node, on_frame, mirror=False, rotate=0, ystretch=None, fit="contain"):
         super().__init__(daemon=True)
         self.node = node
         self.on_frame = on_frame
         self.mirror = bool(mirror)
         self.rotate = int(rotate or 0) % 360
         self.ystretch = ystretch
+        self.fit = fit or "contain"
         self.q = queue.Queue(maxsize=1)
         self.stop = threading.Event()
         self.frames = 0
@@ -712,7 +717,7 @@ class JpegDecoder(threading.Thread):
             try:
                 with open(self.tmp, "wb") as fh:
                     fh.write(data)
-                res = subprocess.run(jpeg_one_cmd(self.tmp, self.mirror, self.rotate, self.ystretch),
+                res = subprocess.run(jpeg_one_cmd(self.tmp, self.mirror, self.rotate, self.ystretch, fit=self.fit),
                                      capture_output=True, timeout=5)
                 if len(res.stdout) == FRAME_SIZE:
                     self.frames += 1
@@ -730,6 +735,89 @@ class JpegDecoder(threading.Thread):
             os.unlink(self.tmp)
         except OSError:
             pass
+
+
+class PipeDecoder(threading.Thread):
+    """Decode a continuous browser MediaRecorder stream (matroska/webm or fMP4)
+    pushed over WebSocket into raw YU12 frames without per-frame fork overhead."""
+
+    def __init__(self, node, on_frame, fmt="matroska", mirror=False, rotate=0, ystretch=None, fit="cover"):
+        super().__init__(daemon=True)
+        self.node = node
+        self.on_frame = on_frame
+        self.fmt = "mp4" if str(fmt).lower() in ("mp4", "fmp4") else "matroska"
+        self.mirror = bool(mirror)
+        self.rotate = int(rotate or 0) % 360
+        self.ystretch = ystretch
+        self.fit = fit or "cover"
+        self.stop = threading.Event()
+        self.frames = 0
+        self.dropped = 0
+        self.errors = 0
+        self.restarts = 0
+        self.proc = None
+        self._wlock = threading.Lock()
+        self._spawn()
+
+    def _spawn(self):
+        vf = jpeg_vf(self.mirror, self.rotate, self.ystretch, fit=self.fit)
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error",
+               "-probesize", "16384", "-analyzeduration", "50000"]
+        if self.fmt == "matroska":
+            cmd += ["-fflags", "+nobuffer", "-flags", "low_delay"]
+        cmd += ["-f", self.fmt, "-i", "-", "-vf", vf,
+                "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, bufsize=0)
+
+    def push(self, data):
+        if self.stop.is_set() or not data:
+            return False
+        with self._wlock:
+            p = self.proc
+            if p is None or p.poll() is not None or p.stdin is None:
+                return False
+            try:
+                p.stdin.write(data)
+                p.stdin.flush()
+                return True
+            except Exception:
+                self.errors += 1
+                return False
+
+    def run(self):
+        p = self.proc
+        if p is None or p.stdout is None:
+            return
+        buf = bytearray()
+        try:
+            while not self.stop.is_set():
+                chunk = p.stdout.read(FRAME_SIZE - len(buf))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) == FRAME_SIZE:
+                    self.frames += 1
+                    self.on_frame(bytes(buf))
+                    buf.clear()
+        except Exception as exc:  # noqa: BLE001
+            self.errors += 1
+            print("camd: pipe decode %s failed: %s" % (self.node, exc), flush=True)
+        finally:
+            try:
+                if p.stdin:
+                    p.stdin.close()
+            except Exception:
+                pass
+            if p.poll() is None:
+                try:
+                    p.terminate()
+                    p.wait(timeout=2)
+                except Exception:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
 
 
 class NodeRouter:
@@ -924,7 +1012,15 @@ class NodeRouter:
         with self.lock:
             self.static = None
         if kind == "jpeg":
-            dec = JpegDecoder(self.node, self._on_frame, self.mirror, self.rotate, self.ystretch)
+            dec = JpegDecoder(self.node, self._on_frame, self.mirror, self.rotate, self.ystretch, fit=self.fit)
+            with self.lock:
+                self.reader, self.decoder = None, dec
+            dec.start()
+            return dec
+        if kind == "pipe":
+            fmt = "mp4" if str(arg or "").lower() in ("mp4", "fmp4", "pipe:mp4") else "matroska"
+            dec = PipeDecoder(self.node, self._on_frame, fmt=fmt, mirror=self.mirror,
+                              rotate=self.rotate, ystretch=self.ystretch, fit=self.fit)
             with self.lock:
                 self.reader, self.decoder = None, dec
             dec.start()
@@ -955,7 +1051,7 @@ class NodeRouter:
                 "written": self.written,
                 "errors": self.errors,
                 "since": self.since,
-                "live_clean": bool(LIVE_CLEAN and self.kind in ("rtsp", "jpeg")),
+                "live_clean": bool(LIVE_CLEAN and self.kind in ("rtsp", "jpeg", "pipe")),
                 "source_frames": (self.decoder or self.reader).frames
                                  if (self.decoder or self.reader) else 0,
                 "source_restarts": (self.decoder or self.reader).restarts
@@ -997,6 +1093,7 @@ def set_keepf(node, val):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     routers = {}
 
     def log_message(self, *args):  # silence
@@ -1062,6 +1159,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if kind == "jpeg" and arg and not str(arg).startswith("webcam"):
             self._send({"error": "bad jpeg tag"}, 400)
+            return
+        if kind == "pipe" and arg and str(arg).lower() not in ("matroska", "webm", "mp4", "fmp4", "pipe", "pipe:mp4", "pipe:matroska"):
+            self._send({"error": "bad pipe format"}, 400)
             return
         try:
             router.set_source(kind, arg, fit=body.get("fit"),

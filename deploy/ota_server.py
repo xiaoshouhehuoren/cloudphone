@@ -12,6 +12,7 @@ import hmac
 import http.client
 import os
 import re
+import socket
 import sys
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +38,7 @@ PORTAL_DENY = ('/api/cam/file', '/api/cam/files', '/api/cam/qr')
 PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key', '/api/text',
                     '/api/longpress', '/api/touch', '/api/snapshot',
                     '/api/cam/state', '/api/sensors/live', '/api/rtc/stop')
+PORTAL_WS_ALLOW = ('/ws/screen', '/ws/cam_push', '/ws/input', '/ws/sensor')
 REMOTE_LOCK = threading.Lock()
 
 
@@ -114,6 +116,9 @@ class OtaHandler(SimpleHTTPRequestHandler):
             self._remote_api(path)
             return False
         if self._portal_session():
+            if path in PORTAL_WS_ALLOW and (self.headers.get('Upgrade') or '').lower() == 'websocket':
+                self._ws_proxy(path + qs, PORTAL_HOST, inject_cookie=True)
+                return False
             if path == '/cam' or path.startswith('/stream/') or path in PORTAL_API_EXACT \
                     or (path.startswith('/api/cam/') and not path.startswith(PORTAL_DENY)):
                 self._proxy(path + qs, PORTAL_HOST, inject_cookie=True)
@@ -306,6 +311,90 @@ class OtaHandler(SimpleHTTPRequestHandler):
                 conn.close()
             except Exception:
                 pass
+
+    def _ws_proxy(self, target, upstream, inject_cookie=False):
+        key = (self.headers.get('Sec-WebSocket-Key') or '').strip()
+        if not key:
+            return self._send_plain(400, 'websocket key required')
+        try:
+            up = socket.create_connection(upstream, timeout=15)
+        except OSError:
+            return self._send_plain(502, 'portal ws upstream unavailable')
+        try:
+            ver = (self.headers.get('Sec-WebSocket-Version') or '13').strip()
+            lines = [
+                'GET %s HTTP/1.1' % target,
+                'Host: %s:%d' % upstream,
+                'Upgrade: websocket',
+                'Connection: Upgrade',
+                'Sec-WebSocket-Key: %s' % key,
+                'Sec-WebSocket-Version: %s' % ver,
+            ]
+            proto = (self.headers.get('Sec-WebSocket-Protocol') or '').strip()
+            if proto:
+                lines.append('Sec-WebSocket-Protocol: %s' % proto)
+            if inject_cookie:
+                tok = _dash_token()
+                if tok:
+                    lines.append('Cookie: g98k=' + tok)
+            up.sendall(('\r\n'.join(lines) + '\r\n\r\n').encode('ascii', 'ignore'))
+            buf = b''
+            while b'\r\n\r\n' not in buf and len(buf) < 16384:
+                chunk = up.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            head, sep, rest = buf.partition(b'\r\n\r\n')
+            first = head.split(b'\r\n', 1)[0] if head else b''
+            if not sep or b' 101' not in first:
+                try:
+                    up.close()
+                except Exception:
+                    pass
+                return self._send_plain(502, 'portal ws upstream refused')
+            down = self.connection
+            down.sendall(head + b'\r\n\r\n')
+            if rest:
+                down.sendall(rest)
+        except Exception:
+            try:
+                up.close()
+            except Exception:
+                pass
+            return
+        self.close_connection = True
+        try:
+            down.settimeout(None)
+            up.settimeout(None)
+            down.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+
+        def pump(src, dst):
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except Exception:
+                pass
+            finally:
+                for sock in (src, dst):
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except Exception:
+                        pass
+
+        t = threading.Thread(target=pump, args=(down, up), daemon=True)
+        t.start()
+        pump(up, down)
+        t.join(timeout=5)
+        try:
+            up.close()
+        except Exception:
+            pass
 
     def _cookie_map(self):
         raw = self.headers.get('Cookie', '') or ''

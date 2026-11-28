@@ -11,6 +11,7 @@ import time
 import faulthandler
 import hashlib
 import hmac
+import http.client
 import math
 import signal
 import socket
@@ -911,8 +912,13 @@ class RTCSession(object):
         # screenrecord+ffmpeg 会一直编码（实测残留 20 分钟、55% CPU）。
         self.started_at = time.time()
         self.last_view = self.started_at
+        self.viewed = False
         self.boot_id = ""
         self._boot_checked = 0.0
+
+    def touch(self):
+        self.last_view = time.time()
+        self.viewed = True
 
     def _kill_capture(self):
         try:
@@ -4814,7 +4820,7 @@ def cam_src_janitor():
         now = time.time()
         for node, rec in list(CAM_SRC_SAVED.items()):
             snap = nodes.get(node) or {}
-            if snap.get("kind") != "jpeg":
+            if snap.get("kind") not in ("jpeg", "pipe"):
                 CAM_SRC_SAVED.pop(node, None)
                 continue
             frames = snap.get("source_frames")
@@ -5033,14 +5039,15 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     """
     cam_idle("stop")
     geom = dict(geom or {})
-    if kind == "webcam":
+    is_browser_push = kind in ("webcam", "pipe")
+    if is_browser_push:
         # 必须在改源之前记：页面推流是临时源，停流后要还原回原来的 rtsp/文件源。
         _rec = cam_src_snapshot(node)
         if _rec:
             CAM_SRC_SAVED[node] = _rec
             _alog("cam src save %s %s %s" % (node, _rec["kind"], str(_rec["arg"])[:60]))
-    if kind in ("image", "video", "stream", "webcam"):
-        # webcam（浏览器 JPEG）同样是竖屏内容，必须按节点方位旋转进 1280x960
+    if kind in ("image", "video", "stream", "webcam", "pipe"):
+        # webcam/pipe（浏览器推流）同样是竖屏内容，必须按节点方位旋转进 1280x960
         # 缓冲；否则云手机相机预览里的人脸会横躺。
         ost = cam_orient_state(name)
         if ost.get("auto") and geom.get("rotate") is None:
@@ -5052,9 +5059,9 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     cam_keepf(node, 1)
     # 默认把同一个源也下发给另一路（后置 <-> 前置）。相机 App 记住上次摄像头时，
     # 只注入一路会出现“切过去全黑/看到旧画面”，像是前置拿到了后置的数据。
-    # 页面 JPEG 推流只作用于目标镜头（另一路保留自己的源），文件/RTSP 注入仍然两路同源。
+    # 页面推流只作用于目标镜头（另一路保留自己的源），文件/RTSP 注入仍然两路同源。
     if not geom or geom.get("both") is None:
-        both = kind != "webcam"
+        both = not is_browser_push
     else:
         both = bool(geom.get("both"))
     peer = cam_pair_node(name, node)
@@ -5070,7 +5077,7 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     # 用户画面会被相机 App 的黑预览顶掉，反复切换还会把 pref 改乱。
     _want = 1 if cam_node_is_front(node) else 0
     _switched = False
-    if kind != "webcam":
+    if not is_browser_push:
         # 缓存可能为空（dashboard 刚重启过），先读一次真实偏好文件，否则每次注入都会
         # 误判“镜头不对”而 force-stop 一次相机 App（等于每次注入都重启 App）。
         _cur = CAM_LENS.get(name)
@@ -5091,7 +5098,7 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     top = cam_top_activity(name)
     scanning = (top or "").startswith("com.tencent.mm/")
     recovered = False
-    if kind == "webcam":
+    if is_browser_push:
         # 浏览器推流不改源之外的相机状态，但要让用户看到对应镜头：
         # 相机 App 正在前台时按节点方位重启到那一路（否则点“前置”看到的是后置黑屏）；
         # 不在前台时只静默改写偏好，下次打开相机 App 就是对的镜头，绝不影响微信。
@@ -5113,7 +5120,7 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
                 _alog("cam webcam lens align %s failed: %s" % (name, str(exc)[:120]))
     # 刚切过镜头时 App 一定被 force-stop 了，但 cam_client_active 可能还没来得及
     # 反映（am force-stop 是异步的），所以用 _switched 强制走拉起分支。
-    if kind != "webcam" and (_switched or (not cam_client_active(name) and not scanning)):
+    if (not is_browser_push) and (_switched or (not cam_client_active(name) and not scanning)):
         # 节点刚交到 camd 手上时，provider 可能是在旧 producer 名下初始化过的，
         # 这时 devices 会掉到 1 或 App 一开就 busy(-16)。先确保枚举到 2 路再拉 App。
         if cam_devices(name) < 2:
@@ -5152,7 +5159,7 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     t2 = time.time()
     open0 = cam_device0_open(name)
     err = None
-    if kind != "webcam" and not scanning and open0 is False:
+    if (not is_browser_push) and not scanning and open0 is False:
         err = "相机未就绪（Device 0 仍为 closed）"
     st = cam_state_set(name, state="streaming", node=node, kind=kind, pid=None,
                        size="1280x960", provider="camd",
@@ -5871,6 +5878,21 @@ class Handler(BaseHTTPRequestHandler):
             if not NAME_RE.match(dev or ""):
                 return self._send(400, "bad name", "text/plain; charset=utf-8")
             return self._ws_input(dev)
+        if p == "/ws/screen":
+            dev = (qs.get("name") or qs.get("device") or [""])[0]
+            if not NAME_RE.match(dev or ""):
+                return self._send(400, "bad name", "text/plain; charset=utf-8")
+            return self._ws_screen(dev)
+        if p == "/ws/cam_push":
+            dev = (qs.get("name") or qs.get("device") or [""])[0]
+            node = (qs.get("node") or [cam_nodes_for(dev)[0]])[0]
+            fmt = (qs.get("fmt") or ["matroska"])[0]
+            fit = (qs.get("fit") or ["cover"])[0]
+            rot_s = (qs.get("rotate") or [""])[0]
+            if not NAME_RE.match(dev or "") or not re.match(r"^/dev/video(2[0-9]|3[01])$", node or ""):
+                return self._send(400, "bad device or node", "text/plain; charset=utf-8")
+            rot = int(rot_s) if rot_s.isdigit() else None
+            return self._ws_cam_push(dev, node, fmt, fit, rot)
         if p.startswith("/h264mp4/"):
             name = unquote(p[len("/h264mp4/"):]).strip("/")
             if not NAME_RE.match(name or ""):
@@ -6050,6 +6072,293 @@ class Handler(BaseHTTPRequestHandler):
         else:
             hdr = bytes([0x81, 127]) + n.to_bytes(8, "big")
         self.connection.sendall(hdr + p)
+
+    def _ws_send_bin(self, data):
+        n = len(data)
+        if n < 126:
+            hdr = bytes([0x82, n])
+        elif n < 65536:
+            hdr = bytes([0x82, 126]) + n.to_bytes(2, "big")
+        else:
+            hdr = bytes([0x82, 127]) + n.to_bytes(8, "big")
+        self.connection.sendall(hdr + data)
+
+    def _ws_screen(self, name):
+        """公网低延迟屏幕通道：复用 RTCSession 的 MediaMTX RTSP H.264，-c:v copy 封包为 fMP4 通过 WS 推送。
+        既不增加额外 H.264 编码负载，也不与内网 WebRTC 互斥。"""
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if not key:
+            return self._json({"error": "not a websocket"}, 400)
+        acc = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", acc)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.connection.settimeout(12.0)
+        except Exception:  # noqa: BLE001
+            pass
+        w, h = screen_size(name)
+        try:
+            self._ws_send(json.dumps({"type": "hello", "device": name, "w": w, "h": h,
+                                      "codec": "avc1.42c01f"}))
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            st = rtc_ensure(name)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self._ws_send(json.dumps({"type": "error", "error": str(exc)[:180]}))
+            except Exception:
+                pass
+            return
+        st.touch()
+        rtsp_url = RTC_RTSP % name
+        cmd = [
+            FFMPEG_STREAM, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-rtsp_transport", "tcp", "-fflags", "+nobuffer", "-flags", "low_delay",
+            "-probesize", "32768", "-analyzeduration", "100000",
+            "-i", rtsp_url, "-an", "-c:v", "copy",
+            "-movflags", "+frag_every_frame+empty_moov+default_base_moof",
+            "-flush_packets", "1", "-f", "mp4", "-"
+        ]
+        stop_ev = threading.Event()
+        send_lock = threading.Lock()
+        sent_chunks = [0]
+
+        def on_chunk(chunk):
+            if stop_ev.is_set() or not chunk:
+                return
+            try:
+                with send_lock:
+                    self._ws_send_bin(chunk)
+                sent_chunks[0] += 1
+            except Exception:
+                stop_ev.set()
+
+        # Keep RTCSession alive while WS viewer is connected + detect client close
+        def keepalive():
+            while not stop_ev.wait(10.0):
+                with RTC_LOCK:
+                    cur = RTC_SESSIONS.get(name)
+                if cur is not None:
+                    cur.touch()
+                try:
+                    with send_lock:
+                        self.connection.sendall(b"\x89\x00")
+                except Exception:
+                    stop_ev.set()
+                    break
+
+        def drain_client():
+            try:
+                while not stop_ev.is_set():
+                    r, _, _ = select.select([self.connection], [], [], 1.0)
+                    if not r:
+                        continue
+                    b0, b1 = self._recvn(2)
+                    op = b0 & 0x0F
+                    masked = b1 & 0x80
+                    ln = b1 & 0x7F
+                    if ln == 126:
+                        ln = int.from_bytes(self._recvn(2), "big")
+                    elif ln == 127:
+                        ln = int.from_bytes(self._recvn(8), "big")
+                    if ln > 65536:
+                        break
+                    mask = self._recvn(4) if masked else b"\x00\x00\x00\x00"
+                    payload = self._recvn(ln) if ln else b""
+                    if masked and payload:
+                        payload = bytes(c ^ mask[i % 4] for i, c in enumerate(payload))
+                    if op == 0x8:
+                        break
+                    if op == 0x9:
+                        with send_lock:
+                            self.connection.sendall(bytes([0x8A, len(payload)]) + payload)
+            except Exception:
+                pass
+            finally:
+                stop_ev.set()
+
+        threading.Thread(target=keepalive, daemon=True).start()
+        threading.Thread(target=drain_client, daemon=True).start()
+        proc = None
+        try:
+            for attempt in range(3):
+                if stop_ev.is_set():
+                    break
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        bufsize=0)
+                mux = FMP4Mux(on_chunk)
+                got_any = False
+                while not stop_ev.is_set():
+                    ready, _, _ = select.select([proc.stdout], [], [], 1.0)
+                    if not ready:
+                        if proc.poll() is not None:
+                            break
+                        continue
+                    data = proc.stdout.read(65536)
+                    if not data:
+                        break
+                    got_any = True
+                    mux.feed(data)
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                proc = None
+                if got_any or stop_ev.is_set():
+                    break
+                # MediaMTX path may still be publishing right after rtc_ensure
+                time.sleep(0.8)
+        except Exception as exc:  # noqa: BLE001
+            _alog("ws_screen %s error: %s" % (name, str(exc)[:140]))
+        finally:
+            stop_ev.set()
+            if proc is not None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                self.connection.close()
+            except Exception:
+                pass
+
+    def _ws_cam_push(self, name, node, fmt, fit, rotate):
+        """公网浏览器摄像头推流通道：通过 WebSocket 持续接收 MediaRecorder (matroska/mp4)
+        或 JPEG 二进制分片，直喂 camd；断线自动还原原注入源。"""
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if not key:
+            return self._json({"error": "not a websocket"}, 400)
+        acc = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", acc)
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:  # noqa: BLE001
+            pass
+        fmt_l = str(fmt or "matroska").lower()
+        is_jpeg = fmt_l == "jpeg"
+        kind = "webcam" if is_jpeg else "pipe"
+        arg = "webcam" if is_jpeg else ("mp4" if fmt_l in ("mp4", "fmp4") else "matroska")
+        geom = {"fit": "cover" if fit != "contain" else "contain", "ystretch": 1.0, "mirror": False}
+        if rotate is not None:
+            geom["rotate"] = rotate
+        try:
+            st = cam_do_start(name, node, arg, kind, geom=geom)
+            self._ws_send(json.dumps({"type": "hello", "device": name, "node": node,
+                                      "kind": kind, "fmt": arg, "ok": True}))
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self._ws_send(json.dumps({"type": "error", "error": str(exc)[:180]}))
+            except Exception:
+                pass
+            return
+        chunks = 0
+        total_bytes = 0
+        last_ack = time.time()
+        camd_hp = urlparse(CAM_CAMD_URL)
+        camd_host = camd_hp.hostname or "127.0.0.1"
+        camd_port = camd_hp.port or 8100
+        frame_path = "/frame?node=" + quote(node)
+        hconn = None
+        try:
+            while True:
+                b0, b1 = self._recvn(2)
+                op = b0 & 0x0F
+                masked = b1 & 0x80
+                ln = b1 & 0x7F
+                if ln == 126:
+                    ln = int.from_bytes(self._recvn(2), "big")
+                elif ln == 127:
+                    ln = int.from_bytes(self._recvn(8), "big")
+                if ln > 8 * 1024 * 1024:
+                    break
+                mask_key = self._recvn(4) if masked else b"\x00\x00\x00\x00"
+                data = self._recvn(ln) if ln else b""
+                if masked and data:
+                    # Fast XOR unmasking via int.from_bytes
+                    if len(data) >= 4:
+                        pad = (-len(data)) % 4
+                        if pad:
+                            data += b"\x00" * pad
+                        n4 = len(data) // 4
+                        km = int.from_bytes(mask_key * n4, "big")
+                        dv = int.from_bytes(data, "big")
+                        data = (dv ^ km).to_bytes(len(data), "big")[:ln]
+                    else:
+                        data = bytes(c ^ mask_key[i % 4] for i, c in enumerate(data))
+                if op == 0x8:
+                    break
+                if op == 0x9:
+                    self.connection.sendall(bytes([0x8A, len(data)]) + data)
+                    continue
+                if op == 0xA:
+                    continue
+                if op != 0x2 or not data:
+                    continue
+                ok = False
+                for _retry in range(2):
+                    try:
+                        if hconn is None:
+                            hconn = http.client.HTTPConnection(camd_host, camd_port, timeout=3)
+                        hconn.request("POST", frame_path, body=data,
+                                      headers={"Content-Type": "application/octet-stream",
+                                               "Content-Length": str(len(data)),
+                                               "Connection": "keep-alive"})
+                        resp = hconn.getresponse()
+                        resp.read()
+                        ok = (resp.status == 200)
+                        break
+                    except Exception:
+                        try:
+                            if hconn:
+                                hconn.close()
+                        except Exception:
+                            pass
+                        hconn = None
+                if ok:
+                    chunks += 1
+                    total_bytes += len(data)
+                now = time.time()
+                if now - last_ack >= 1.5:
+                    last_ack = now
+                    try:
+                        self._ws_send(json.dumps({"type": "ack", "chunks": chunks,
+                                                  "bytes": total_bytes}))
+                    except Exception:
+                        break
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            try:
+                if hconn:
+                    hconn.close()
+            except Exception:
+                pass
+            try:
+                cam_do_stop(name, node=node, restore=True)
+            except Exception:
+                pass
+            try:
+                self.connection.close()
+            except Exception:
+                pass
 
     def _ws_input(self, name):
         """输入通道：浏览器 → 本机 → 容器内触摸守护进程，省掉每个 pointermove 一次 HTTP 往返。"""
