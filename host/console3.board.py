@@ -67,11 +67,14 @@ FFMPEG_STREAM = "/root/ffmpeg" if os.path.exists("/root/ffmpeg") else "ffmpeg"
 class Stream(object):
     """一个容器的 MJPEG 管道；所有观看者共享同一条编码流。"""
 
-    def __init__(self, name, sc_only=False):
+    def __init__(self, name, sc_only=False, out_w=None, q=None):
         self.name = name
         # sc_only=True：只用容器内 screencap 循环补帧（约 4fps），不开 screenrecord。
         # 远程门户要和内网 WebRTC/桌面推流并存时走这条，避免两条 screenrecord 抢设备。
         self.sc_only = bool(sc_only)
+        # 输出宽/JPEG 质量可调：外网手机带宽有限，门户用 540 宽 + q=7 把每帧压到约 20KB。
+        self.ow = max(320, min(1280, int(out_w or STREAM_OUT_W)))
+        self.oq = max(2, min(31, int(q or STREAM_JPEG_Q)))
         self.cond = threading.Condition()
         self.jpeg = None
         self.seq = 0
@@ -117,7 +120,7 @@ class Stream(object):
             "| %s -hide_banner -loglevel error -threads 4 -f rawvideo -pix_fmt rgb24 "
             "-s %dx%d -i - -vf scale=%d:-2:flags=fast_bilinear,fps=%d -q:v %d -f image2pipe -c:v mjpeg -"
         ) % (self.name, self.cw, self.ch, self.frame_bytes, FFMPEG_STREAM, self.cw, self.ch,
-             STREAM_OUT_W, STREAM_FPS, STREAM_JPEG_Q)
+             self.ow, STREAM_FPS, self.oq)
         self.enc = None
         self._pipeline = pipeline
         if not self.sc_only:
@@ -132,7 +135,7 @@ class Stream(object):
             "| %s -hide_banner -loglevel error -threads 2 -f rawvideo -pix_fmt rgba "
             "-s %dx%d -i - -vf scale=%d:-2:flags=fast_bilinear -q:v %d "
             "-f image2pipe -c:v mjpeg -"
-        ) % (self.name, FFMPEG_STREAM, self.w, self.h, STREAM_OUT_W, STREAM_JPEG_Q)
+        ) % (self.name, FFMPEG_STREAM, self.w, self.h, self.ow, self.oq)
         self.fills = []
         for _ in range(1):
             try:
@@ -758,7 +761,7 @@ def drop_stream(name):
         st.stop()
 
 
-def get_stream(name, sc_only=False):
+def get_stream(name, sc_only=False, out_w=None, q=None):
     with STREAMS_LOCK:
         st = STREAMS.get(name)
         if st and st.healthy():
@@ -767,7 +770,7 @@ def get_stream(name, sc_only=False):
         if st:
             st.stop()
             STREAMS.pop(name, None)
-        st = Stream(name, sc_only=sc_only)
+        st = Stream(name, sc_only=sc_only, out_w=out_w, q=q)
         st.start()
         STREAMS[name] = st
         return st
@@ -5868,7 +5871,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "bad name"}, 400)
             # sc=1：只走 screencap 循环，不和 WebRTC/桌面推流的 screenrecord 抢设备。
             sc = (qs.get("sc") or [""])[0].lower() in ("1", "true", "yes")
-            return self._mjpeg(name, sc_only=sc or rtc_active())
+            try:
+                ow = int((qs.get("w") or ["0"])[0])
+            except ValueError:
+                ow = 0
+            try:
+                oq = int((qs.get("q") or ["0"])[0])
+            except ValueError:
+                oq = 0
+            return self._mjpeg(name, sc_only=sc or rtc_active(), out_w=ow or None, q=oq or None)
         if p == "/api/rtc/status":
             with RTC_LOCK:
                 out = [{"name": n, "alive": st.alive(), "pid": st.proc.pid if st.proc else None,
@@ -6366,9 +6377,9 @@ class Handler(BaseHTTPRequestHandler):
             if mine:
                 st.stop()
 
-    def _mjpeg(self, name, sc_only=False):
+    def _mjpeg(self, name, sc_only=False, out_w=None, q=None):
         try:
-            st = get_stream(name, sc_only=sc_only)
+            st = get_stream(name, sc_only=sc_only, out_w=out_w, q=q)
         except Exception as exc:  # noqa: BLE001
             return self._json({"error": str(exc)[:200]}, 503)
         st.clients += 1
@@ -6459,6 +6470,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "bad length"}, 400)
             data = self.rfile.read(n)
             return self._json({"ok": cam_camd_frame(node, data)})
+        if p == "/api/sensors/live":
+            # 外网门户手机运动/方向传感器：HTTP 版（公网代理不能透传 /ws/sensor）。
+            if not self._authed():
+                return self._json({"error": "unauthorized"}, 401)
+            body = self._body()
+            name = str(body.get("name") or "")
+            if not NAME_RE.match(name):
+                return self._json({"error": "bad name"}, 400)
+            on = body.get("on") or []
+            vals = body.get("vals") or {}
+            if not isinstance(on, list) or not isinstance(vals, dict):
+                return self._json({"error": "bad payload"}, 400)
+            try:
+                mask = sensor_write_live(name, [str(k) for k in on], vals)
+            except OSError as exc:
+                return self._json({"error": str(exc)[:120]}, 500)
+            return self._json({"ok": True, "mask": mask, "n": len(on)})
         if p.startswith("/whip/"):
             if not self._authed():
                 return self._json({"error": "unauthorized"}, 401)

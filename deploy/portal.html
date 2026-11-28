@@ -1,21 +1,21 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>G98 云手机</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#05080c;color:#eef5fc;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
-header{display:flex;gap:6px;align-items:center;padding:7px 9px;background:#0e1720;height:42px}
-header b{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-button{background:#182838;color:#dbe8f6;border:1px solid #26384a;border-radius:8px;padding:6px 9px;font-size:13px}
+header{display:flex;gap:5px;align-items:center;padding:7px 8px;padding-top:calc(7px + env(safe-area-inset-top,0px));background:#0e1720;height:calc(42px + env(safe-area-inset-top,0px));position:fixed;top:0;left:0;right:0;z-index:9}
+header b{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{background:#182838;color:#dbe8f6;border:1px solid #26384a;border-radius:8px;padding:6px 8px;font-size:13px}
 button.on{background:rgba(91,140,255,.2);border-color:#5b8cff;color:#fff}
-#wrap{position:fixed;top:42px;bottom:52px;left:0;right:0;display:flex;align-items:center;justify-content:center;background:#000}
+#wrap{position:fixed;top:calc(42px + env(safe-area-inset-top,0px));bottom:calc(52px + env(safe-area-inset-bottom,0px));left:0;right:0;display:flex;align-items:center;justify-content:center;background:#000}
 #scr{max-width:100%;max-height:100%;width:auto;height:auto;display:block;object-fit:contain;touch-action:none}
-#log{position:fixed;left:8px;bottom:58px;right:8px;color:#8ea2b6;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000}
-#kbar{position:fixed;left:0;right:0;bottom:0;height:52px;display:flex;gap:6px;padding:8px;background:#0e1720;border-top:1px solid #1b2b3b}
+#log{position:fixed;left:8px;bottom:calc(58px + env(safe-area-inset-bottom,0px));right:8px;color:#8ea2b6;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000}
+#kbar{position:fixed;left:0;right:0;bottom:0;height:calc(52px + env(safe-area-inset-bottom,0px));padding:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;background:#0e1720;border-top:1px solid #1b2b3b;z-index:9}
 #kinp{flex:1;min-width:0;background:#0b1420;color:#eef5fc;border:1px solid #26384a;border-radius:8px;padding:8px 10px;font-size:14px}
-#cam{position:fixed;right:8px;bottom:60px;width:152px;background:#0b1420;border:1px solid #2b3d52;border-radius:10px;overflow:hidden;display:none;z-index:8;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+#cam{position:fixed;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0px));width:152px;background:#0b1420;border:1px solid #2b3d52;border-radius:10px;overflow:hidden;display:none;z-index:8;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 #cam.show{display:block}
-#cam.big{left:6px;right:6px;top:48px;bottom:56px;width:auto;border-radius:12px}
+#cam.big{left:6px;right:6px;top:calc(48px + env(safe-area-inset-top,0px));bottom:calc(56px + env(safe-area-inset-bottom,0px));width:auto;border-radius:12px}
 #cam .bar{display:flex;gap:3px;padding:5px;background:#0e1720}
 #cam .bar button{flex:1;padding:5px 0;font-size:12px;border-radius:6px}
 #cam video{display:block;width:152px;height:203px;object-fit:cover;background:#000;transform:scaleX(-1)}
@@ -23,7 +23,7 @@ button.on{background:rgba(91,140,255,.2);border-color:#5b8cff;color:#fff}
 #cam.big video{width:100%;height:calc(100% - 36px);object-fit:contain}
 </style></head><body>
 <header><b>云手机 <span id="dev"></span></b>
-<button id="btnCam">相机</button><button id="btnHome">桌面</button><button id="btnBack">返回</button></header>
+<button id="btnCam">相机</button><button id="btnSen">传感器</button><button id="btnHome">桌面</button><button id="btnBack">返回</button></header>
 <div id="wrap"><img id="scr" alt="screen"></div>
 <div id="log">连接中…</div>
 <div id="kbar"><input id="kinp" placeholder="点这里输入文字，回车发送到手机" autocomplete="off"><button id="ksend">发送</button></div>
@@ -37,9 +37,9 @@ function say(m){log.textContent=m}
 function post(u,o){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o||{})}).then(function(r){return r.json().catch(function(){return {}})}).then(function(j){if(j&&j.error)say('失败: '+j.error);return j}).catch(function(){say('网络错误');return {ok:false}})}
 var retry=0;
 function loadScreen(){
-  // sc=1：只走容器内 screencap 循环（约 4fps），不和内网 WebRTC/桌面推流的 screenrecord 抢设备，
-  // 于是远程看屏与内网看屏可以同时存在，不再互相顶掉。
-  scr.src='/stream/'+encodeURIComponent(DEV)+'?sc=1&t='+Date.now();
+  // sc=1：只走容器内 screencap 循环（约 4fps），不和内网 WebRTC/桌面推流的 screenrecord 抢设备；
+  // w=540&q=7 把每帧压到约 20KB，外网 4G 下比 720/q4 流畅得多。
+  scr.src='/stream/'+encodeURIComponent(DEV)+'?sc=1&w=540&q=7&t='+Date.now();
   say('屏幕已连接 · 点击=点按 拖动=滑动 长按=长按');
 }
 scr.onload=function(){retry=0};
@@ -78,9 +78,55 @@ function sendText(){
 }
 document.getElementById('ksend').onclick=sendText;
 kinp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();sendText()}});
+/* ---- 手机传感器：加速度/陀螺仪/重力/旋转矢量 → /api/sensors/live ---- */
+var senOn=false, senTimer=null, senBusy=false, senAcc=null, senGyr=null, senGrav=null, senRv=null, senSent=0, senAck=0;
+function senPost(){return fetch('/api/sensors/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:DEV,on:['acc','gyro','grav','rv'],vals:{acc:senAcc||[0,0,0],gyro:senGyr||[0,0,0],grav:senGrav||[0,0,0],rv:senRv||[0,0,0,1]}})})}
+function pushSensors(){
+  if(!senOn||senBusy)return; senBusy=true;
+  senPost().then(function(r){senSent++;senAck=r.status;}).catch(function(){senAck=0}).then(function(){senBusy=false});
+}
+function onMotion(e){
+  var a=e.accelerationIncludingGravity, l=e.acceleration, g=e.rotationRate;
+  if(a)senAcc=[a.x||0,a.y||0,a.z||0];
+  if(g)senGyr=[(g.alpha||0)*Math.PI/180,(g.beta||0)*Math.PI/180,(g.gamma||0)*Math.PI/180];
+  if(a&&l)senGrav=[(a.x||0)-(l.x||0),(a.y||0)-(l.y||0),(a.z||0)-(l.z||0)];
+}
+function onOrient(e){
+  var al=(e.alpha||0)*Math.PI/180, be=(e.beta||0)*Math.PI/180, ga=(e.gamma||0)*Math.PI/180;
+  var cx=Math.cos(be/2), sx=Math.sin(be/2), cy=Math.cos(al/2), sy=Math.sin(al/2), cz=Math.cos(-ga/2), sz=Math.sin(-ga/2);
+  var qw=cy*cx*cz+sy*sx*sz, qx=cy*sx*cz+sy*cx*sz, qy=sy*cx*cz-cy*sx*sz, qz=cy*cx*sz-sy*sx*cz;
+  // 再绕 X 轴 -90°，把「屏幕坐标系」换成设备坐标系
+  var h=Math.sqrt(0.5), w2=qw*h-qx*h, x2=qw*h+qx*h, y2=qy*h-qz*h, z2=qy*h+qz*h;
+  senRv=[x2,y2,z2,w2];
+}
+function senStart(){
+  if(senOn)return senStop();
+  var go=function(){
+    window.addEventListener('devicemotion',onMotion,false);
+    window.addEventListener('deviceorientation',onOrient,false);
+    senOn=true; document.getElementById('btnSen').classList.add('on');
+    senTimer=setInterval(pushSensors,60);
+    say('传感器已开启：加速度 / 陀螺仪 / 重力 / 旋转矢量（保持页面在前台）');
+    setTimeout(function(){if(senOn)say('传感器上行 '+senSent+' 包，最近 HTTP '+senAck)},4000);
+  };
+  if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){
+    DeviceMotionEvent.requestPermission().then(function(p){if(p==='granted')go();else say('传感器权限被拒绝')}).catch(function(){say('传感器权限申请失败')});
+  }else if(typeof DeviceMotionEvent==='undefined'){say('此浏览器不支持运动传感器')}
+  else go();
+}
+function senStop(){
+  senOn=false; if(senTimer){clearInterval(senTimer);senTimer=null}
+  window.removeEventListener('devicemotion',onMotion,false);
+  window.removeEventListener('deviceorientation',onOrient,false);
+  document.getElementById('btnSen').classList.remove('on');
+  post('/api/sensors/live',{name:DEV,on:[],vals:{}}).catch(function(){});
+  say('传感器已关闭（手机恢复回放真机 trace）');
+}
+document.getElementById('btnSen').onclick=senStart;
+/* ---- 手机摄像头推流 ---- */
 var cam=document.getElementById('cam'), camv=document.getElementById('camv');
 var canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
-var stream=null, timer=null, curNode='', curLens='';
+var stream=null, timer=null, curNode='', curLens='back';
 function backNode(){var n=parseInt(String(NODE).replace(/[^0-9]/g,''),10)||20;return '/dev/video'+(n%2?n-1:n)}
 function nodeFor(lens){var b=parseInt(backNode().replace(/[^0-9]/g,''),10);return '/dev/video'+(lens==='front'?b+1:b)}
 function setBig(b){cam.classList.toggle('big',b);say(b?'相机大窗：点/滑仍可操作手机':'相机已缩到右下角')}
@@ -93,7 +139,7 @@ function stopStream(){
   camv.srcObject=null;
 }
 function stopPush(node){if(node){post('/api/cam/stop',{name:DEV,node:node,restore:true}).catch(function(){})}}
-function openCam(){openCamFor(curLens||(FACING==='user'?'front':'back'))}
+function openCam(){openCamFor(curLens||'back')}
 function openCamFor(lens){
   cam.classList.add('show');markLens(lens);
   FACING=(lens==='front'?'user':'environment');
@@ -105,7 +151,8 @@ function openCamFor(lens){
   .then(function(s){stream=s;camv.srcObject=s;return camv.play().catch(function(){})})
   .then(function(){
     var vw=camv.videoWidth||1280, vh=camv.videoHeight||960;
-    canvas.width=vw;canvas.height=vh;
+    var k=Math.min(1,960/Math.max(vw,vh));
+    canvas.width=Math.round(vw*k/2)*2; canvas.height=Math.round(vh*k/2)*2;
     var rot=(vw>vh)?0:270;
     return post('/api/cam/start',{name:DEV,node:node,path:'webcam',kind:'webcam',fit:'cover',rotate:rot,ystretch:1.0,mirror:false});
   }).then(function(j){
@@ -124,8 +171,8 @@ function beginPush(node){
       if(!b){busy=false;return}
       fetch('/api/cam/frame?name='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(node),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b})
         .catch(function(){}).then(function(){busy=false});
-    },'image/jpeg',0.7);
-  },120);
+    },'image/jpeg',0.62);
+  },200);
 }
 function closeCam(){stopStream();stopPush(curNode);curNode='';cam.classList.remove('show');cam.classList.remove('big');say('相机已关闭（注入源已还原）')}
 document.getElementById('btnCam').onclick=function(){if(cam.classList.contains('show'))closeCam();else openCam()};
