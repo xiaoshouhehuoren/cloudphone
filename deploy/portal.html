@@ -83,7 +83,7 @@ function nodeFor(lens){var b=parseInt(backNode().replace(/[^0-9]/g,''),10);retur
 function camSrc(){return '/cam?device='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(NODE)+'&facing='+FACING+'&jpeg=1&auto=1'}
 function setBig(b){cam.classList.toggle('big',b);say(b?'相机大窗（盖住画面）：点/滑仍可操作手机':'相机已缩到右下角')}
 function openCam(){
-  if(frame.getAttribute('src')!==camSrc()){frame.src=camSrc();cam.classList.add('big');}
+  if(frame.getAttribute('src')!==camSrc()){frame.src=camSrc();}
   cam.classList.add('show');
   say('相机已开启（第一次请允许摄像头权限），可继续触控屏幕');
 }
