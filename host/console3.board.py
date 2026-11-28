@@ -2591,7 +2591,7 @@ el('camopen').addEventListener('click', openCam);
 // desktop camera controls now live in the inspector "相机" tab
 function openQR(pub){
   if(!S.sel) return toast('先选一台实例');
-  var node = el('camnode').value || '/dev/video10';
+  var node = el('camnode').value || '/dev/video20';
   // 节点号奇偶对应镜头：前置是 base+1（见 camNodeFor），后置是 base。
   var facing = (parseInt(String(node).replace(/[^0-9]/g, ''), 10) % 2) ? 'user' : 'environment';
   el('qrmodal').classList.remove('hide');

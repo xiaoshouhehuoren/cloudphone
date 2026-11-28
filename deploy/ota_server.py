@@ -11,6 +11,8 @@ import time
 import hmac
 import http.client
 import os
+import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +30,7 @@ PORTAL_PATH = Path(__file__).resolve().parent / 'portal.html'
 DASH_TOKEN_FILE = '/etc/g98/dash.token'
 REMOTE_STATE = os.path.join(str(ROOT), 'state', 'remote_state.json')
 REMOTE_TOKEN_TTL = 300
+REMOTE_TOKEN_USES = 2
 REMOTE_SESSION_TTL = 1800
 REMOTE_MAX_SESSIONS = 3
 PORTAL_DENY = ('/api/cam/file', '/api/cam/files', '/api/cam/qr')
@@ -35,6 +38,11 @@ PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key', '/api/text',
                     '/api/longpress', '/api/touch', '/api/snapshot',
                     '/api/cam/state', '/api/rtc/stop')
 REMOTE_LOCK = threading.Lock()
+
+
+def _plog(msg):
+    sys.stderr.write('portal %s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
+    sys.stderr.flush()
 
 
 def _dash_token():
@@ -339,26 +347,50 @@ class OtaHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def _portal_consume(self, token):
+        if self.command == 'HEAD':
+            # 扫描器/聊天客户端常先发 HEAD 预取，不能让它吃掉一次性 token
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', '0')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return
         now = time.time()
+        ua = (self.headers.get('User-Agent') or '')[:90]
+        ip = self.client_address[0]
         with REMOTE_LOCK:
             data = _remote_load()
-            rec = data['tokens'].pop(token, None)
+            rec = data['tokens'].get(token)
             sid = ''
-            if not rec or float(rec.get('exp', 0)) < now:
+            if not rec:
+                _plog('consume MISS token=%s ip=%s ua=%s' % (token[:10], ip, ua))
                 rec = None
+            elif float(rec.get('exp', 0)) < now:
+                _plog('consume EXPIRED token=%s ip=%s' % (token[:10], ip))
+                data['tokens'].pop(token, None)
                 _remote_save(data)
+                rec = None
             else:
-                while len(data['sessions']) >= REMOTE_MAX_SESSIONS:
-                    oldest = min(data['sessions'],
-                                 key=lambda k: float(data['sessions'][k].get('exp', 0)))
-                    data['sessions'].pop(oldest, None)
-                sid = secrets.token_urlsafe(16)
-                data['sessions'][sid] = {'exp': now + REMOTE_SESSION_TTL,
-                                         'device': rec.get('device') or 'wx1',
-                                         'node': rec.get('node') or '/dev/video20',
-                                         'facing': rec.get('facing') or 'environment',
-                                         'created': now}
-                _remote_save(data)
+                uses = int(rec.get('uses') or 0)
+                if uses >= REMOTE_TOKEN_USES:
+                    _plog('consume USED token=%s uses=%d ip=%s' % (token[:10], uses, ip))
+                    data['tokens'].pop(token, None)
+                    _remote_save(data)
+                    rec = None
+                else:
+                    rec['uses'] = uses + 1
+                    while len(data['sessions']) >= REMOTE_MAX_SESSIONS:
+                        oldest = min(data['sessions'],
+                                     key=lambda k: float(data['sessions'][k].get('exp', 0)))
+                        data['sessions'].pop(oldest, None)
+                    sid = secrets.token_urlsafe(16)
+                    data['sessions'][sid] = {'exp': now + REMOTE_SESSION_TTL,
+                                             'device': rec.get('device') or 'wx1',
+                                             'node': rec.get('node') or '/dev/video20',
+                                             'facing': rec.get('facing') or 'environment',
+                                             'created': now}
+                    _remote_save(data)
+                    _plog('consume OK token=%s use=%d ip=%s ua=%s' % (token[:10], rec['uses'], ip, ua))
         if not rec:
             return self._send_plain(410, '链接已失效或已被使用，请重新生成二维码。')
         self.send_response(302)
@@ -372,7 +404,10 @@ class OtaHandler(SimpleHTTPRequestHandler):
     def _portal_page(self):
         sess = self._portal_session()
         if not sess:
+            _plog('page 403 no-cookie ip=%s' % self.client_address[0])
             return self._send_plain(403, '链接已过期，请重新扫码。')
+        _plog('page OK device=%s node=%s ip=%s' % (sess.get('device'), sess.get('node'),
+                                                   self.client_address[0]))
         body = _portal_html(sess).encode('utf-8')
         self.send_response(200)
         self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -401,12 +436,16 @@ class OtaHandler(SimpleHTTPRequestHandler):
             token = secrets.token_urlsafe(24)
             device = str(payload.get('device') or 'wx1')[:16]
             node = str(payload.get('node') or '/dev/video20')[:24]
+            if not re.match(r'^/dev/video2[0-9]$', node):
+                node = '/dev/video20'
             facing = 'user' if str(payload.get('facing') or '') == 'user' else 'environment'
             with REMOTE_LOCK:
                 data = _remote_load()
                 data['tokens'][token] = {'exp': now + REMOTE_TOKEN_TTL, 'device': device,
-                                         'node': node, 'facing': facing, 'created': now}
+                                         'node': node, 'facing': facing, 'created': now,
+                                         'uses': 0}
                 _remote_save(data)
+            _plog('mint device=%s node=%s facing=%s ip=%s' % (device, node, facing, self.client_address[0]))
             host = (self.headers.get('Host') or 'sales-ck.kuaihuoyun.com').split(':')[0]
             return self._json_plain(200, {'ok': True, 'token': token,
                                           'url': 'https://%s/r/%s' % (host, token),
