@@ -862,6 +862,19 @@ def capture_seed(name, w, h):
     return None
 
 
+def container_boot_id(name):
+    """容器启动时间戳。容器重启后管道里的 docker exec 会绑死在旧容器上、
+    不再产帧，而外层 bash+frame_pump 仍反复重发重启前的 seed 帧。"""
+    try:
+        proc = subprocess.run(["docker", "inspect", "-f", "{{.State.StartedAt}}", name],
+                              capture_output=True, timeout=6)
+        if proc.returncode == 0:
+            return proc.stdout.decode("utf-8", "replace").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 class RTCSession(object):
     """把当前云手机画面软编成 H.264，推进本机 MediaMTX，浏览器通过 WHEP 收流。"""
 
@@ -876,6 +889,8 @@ class RTCSession(object):
         # screenrecord+ffmpeg 会一直编码（实测残留 20 分钟、55% CPU）。
         self.started_at = time.time()
         self.last_view = self.started_at
+        self.boot_id = ""
+        self._boot_checked = 0.0
 
     def _kill_capture(self):
         try:
@@ -889,6 +904,8 @@ class RTCSession(object):
     def start(self):
         kill_wx_pipeline(self.name)
         self._kill_capture()
+        self.boot_id = container_boot_id(self.name)
+        self._boot_checked = time.time()
         w, h = screen_size(self.name)
         if w <= 0 or h <= 0:
             raise RuntimeError("取不到屏幕尺寸")
@@ -920,8 +937,21 @@ class RTCSession(object):
             raise RuntimeError("Mediamtx 推流进程退出：" + self.tail(260))
         return self
 
+    def _container_restarted(self):
+        now = time.time()
+        if now - self._boot_checked < 5.0:
+            return False
+        self._boot_checked = now
+        cur = container_boot_id(self.name)
+        if not cur or not self.boot_id:
+            return False
+        return cur != self.boot_id
+
     def alive(self):
         if not (self.proc and self.proc.poll() is None):
+            return False
+        if self._container_restarted():
+            _alog("rtc pipeline stale: %s container restarted" % self.name)
             return False
         # The bash supervisor can outlive a failed ffmpeg child (e.g. MediaMTX
         # rejected the publisher).  Treat a logged output-open failure as dead
@@ -2527,7 +2557,7 @@ function closeLive(){
 el('live').addEventListener('click', openLive);
 el('liveclose').addEventListener('click', closeLive);
 function camNodesFor(dev){
-  var m = /^wx(\d+)$/.exec(dev || ''); var n = m ? parseInt(m[1], 10) : 1;
+  var m = /^wx(\\d+)$/.exec(dev || ''); var n = m ? parseInt(m[1], 10) : 1;
   var b = 20 + 2 * (n - 1);
   return { back: '/dev/video' + b, front: '/dev/video' + (b + 1) };
 }
