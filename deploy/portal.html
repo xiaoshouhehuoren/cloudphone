@@ -139,6 +139,15 @@ function stopStream(){
   camv.srcObject=null;
 }
 function stopPush(node){if(node){post('/api/cam/stop',{name:DEV,node:node,restore:true}).catch(function(){})}}
+function gum(lens){
+  var want=(lens==='front'?'user':'environment');
+  var tries=[{audio:false,video:{facingMode:{ideal:want},width:{ideal:1280},height:{ideal:960}}},
+             {audio:false,video:{facingMode:want}},
+             {audio:false,video:true}];
+  var i=0;
+  function next(){ return navigator.mediaDevices.getUserMedia(tries[i++]).catch(function(e){ if(i<tries.length)return next(); throw e; }) }
+  return next();
+}
 function openCam(){openCamFor(curLens||'back')}
 function openCamFor(lens){
   cam.classList.add('show');markLens(lens);
@@ -147,8 +156,15 @@ function openCamFor(lens){
   stopStream(); if(old)stopPush(old); curNode='';
   say('正在打开摄像头…');
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('浏览器不支持摄像头：请用 HTTPS 打开，且不要用微信/QQ 内置浏览器');return}
-  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:FACING},width:{ideal:1280},height:{ideal:960}}})
-  .then(function(s){stream=s;camv.srcObject=s;return camv.play().catch(function(){})})
+  gum(lens)
+  .then(function(s){
+    stream=s;camv.srcObject=s;
+    try{var tr=s.getVideoTracks()[0], st=tr&&tr.getSettings?tr.getSettings():{};
+      if(lens==='front'&&st&&st.facingMode==='environment')say('此设备没有可用的前置摄像头，已改用后置');
+      if(st&&st.width)say('摄像头 '+(lens==='front'?'前置':'后置')+' '+st.width+'x'+st.height);
+    }catch(e){}
+    return camv.play().catch(function(){});
+  })
   .then(function(){
     var vw=camv.videoWidth||1280, vh=camv.videoHeight||960;
     var k=Math.min(1,960/Math.max(vw,vh));
@@ -159,8 +175,13 @@ function openCamFor(lens){
     if(!j||j.ok===false){say('推流启动失败: '+((j&&j.error)||'未知'));return}
     curNode=node;setTimeout(function(){if(curNode===node)beginPush(node)},800);
     say('摄像头已开启（'+(lens==='front'?'前置':'后置')+' '+node+'），可继续触控屏幕');
-  }).catch(function(e){say('摄像头失败: '+(e&&e.message?e.message:e))});
+  }).catch(function(e){
+    var m=(e&&(e.name||e.message))||String(e);
+    var h={NotAllowedError:'摄像头权限被拒绝：请在浏览器地址栏允许摄像头',NotFoundError:'没有找到摄像头',NotReadableError:'摄像头被其他 App 占用',OverconstrainedError:'此设备没有该镜头'};
+    say('摄像头失败: '+(h[m]||m));
+  });
 }
+var pushed=0, pushFail=0;
 function beginPush(node){
   var busy=false;
   timer=setInterval(function(){
@@ -170,7 +191,9 @@ function beginPush(node){
     canvas.toBlob(function(b){
       if(!b){busy=false;return}
       fetch('/api/cam/frame?name='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(node),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b})
-        .catch(function(){}).then(function(){busy=false});
+        .then(function(r){return r.json().catch(function(){return{}})})
+        .then(function(j){if(j&&j.ok){pushed++;if(pushed%25===0&&cam.classList.contains('show'))say('推流中 '+pushed+' 帧')}else{pushFail++}})
+        .catch(function(){pushFail++}).then(function(){busy=false});
     },'image/jpeg',0.62);
   },200);
 }

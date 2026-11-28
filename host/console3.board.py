@@ -5091,6 +5091,26 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     top = cam_top_activity(name)
     scanning = (top or "").startswith("com.tencent.mm/")
     recovered = False
+    if kind == "webcam":
+        # 浏览器推流不改源之外的相机状态，但要让用户看到对应镜头：
+        # 相机 App 正在前台时按节点方位重启到那一路（否则点“前置”看到的是后置黑屏）；
+        # 不在前台时只静默改写偏好，下次打开相机 App 就是对的镜头，绝不影响微信。
+        _cur = CAM_LENS.get(name)
+        if _cur is None:
+            try:
+                _cur = cam_current_lens(name)
+            except Exception:  # noqa: BLE001
+                _cur = None
+            if _cur is not None:
+                CAM_LENS[name] = _cur
+        if _cur != _want:
+            _visible = str(top or "").startswith("com.android.camera2/")
+            try:
+                cam_lens_set(name, "front" if _want else "back", launch=_visible)
+                _switched = _visible
+                _alog("cam webcam lens align %s -> %d visible=%s" % (name, _want, _visible))
+            except Exception as exc:  # noqa: BLE001
+                _alog("cam webcam lens align %s failed: %s" % (name, str(exc)[:120]))
     # 刚切过镜头时 App 一定被 force-stop 了，但 cam_client_active 可能还没来得及
     # 反映（am force-stop 是异步的），所以用 _switched 强制走拉起分支。
     if kind != "webcam" and (_switched or (not cam_client_active(name) and not scanning)):
