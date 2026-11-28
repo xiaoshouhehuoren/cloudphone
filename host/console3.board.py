@@ -67,8 +67,11 @@ FFMPEG_STREAM = "/root/ffmpeg" if os.path.exists("/root/ffmpeg") else "ffmpeg"
 class Stream(object):
     """一个容器的 MJPEG 管道；所有观看者共享同一条编码流。"""
 
-    def __init__(self, name):
+    def __init__(self, name, sc_only=False):
         self.name = name
+        # sc_only=True：只用容器内 screencap 循环补帧（约 4fps），不开 screenrecord。
+        # 远程门户要和内网 WebRTC/桌面推流并存时走这条，避免两条 screenrecord 抢设备。
+        self.sc_only = bool(sc_only)
         self.cond = threading.Condition()
         self.jpeg = None
         self.seq = 0
@@ -117,7 +120,8 @@ class Stream(object):
              STREAM_OUT_W, STREAM_FPS, STREAM_JPEG_Q)
         self.enc = None
         self._pipeline = pipeline
-        self._spawn_cap()
+        if not self.sc_only:
+            self._spawn_cap()
         # 静态补帧：screenrecord 画面不动时不出帧。旧实现每帧 docker exec
         # screencap + 启一次 ffmpeg，只有 ~1.7fps；改成容器内 screencap 循环 +
         # 常驻 ffmpeg，静态画面实测 ~4fps，CPU 约 13%。
@@ -154,7 +158,7 @@ class Stream(object):
         while not self.stopped:
             time.sleep(5)
             proc = self.cap
-            if proc is None or self.stopped:
+            if self.sc_only or proc is None or self.stopped:
                 continue
             if time.time() - self._cap_started <= 150:
                 continue
@@ -752,7 +756,7 @@ def drop_stream(name):
         st.stop()
 
 
-def get_stream(name):
+def get_stream(name, sc_only=False):
     with STREAMS_LOCK:
         st = STREAMS.get(name)
         if st and st.healthy():
@@ -761,7 +765,7 @@ def get_stream(name):
         if st:
             st.stop()
             STREAMS.pop(name, None)
-        st = Stream(name)
+        st = Stream(name, sc_only=sc_only)
         st.start()
         STREAMS[name] = st
         return st
@@ -5845,9 +5849,9 @@ class Handler(BaseHTTPRequestHandler):
             name = unquote(p[len("/stream/"):]).strip("/")
             if not NAME_RE.match(name or ""):
                 return self._json({"error": "bad name"}, 400)
-            if rtc_active():
-                return self._json({"error": "WebRTC active; refresh console"}, 409)
-            return self._mjpeg(name)
+            # sc=1：只走 screencap 循环，不和 WebRTC/桌面推流的 screenrecord 抢设备。
+            sc = (qs.get("sc") or [""])[0].lower() in ("1", "true", "yes")
+            return self._mjpeg(name, sc_only=sc or rtc_active())
         if p == "/api/rtc/status":
             with RTC_LOCK:
                 out = [{"name": n, "alive": st.alive(), "pid": st.proc.pid if st.proc else None,
@@ -6345,9 +6349,9 @@ class Handler(BaseHTTPRequestHandler):
             if mine:
                 st.stop()
 
-    def _mjpeg(self, name):
+    def _mjpeg(self, name, sc_only=False):
         try:
-            st = get_stream(name)
+            st = get_stream(name, sc_only=sc_only)
         except Exception as exc:  # noqa: BLE001
             return self._json({"error": str(exc)[:200]}, 503)
         st.clients += 1
