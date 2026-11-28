@@ -5063,31 +5063,34 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
             _alog("cam start(camd) %s peer %s failed %s" % (name, peer, str(exc)[:120]))
     # 注入哪一路就把相机 App 切到哪一路：这个镜像的相机 UI 没有切换按钮，
     # 不切的话点“前置”看到的还是上次那个镜头的画面（后置）。
+    # 但浏览器 JPEG 推流（webcam）绝不能碰相机 App：一碰就 force-stop + am start，
+    # 用户画面会被相机 App 的黑预览顶掉，反复切换还会把 pref 改乱。
     _want = 1 if cam_node_is_front(node) else 0
     _switched = False
-    # 缓存可能为空（dashboard 刚重启过），先读一次真实偏好文件，否则每次注入都会
-    # 误判“镜头不对”而 force-stop 一次相机 App（等于每次注入都重启 App）。
-    _cur = CAM_LENS.get(name)
-    if _cur is None:
-        try:
-            _cur = cam_current_lens(name)
-        except Exception:  # noqa: BLE001
-            _cur = None
-    if _cur is not None:
-        CAM_LENS[name] = _cur
-    if _cur != _want:
-        try:
-            cam_lens_set(name, "front" if _want else "back", launch=False)
-            _switched = True
-        except Exception as exc:  # noqa: BLE001
-            _alog("cam start(camd) %s lens switch failed: %s" % (name, str(exc)[:120]))
+    if kind != "webcam":
+        # 缓存可能为空（dashboard 刚重启过），先读一次真实偏好文件，否则每次注入都会
+        # 误判“镜头不对”而 force-stop 一次相机 App（等于每次注入都重启 App）。
+        _cur = CAM_LENS.get(name)
+        if _cur is None:
+            try:
+                _cur = cam_current_lens(name)
+            except Exception:  # noqa: BLE001
+                _cur = None
+        if _cur is not None:
+            CAM_LENS[name] = _cur
+        if _cur != _want:
+            try:
+                cam_lens_set(name, "front" if _want else "back", launch=False)
+                _switched = True
+            except Exception as exc:  # noqa: BLE001
+                _alog("cam start(camd) %s lens switch failed: %s" % (name, str(exc)[:120]))
     t1 = time.time()
     top = cam_top_activity(name)
     scanning = (top or "").startswith("com.tencent.mm/")
     recovered = False
     # 刚切过镜头时 App 一定被 force-stop 了，但 cam_client_active 可能还没来得及
     # 反映（am force-stop 是异步的），所以用 _switched 强制走拉起分支。
-    if _switched or (not cam_client_active(name) and not scanning):
+    if kind != "webcam" and (_switched or (not cam_client_active(name) and not scanning)):
         # 节点刚交到 camd 手上时，provider 可能是在旧 producer 名下初始化过的，
         # 这时 devices 会掉到 1 或 App 一开就 busy(-16)。先确保枚举到 2 路再拉 App。
         if cam_devices(name) < 2:
@@ -5126,7 +5129,7 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
     t2 = time.time()
     open0 = cam_device0_open(name)
     err = None
-    if not scanning and open0 is False:
+    if kind != "webcam" and not scanning and open0 is False:
         err = "相机未就绪（Device 0 仍为 closed）"
     st = cam_state_set(name, state="streaming", node=node, kind=kind, pid=None,
                        size="1280x960", provider="camd",
