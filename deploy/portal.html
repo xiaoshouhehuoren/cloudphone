@@ -18,15 +18,16 @@ button.on{background:rgba(91,140,255,.2);border-color:#5b8cff;color:#fff}
 #cam.big{left:6px;right:6px;top:48px;bottom:56px;width:auto;border-radius:12px}
 #cam .bar{display:flex;gap:3px;padding:5px;background:#0e1720}
 #cam .bar button{flex:1;padding:5px 0;font-size:12px;border-radius:6px}
-#cam iframe{display:block;width:152px;height:203px;border:0;background:#000}
-#cam.big iframe{width:100%;height:calc(100% - 36px)}
+#cam video{display:block;width:152px;height:203px;object-fit:cover;background:#000;transform:scaleX(-1)}
+#cam.rear video{transform:none}
+#cam.big video{width:100%;height:calc(100% - 36px);object-fit:contain}
 </style></head><body>
 <header><b>云手机 <span id="dev"></span></b>
 <button id="btnCam">相机</button><button id="btnHome">桌面</button><button id="btnBack">返回</button></header>
 <div id="wrap"><img id="scr" alt="screen"></div>
 <div id="log">连接中…</div>
 <div id="kbar"><input id="kinp" placeholder="点这里输入文字，回车发送到手机" autocomplete="off"><button id="ksend">发送</button></div>
-<div id="cam"><div class="bar"><button data-lens="back" class="on">后</button><button data-lens="front">前</button><button id="btnCamBig">⤢</button><button id="btnCamClose">×</button></div><iframe id="camFrame" allow="camera; microphone; autoplay"></iframe></div>
+<div id="cam"><div class="bar"><button data-lens="back" class="on">后</button><button data-lens="front">前</button><button id="btnCamBig">⤢</button><button id="btnCamClose">×</button></div><video id="camv" playsinline muted autoplay></video></div>
 <script>
 (function(){
 var DEV='@@DEV@@', NODE='@@NODE@@', FACING='@@FACING@@';
@@ -77,33 +78,64 @@ function sendText(){
 }
 document.getElementById('ksend').onclick=sendText;
 kinp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();sendText()}});
-var cam=document.getElementById('cam'), frame=document.getElementById('camFrame');
+var cam=document.getElementById('cam'), camv=document.getElementById('camv');
+var canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+var stream=null, timer=null, curNode='', curLens='';
 function backNode(){var n=parseInt(String(NODE).replace(/[^0-9]/g,''),10)||20;return '/dev/video'+(n%2?n-1:n)}
 function nodeFor(lens){var b=parseInt(backNode().replace(/[^0-9]/g,''),10);return '/dev/video'+(lens==='front'?b+1:b)}
-function camSrc(){return '/cam?device='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(NODE)+'&facing='+FACING+'&jpeg=1&auto=1'}
-function setBig(b){cam.classList.toggle('big',b);say(b?'相机大窗（盖住画面）：点/滑仍可操作手机':'相机已缩到右下角')}
-function openCam(){
-  if(frame.getAttribute('src')!==camSrc()){frame.src=camSrc();}
-  cam.classList.add('show');
-  say('相机已开启（第一次请允许摄像头权限），可继续触控屏幕');
+function setBig(b){cam.classList.toggle('big',b);say(b?'相机大窗：点/滑仍可操作手机':'相机已缩到右下角')}
+function markLens(lens){curLens=lens;cam.classList.toggle('rear',lens!=='front');
+  var bs=document.querySelectorAll('#cam .bar [data-lens]');
+  for(var i=0;i<bs.length;i++){bs[i].classList.toggle('on',bs[i].getAttribute('data-lens')===lens)}}
+function stopStream(){
+  if(timer){clearInterval(timer);timer=null}
+  if(stream){stream.getTracks().forEach(function(t){try{t.stop()}catch(e){}});stream=null}
+  camv.srcObject=null;
 }
-function closeCam(){cam.classList.remove('show');frame.src='about:blank';say('相机已关闭')}
+function stopPush(node){if(node){post('/api/cam/stop',{name:DEV,node:node,restore:true}).catch(function(){})}}
+function openCam(){openCamFor(curLens||(FACING==='user'?'front':'back'))}
+function openCamFor(lens){
+  cam.classList.add('show');markLens(lens);
+  FACING=(lens==='front'?'user':'environment');
+  var node=nodeFor(lens), old=curNode;
+  stopStream(); if(old)stopPush(old); curNode='';
+  say('正在打开摄像头…');
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('浏览器不支持摄像头：请用 HTTPS 打开，且不要用微信/QQ 内置浏览器');return}
+  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:FACING},width:{ideal:1280},height:{ideal:960}}})
+  .then(function(s){stream=s;camv.srcObject=s;return camv.play().catch(function(){})})
+  .then(function(){
+    var vw=camv.videoWidth||1280, vh=camv.videoHeight||960;
+    canvas.width=vw;canvas.height=vh;
+    var rot=(vw>vh)?0:270;
+    return post('/api/cam/start',{name:DEV,node:node,path:'webcam',kind:'webcam',fit:'cover',rotate:rot,ystretch:1.0,mirror:false});
+  }).then(function(j){
+    if(!j||j.ok===false){say('推流启动失败: '+((j&&j.error)||'未知'));return}
+    curNode=node;setTimeout(function(){if(curNode===node)beginPush(node)},800);
+    say('摄像头已开启（'+(lens==='front'?'前置':'后置')+' '+node+'），可继续触控屏幕');
+  }).catch(function(e){say('摄像头失败: '+(e&&e.message?e.message:e))});
+}
+function beginPush(node){
+  var busy=false;
+  timer=setInterval(function(){
+    if(busy||!stream||!camv.videoWidth||curNode!==node)return;
+    busy=true;
+    ctx.drawImage(camv,0,0,canvas.width,canvas.height);
+    canvas.toBlob(function(b){
+      if(!b){busy=false;return}
+      fetch('/api/cam/frame?name='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(node),{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b})
+        .catch(function(){}).then(function(){busy=false});
+    },'image/jpeg',0.7);
+  },120);
+}
+function closeCam(){stopStream();stopPush(curNode);curNode='';cam.classList.remove('show');cam.classList.remove('big');say('相机已关闭（注入源已还原）')}
 document.getElementById('btnCam').onclick=function(){if(cam.classList.contains('show'))closeCam();else openCam()};
 document.getElementById('btnCamClose').onclick=closeCam;
 document.getElementById('btnCamBig').onclick=function(){setBig(!cam.classList.contains('big'))};
 var lensBtns=document.querySelectorAll('#cam .bar [data-lens]');
 for(var i=0;i<lensBtns.length;i++){(function(b){b.onclick=function(){
   var lens=b.getAttribute('data-lens');
-  var old=NODE;
-  for(var j=0;j<lensBtns.length;j++){lensBtns[j].classList.toggle('on',lensBtns[j]===b)}
-  NODE=nodeFor(lens);FACING=(lens==='front'?'user':'environment');
-  post('/api/cam/lens',{name:DEV,lens:lens}).catch(function(){});
-  if(!cam.classList.contains('show'))return;
-  try{
-    frame.contentWindow.postMessage({cmd:'node',node:NODE},'*');
-    frame.contentWindow.postMessage({cmd:'facing',facing:FACING},'*');
-  }catch(e){ frame.src=camSrc(); }
-  say((lens==='front'?'前置':'后置')+'已切换 → '+NODE);
+  if(!cam.classList.contains('show')){markLens(lens);FACING=(lens==='front'?'user':'environment');say('已选'+(lens==='front'?'前置':'后置')+'，点“相机”开始');return}
+  openCamFor(lens);
 }})(lensBtns[i])}
 loadScreen();
 })();

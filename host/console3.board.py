@@ -126,7 +126,9 @@ class Stream(object):
         # screencap + 启一次 ffmpeg，只有 ~1.7fps；改成容器内 screencap 循环 +
         # 常驻 ffmpeg，静态画面实测 ~4fps，CPU 约 13%。
         fill_pipeline = (
-            "docker exec %s sh -c 'while true; do screencap; sleep 0.03; done' 2>/dev/null "
+            # screencap 原始输出 = 16 字节头(宽高/format/colorspace) + RGBA 像素；
+            # 不剥头会让 rawvideo 每帧错位 16 字节，画面出现横向撕裂重影。
+            "docker exec %s sh -c 'while true; do screencap | tail -c +17; sleep 0.03; done' 2>/dev/null "
             "| %s -hide_banner -loglevel error -threads 2 -f rawvideo -pix_fmt rgba "
             "-s %dx%d -i - -vf scale=%d:-2:flags=fast_bilinear -q:v %d "
             "-f image2pipe -c:v mjpeg -"
