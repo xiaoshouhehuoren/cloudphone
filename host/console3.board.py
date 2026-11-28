@@ -3359,15 +3359,18 @@ function pump(){
 var jpegTimer=null, jpegCanvas=null, jpegCtx=null, jpegBusy=false, jpegFrames=0;
 function stopJpeg(){ if(jpegTimer){ clearInterval(jpegTimer); jpegTimer=null; } jpegBusy=false; }
 function jpegPaint(){
-  if(!jpegCanvas){ jpegCanvas=document.createElement("canvas"); jpegCanvas.width=1280; jpegCanvas.height=960; jpegCtx=jpegCanvas.getContext("2d"); }
-  var c=jpegCtx; c.fillStyle="#000"; c.fillRect(0,0,1280,960);
-  try{
-    var sw=pv.videoWidth, sh=pv.videoHeight;
-    if(sw&&sh){
-      var sc=Math.min(1280/sw,960/sh), dw=sw*sc, dh=sh*sc;
-      c.drawImage(pv,(1280-dw)/2,(960-dh)/2,dw,dh);
-    }else{ c.fillStyle="#333"; c.fillRect(0,0,1280,960); c.fillStyle="#fff"; c.font="bold 60px sans-serif"; c.fillText("等待画面…",500,500); }
-  }catch(e){}
+  // 原生尺寸直出：手机竖屏时 video 是竖的，camd 端再按节点 rotate 旋转成
+  // 960 高缓冲（HAL sensor.orientation=90 需要缓冲横向）。这里绝不能再把竖图
+  // 塞进 1280x960 的横向画布，否则云手机预览里人脸会横躺/变形。
+  var sw=pv.videoWidth|0, sh=pv.videoHeight|0;
+  if(!jpegCanvas){ jpegCanvas=document.createElement("canvas"); jpegCtx=jpegCanvas.getContext("2d"); }
+  var c=jpegCtx;
+  if(!sw||!sh){
+    if(jpegCanvas.width!==640){ jpegCanvas.width=640; jpegCanvas.height=480; }
+    c.fillStyle="#333"; c.fillRect(0,0,640,480); c.fillStyle="#fff"; c.font="bold 28px sans-serif"; c.fillText("等待画面…",200,250); return;
+  }
+  if(jpegCanvas.width!==sw||jpegCanvas.height!==sh){ jpegCanvas.width=sw; jpegCanvas.height=sh; }
+  try{ c.drawImage(pv,0,0,sw,sh); }catch(e){}
 }
 function startJpegFallback(){
   stopJpeg(); closedByUs=false;
@@ -3602,6 +3605,13 @@ flipBtn.addEventListener('click',function(){ switchFacing(facing==='environment'
 window.addEventListener('message',function(e){
   var d=e.data||{};
   if(d&&d.cmd==='facing'&&(d.facing==='user'||d.facing==='environment')&&d.facing!==facing){ switchFacing(d.facing); }
+  // 宿主页切换镜头时直接改注入节点（重开推流，但不重载 iframe、不再要权限）。
+  if(d&&d.cmd==='node'&&/^\/dev\/video\d+$/.test(String(d.node||''))&&d.node!==node){
+    var old=node; node=String(d.node);
+    log('切换注入节点：'+old+' → '+node);
+    try{ fetch('/api/cam/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:dev,node:old,restore:true})}).catch(function(){}); }catch(e){}
+    if(stream){ stopAll(true); openCam(); }
+  }
 });
 document.getElementById('node').addEventListener('change',function(){ node=this.value; if(stream){ stopAll(true); openCam(); } });
 window.addEventListener('pagehide',function(){ try{ stopAll(true); }catch(e){} try{ navigator.sendBeacon('/api/cam/stop',new Blob([JSON.stringify({name:dev,node:node})],{type:'application/json'})); }catch(e){} });
@@ -5024,7 +5034,9 @@ def cam_do_start_camd(name, node, path, kind, t0, geom=None):
         if _rec:
             CAM_SRC_SAVED[node] = _rec
             _alog("cam src save %s %s %s" % (node, _rec["kind"], str(_rec["arg"])[:60]))
-    if kind in ("image", "video", "stream"):
+    if kind in ("image", "video", "stream", "webcam"):
+        # webcam（浏览器 JPEG）同样是竖屏内容，必须按节点方位旋转进 1280x960
+        # 缓冲；否则云手机相机预览里的人脸会横躺。
         ost = cam_orient_state(name)
         if ost.get("auto") and geom.get("rotate") is None:
             oc = cam_orient_compute(name)

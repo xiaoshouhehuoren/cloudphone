@@ -217,12 +217,31 @@ def ystretch_filter(ys):
     return "scale=w='trunc(iw*%.6f/2)*2':h=ih" % ys
 
 
-def jpeg_vf(mirror=False):
-    # 尺寸无关：手机推来的 JPEG 可能是任意分辨率，先横向预拉伸再 standard fit。
-    parts = []
+def rotate_filters(rot):
+    """Rotate the buffer content the same way build_vf() does for live sources.
+
+    The HAL advertises sensor.orientation=90, so the camera app expects the
+    YU12 buffer to hold a landscape frame that it turns upright.  A JPEG frame
+    pushed from the browser is drawn upright in a portrait canvas, therefore it
+    must be rotated before it lands in the 1280x960 buffer — otherwise the
+    preview shows the picture on its side.
+    """
+    rot = int(rot or 0) % 360
+    if rot == 90:
+        return ["transpose=1"]
+    if rot == 180:
+        return ["transpose=2", "transpose=2"]
+    if rot == 270:
+        return ["transpose=2"]
+    return []
+
+
+def jpeg_vf(mirror=False, rotate=0, ystretch=None):
+    # 尺寸无关：手机推来的 JPEG 可能是任意分辨率，先旋转/镜像再 standard fit。
+    parts = rotate_filters(rotate)
     if mirror:
         parts.append("hflip")
-    ys = ystretch_filter(YSTRETCH)
+    ys = ystretch_filter(YSTRETCH if ystretch is None else float(ystretch))
     if ys:
         parts.append(ys)
     parts.append("scale=%d:%d:force_original_aspect_ratio=decrease" % (W, H))
@@ -231,10 +250,10 @@ def jpeg_vf(mirror=False):
     return ",".join(parts)
 
 
-def jpeg_one_cmd(path, mirror=False):
+def jpeg_one_cmd(path, mirror=False, rotate=0, ystretch=None):
     """Decode ONE JPEG file into one YU12 frame (about 44 ms per frame)."""
     return [FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "mjpeg",
-            "-i", path, "-vf", jpeg_vf(mirror), "-f", "rawvideo",
+            "-i", path, "-vf", jpeg_vf(mirror, rotate, ystretch), "-f", "rawvideo",
             "-pix_fmt", "yuv420p", "-"]
 
 
@@ -651,11 +670,13 @@ class Reader(threading.Thread):
 class JpegDecoder(threading.Thread):
     """Decode pushed JPEG frames into YU12 frames, one ffmpeg per frame."""
 
-    def __init__(self, node, on_frame, mirror=False):
+    def __init__(self, node, on_frame, mirror=False, rotate=0, ystretch=None):
         super().__init__(daemon=True)
         self.node = node
         self.on_frame = on_frame
         self.mirror = bool(mirror)
+        self.rotate = int(rotate or 0) % 360
+        self.ystretch = ystretch
         self.q = queue.Queue(maxsize=1)
         self.stop = threading.Event()
         self.frames = 0
@@ -691,7 +712,7 @@ class JpegDecoder(threading.Thread):
             try:
                 with open(self.tmp, "wb") as fh:
                     fh.write(data)
-                res = subprocess.run(jpeg_one_cmd(self.tmp, self.mirror),
+                res = subprocess.run(jpeg_one_cmd(self.tmp, self.mirror, self.rotate, self.ystretch),
                                      capture_output=True, timeout=5)
                 if len(res.stdout) == FRAME_SIZE:
                     self.frames += 1
@@ -903,7 +924,7 @@ class NodeRouter:
         with self.lock:
             self.static = None
         if kind == "jpeg":
-            dec = JpegDecoder(self.node, self._on_frame, self.mirror)
+            dec = JpegDecoder(self.node, self._on_frame, self.mirror, self.rotate, self.ystretch)
             with self.lock:
                 self.reader, self.decoder = None, dec
             dec.start()

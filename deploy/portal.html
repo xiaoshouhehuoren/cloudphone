@@ -13,18 +13,20 @@ button.on{background:rgba(91,140,255,.2);border-color:#5b8cff;color:#fff}
 #log{position:fixed;left:8px;bottom:58px;right:8px;color:#8ea2b6;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000}
 #kbar{position:fixed;left:0;right:0;bottom:0;height:52px;display:flex;gap:6px;padding:8px;background:#0e1720;border-top:1px solid #1b2b3b}
 #kinp{flex:1;min-width:0;background:#0b1420;color:#eef5fc;border:1px solid #26384a;border-radius:8px;padding:8px 10px;font-size:14px}
-#cam{position:fixed;right:8px;bottom:60px;width:126px;background:#0b1420;border:1px solid #2b3d52;border-radius:10px;overflow:hidden;display:none;z-index:8}
+#cam{position:fixed;right:8px;bottom:60px;width:152px;background:#0b1420;border:1px solid #2b3d52;border-radius:10px;overflow:hidden;display:none;z-index:8;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 #cam.show{display:block}
-#cam .bar{display:flex;gap:2px;padding:4px;background:#0e1720}
-#cam .bar button{flex:1;padding:3px 0;font-size:11px;border-radius:6px}
-#cam iframe{display:block;width:126px;height:150px;border:0;background:#000}
+#cam.big{left:6px;right:6px;top:48px;bottom:56px;width:auto;border-radius:12px}
+#cam .bar{display:flex;gap:3px;padding:5px;background:#0e1720}
+#cam .bar button{flex:1;padding:5px 0;font-size:12px;border-radius:6px}
+#cam iframe{display:block;width:152px;height:203px;border:0;background:#000}
+#cam.big iframe{width:100%;height:calc(100% - 36px)}
 </style></head><body>
 <header><b>云手机 <span id="dev"></span></b>
 <button id="btnCam">相机</button><button id="btnHome">桌面</button><button id="btnBack">返回</button></header>
 <div id="wrap"><img id="scr" alt="screen"></div>
 <div id="log">连接中…</div>
 <div id="kbar"><input id="kinp" placeholder="点这里输入文字，回车发送到手机" autocomplete="off"><button id="ksend">发送</button></div>
-<div id="cam"><div class="bar"><button data-lens="back" class="on">后</button><button data-lens="front">前</button><button id="btnCamClose">×</button></div><iframe id="camFrame"></iframe></div>
+<div id="cam"><div class="bar"><button data-lens="back" class="on">后</button><button data-lens="front">前</button><button id="btnCamBig">⤢</button><button id="btnCamClose">×</button></div><iframe id="camFrame" allow="camera; microphone; autoplay"></iframe></div>
 <script>
 (function(){
 var DEV='@@DEV@@', NODE='@@NODE@@', FACING='@@FACING@@';
@@ -78,19 +80,30 @@ kinp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault
 var cam=document.getElementById('cam'), frame=document.getElementById('camFrame');
 function backNode(){var n=parseInt(String(NODE).replace(/[^0-9]/g,''),10)||20;return '/dev/video'+(n%2?n-1:n)}
 function nodeFor(lens){var b=parseInt(backNode().replace(/[^0-9]/g,''),10);return '/dev/video'+(lens==='front'?b+1:b)}
-function camSrc(){return '/cam?device='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(NODE)+'&facing='+FACING+'&jpeg=1'}
-function openCam(){frame.src=camSrc();cam.classList.add('show');say('相机推流已开启（右下角小窗），可继续点按屏幕')}
+function camSrc(){return '/cam?device='+encodeURIComponent(DEV)+'&node='+encodeURIComponent(NODE)+'&facing='+FACING+'&jpeg=1&auto=1'}
+function setBig(b){cam.classList.toggle('big',b);say(b?'相机大窗（盖住画面）：点/滑仍可操作手机':'相机已缩到右下角')}
+function openCam(){
+  if(frame.getAttribute('src')!==camSrc()){frame.src=camSrc();cam.classList.add('big');}
+  cam.classList.add('show');
+  say('相机已开启（第一次请允许摄像头权限），可继续触控屏幕');
+}
 function closeCam(){cam.classList.remove('show');frame.src='about:blank';say('相机已关闭')}
 document.getElementById('btnCam').onclick=function(){if(cam.classList.contains('show'))closeCam();else openCam()};
 document.getElementById('btnCamClose').onclick=closeCam;
+document.getElementById('btnCamBig').onclick=function(){setBig(!cam.classList.contains('big'))};
 var lensBtns=document.querySelectorAll('#cam .bar [data-lens]');
 for(var i=0;i<lensBtns.length;i++){(function(b){b.onclick=function(){
   var lens=b.getAttribute('data-lens');
+  var old=NODE;
   for(var j=0;j<lensBtns.length;j++){lensBtns[j].classList.toggle('on',lensBtns[j]===b)}
-  post('/api/cam/lens',{name:DEV,lens:lens}).then(function(){
-    NODE=nodeFor(lens);FACING=(lens==='front'?'user':'environment');
-    frame.src=camSrc();
-  });
+  NODE=nodeFor(lens);FACING=(lens==='front'?'user':'environment');
+  post('/api/cam/lens',{name:DEV,lens:lens}).catch(function(){});
+  if(!cam.classList.contains('show'))return;
+  try{
+    frame.contentWindow.postMessage({cmd:'node',node:NODE},'*');
+    frame.contentWindow.postMessage({cmd:'facing',facing:FACING},'*');
+  }catch(e){ frame.src=camSrc(); }
+  say((lens==='front'?'前置':'后置')+'已切换 → '+NODE);
 }})(lensBtns[i])}
 loadScreen();
 })();
