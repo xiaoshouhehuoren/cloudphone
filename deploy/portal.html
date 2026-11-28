@@ -28,7 +28,13 @@ var scr=document.getElementById('scr'), log=document.getElementById('log');
 document.getElementById('dev').textContent=DEV;
 function say(m){log.textContent=m}
 function post(u,o){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o||{})}).then(function(r){return r.json().catch(function(){return {}})}).then(function(j){if(j&&j.error)say('失败: '+j.error);return j}).catch(function(){say('网络错误');return {ok:false}})}
-function loadScreen(){scr.src='/stream/'+encodeURIComponent(DEV)+'?t='+Date.now();say('屏幕已连接 · 点击=点按 拖动=滑动')}
+function loadScreen(){
+  // MJPEG 与 WebRTC 互斥：残留的 RTC 会话会让 /stream 返回 409，先停掉再取流。
+  post('/api/rtc/stop',{name:DEV}).then(function(){
+    scr.src='/stream/'+encodeURIComponent(DEV)+'?t='+Date.now();
+    say('屏幕已连接 · 点击=点按 拖动=滑动');
+  });
+}
 scr.onerror=function(){say('画面加载失败，3 秒后重试');setTimeout(loadScreen,3000)};
 function fx(e){var r=scr.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))}
 function fy(e){var r=scr.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))}

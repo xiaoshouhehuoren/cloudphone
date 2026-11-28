@@ -836,9 +836,22 @@ def kill_wx_pipeline(name):
 RTC_RTSP = "rtsp://127.0.0.1:8554/%s"
 
 
+def wake_screen(name):
+    """屏幕休眠时 screencap/screenrecord 只会产出黑帧（实测 screencap 15580B 全黑），
+    容器重启或熄屏后先唤醒并保持常亮。"""
+    for cmd in (["input", "keyevent", "224"], ["svc", "power", "stayon", "true"]):
+        try:
+            subprocess.run(["docker", "exec", name] + cmd, timeout=8,
+                           stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def capture_seed(name, w, h):
     """Grab one still frame first: screenrecord emits nothing on a fully idle
     display, so frame_pump needs a seed before the first damage frame arrives."""
+    wake_screen(name)
     path = "/tmp/rtc-seed-%s.raw" % name
     try:
         os.unlink(path)
@@ -904,6 +917,7 @@ class RTCSession(object):
     def start(self):
         kill_wx_pipeline(self.name)
         self._kill_capture()
+        wake_screen(self.name)
         self.boot_id = container_boot_id(self.name)
         self._boot_checked = time.time()
         w, h = screen_size(self.name)

@@ -33,7 +33,7 @@ REMOTE_MAX_SESSIONS = 3
 PORTAL_DENY = ('/api/cam/file', '/api/cam/files', '/api/cam/qr')
 PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key', '/api/text',
                     '/api/longpress', '/api/touch', '/api/snapshot',
-                    '/api/cam/state')
+                    '/api/cam/state', '/api/rtc/stop')
 REMOTE_LOCK = threading.Lock()
 
 
