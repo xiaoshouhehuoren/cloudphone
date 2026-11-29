@@ -22,15 +22,25 @@ button:active{opacity:.7}
 #kinp{flex:1;min-width:0;height:36px;padding:0 10px;border-radius:6px;border:1px solid #353c4f;background:#11141c;color:#fff;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
 #kinp:focus{border-color:#2a9d5c}
 #ksend{height:36px;padding:0 14px;background:#1d6f42;border-color:#2a9d5c}
-#cam{position:fixed;right:8px;bottom:calc(60px + var(--sb));width:152px;background:#111;border:1px solid #2a9d5c;border-radius:10px;overflow:hidden;display:none;flex-direction:column;z-index:30;box-shadow:0 4px 18px rgba(0,0,0,.75)}
+#cam{position:fixed;right:8px;bottom:calc(60px + var(--sb));width:156px;background:#111;border:1px solid #2a9d5c;border-radius:10px;overflow:hidden;display:none;flex-direction:column;z-index:30;box-shadow:0 4px 18px rgba(0,0,0,.75);touch-action:none}
 #cam.show{display:flex}
-#cam.big{left:6px;right:6px;top:calc(48px + var(--st));bottom:calc(56px + var(--sb));width:auto;height:auto}
-#cam .bar{height:36px;padding:0 6px;display:flex;align-items:center;gap:4px;background:#161a24;border-bottom:1px solid #2a2f3d}
+#cam.dragging{opacity:.9;border-color:#60a5fa;box-shadow:0 8px 26px rgba(0,0,0,.85)}
+#cam.big{left:6px!important;right:6px!important;top:calc(48px + var(--st))!important;bottom:calc(56px + var(--sb))!important;width:auto;height:auto}
+#cam .bar{height:32px;padding:0 5px 0 7px;display:flex;align-items:center;gap:3px;background:#161a24;border-bottom:1px solid #2a2f3d;cursor:grab;touch-action:none}
+#cam.dragging .bar{cursor:grabbing}
+#cam .bar .grip{font-size:11px;color:#64748b;margin-right:2px;letter-spacing:-1px}
 #cam .bar span{font-size:11px;color:#93c5fd;margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#cam .bar button{padding:4px 7px;font-size:11px}
-#cam video{width:152px;height:203px;object-fit:cover;display:block;background:#000;transform:scaleX(-1)}
+#cam .bar button{padding:3px 6px;font-size:11px;line-height:1.2}
+#cam video{width:156px;height:200px;object-fit:cover;display:block;background:#000;transform:scaleX(-1);cursor:grab;touch-action:none}
+#cam.dragging video{cursor:grabbing}
 #cam.rear video{transform:none}
-#cam.big video{width:100%;height:calc(100% - 36px);object-fit:contain}
+#cam.big video{width:100%;height:calc(100% - 62px);object-fit:contain;cursor:default}
+#cam .lensbar{height:30px;padding:3px 5px;display:flex;gap:4px;background:#141821;border-top:1px solid #232836}
+#cam .lensbar button{flex:1;padding:2px 0;font-size:11px}
+#cam.min{width:168px}
+#cam.min .bar{border-bottom:none}
+#cam.min video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#cam.min .lensbar{display:none}
 #toast{position:fixed;top:calc(52px + var(--st));left:50%;transform:translateX(-50%);background:rgba(0,0,0,.86);border:1px solid #333;padding:6px 12px;border-radius:14px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40;max-width:88vw;text-align:center}
 #toast.on{opacity:1}
 </style></head><body>
@@ -50,14 +60,18 @@ button:active{opacity:.7}
   <button id="ksend">发送</button>
 </div>
 <div id="cam">
-  <div class="bar">
+  <div class="bar" id="camBar">
+    <i class="grip">⠿</i>
     <span id="camLbl">相机</span>
-    <button id="btnCamBack">后</button>
-    <button id="btnCamFront">前</button>
+    <button id="btnCamMin" title="收起/展开">—</button>
     <button id="btnCamBig" title="放大/缩小">⤢</button>
-    <button id="btnCamClose">✕</button>
+    <button id="btnCamClose" title="关闭">✕</button>
   </div>
   <video id="camv" playsinline muted autoplay></video>
+  <div class="lensbar">
+    <button id="btnCamBack">后置</button>
+    <button id="btnCamFront">前置</button>
+  </div>
 </div>
 <div id="toast"></div>
 <script>
@@ -71,8 +85,10 @@ const camBox = document.getElementById('cam');
 const camv = document.getElementById('camv');
 const camLbl = document.getElementById('camLbl');
 const btnCam = document.getElementById('btnCam');
+const camBar = document.getElementById('camBar');
 const btnCamBack = document.getElementById('btnCamBack');
 const btnCamFront = document.getElementById('btnCamFront');
+const btnCamMin = document.getElementById('btnCamMin');
 const btnCamBig = document.getElementById('btnCamBig');
 const btnSen = document.getElementById('btnSen');
 const kinp = document.getElementById('kinp');
@@ -546,9 +562,73 @@ async function openCamFor(lens){
   const node = nodeFor(lens);
   connectCamWs(lens, node, rot, pickRecorderMime());
 }
+function clampCamPos(){
+  if(!camOpen || camBox.classList.contains('big') || !camBox.style.left) return;
+  const r = camBox.getBoundingClientRect();
+  const hdr = document.querySelector('header').getBoundingClientRect();
+  const kbar = document.getElementById('kbar').getBoundingClientRect();
+  const minX = 4, maxX = Math.max(minX, window.innerWidth - r.width - 4);
+  const minY = Math.round(hdr.bottom + 4);
+  const maxY = Math.max(minY, Math.round(kbar.top - r.height - 4));
+  const nx = Math.min(maxX, Math.max(minX, parseFloat(camBox.style.left) || r.left));
+  const ny = Math.min(maxY, Math.max(minY, parseFloat(camBox.style.top) || r.top));
+  camBox.style.left = nx + 'px';
+  camBox.style.top = ny + 'px';
+  camBox.style.right = 'auto';
+  camBox.style.bottom = 'auto';
+}
+(function bindCamDrag(){
+  let d = null;
+  function onDown(ev){
+    if(camBox.classList.contains('big')) return;
+    if(ev.target && ev.target.closest && ev.target.closest('button')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const r = camBox.getBoundingClientRect();
+    camBox.style.left = r.left + 'px';
+    camBox.style.top = r.top + 'px';
+    camBox.style.right = 'auto';
+    camBox.style.bottom = 'auto';
+    d = {id:ev.pointerId, sx:ev.clientX, sy:ev.clientY, ox:r.left, oy:r.top, w:r.width, h:r.height};
+    camBox.classList.add('dragging');
+    ev.currentTarget.setPointerCapture && ev.currentTarget.setPointerCapture(ev.pointerId);
+  }
+  function onMove(ev){
+    if(!d || ev.pointerId !== d.id) return;
+    ev.preventDefault();
+    const hdr = document.querySelector('header').getBoundingClientRect();
+    const kbar = document.getElementById('kbar').getBoundingClientRect();
+    const minX = 4, maxX = Math.max(minX, window.innerWidth - d.w - 4);
+    const minY = Math.round(hdr.bottom + 4);
+    const maxY = Math.max(minY, Math.round(kbar.top - d.h - 4));
+    const nx = Math.min(maxX, Math.max(minX, d.ox + (ev.clientX - d.sx)));
+    const ny = Math.min(maxY, Math.max(minY, d.oy + (ev.clientY - d.sy)));
+    camBox.style.left = Math.round(nx) + 'px';
+    camBox.style.top = Math.round(ny) + 'px';
+  }
+  function onUp(ev){
+    if(!d || ev.pointerId !== d.id) return;
+    d = null;
+    camBox.classList.remove('dragging');
+  }
+  [camBar, camv].forEach(el => {
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  });
+  window.addEventListener('resize', clampCamPos);
+})();
+function setCamMin(min){
+  camBox.classList.toggle('min', !!min);
+  if(min) camBox.classList.remove('big');
+  btnCamMin.textContent = min ? '＋' : '—';
+  requestAnimationFrame(clampCamPos);
+}
 function closeCam(){
   camOpen = false;
-  camBox.classList.remove('show', 'big');
+  camBox.classList.remove('show', 'big', 'min', 'dragging');
+  btnCamMin.textContent = '—';
   btnCam.classList.remove('on');
   stopCamPipeline();
   post('/api/cam/stop', {name:DEV, node:nodeFor(curLens), restore:true});
@@ -557,7 +637,13 @@ function closeCam(){
 btnCam.onclick = () => camOpen ? closeCam() : openCamFor(curLens);
 btnCamBack.onclick = () => { if(curLens !== 'back' || !camOpen) openCamFor('back'); };
 btnCamFront.onclick = () => { if(curLens !== 'front' || !camOpen) openCamFor('front'); };
-btnCamBig.onclick = () => camBox.classList.toggle('big');
+btnCamMin.onclick = () => setCamMin(!camBox.classList.contains('min'));
+btnCamBig.onclick = () => {
+  const toBig = !camBox.classList.contains('big');
+  if(toBig) setCamMin(false);
+  camBox.classList.toggle('big', toBig);
+  if(!toBig) requestAnimationFrame(clampCamPos);
+};
 document.getElementById('btnCamClose').onclick = closeCam;
 
 /* ==================== 4. 手机传感器同步 (WSS /ws/sensor) ==================== */
