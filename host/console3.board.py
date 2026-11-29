@@ -4424,6 +4424,7 @@ def drop_daemon(name):
 CAM_DIR = "/root/camin"
 CAM_JOBS = {}
 CAM_LOCK = threading.Lock()
+_WS_CAM_GEN = {}
 CAM_SEQ = threading.Lock()
 FFMPEG_BIN = "/root/ffmpeg" if os.path.exists("/root/ffmpeg") else "ffmpeg"
 CAM_DEFAULT_NODE = "/dev/video11"
@@ -6259,6 +6260,9 @@ class Handler(BaseHTTPRequestHandler):
         geom = {"fit": "cover" if fit != "contain" else "contain", "ystretch": 1.0, "mirror": False}
         if rotate is not None:
             geom["rotate"] = rotate
+        gen = time.time()
+        with CAM_LOCK:
+            _WS_CAM_GEN[node] = gen
         try:
             st = cam_do_start(name, node, arg, kind, geom=geom)
             self._ws_send(json.dumps({"type": "hello", "device": name, "node": node,
@@ -6270,6 +6274,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return
         chunks = 0
+        decoded_frames = 0
         total_bytes = 0
         last_ack = time.time()
         camd_hp = urlparse(CAM_CAMD_URL)
@@ -6322,8 +6327,15 @@ class Handler(BaseHTTPRequestHandler):
                                                "Content-Length": str(len(data)),
                                                "Connection": "keep-alive"})
                         resp = hconn.getresponse()
-                        resp.read()
+                        raw_resp = resp.read()
                         ok = (resp.status == 200)
+                        if ok and raw_resp:
+                            try:
+                                rj = json.loads(raw_resp.decode("utf-8", "ignore"))
+                                if isinstance(rj.get("decoded"), int):
+                                    decoded_frames = rj["decoded"]
+                            except Exception:
+                                pass
                         break
                     except Exception:
                         try:
@@ -6340,6 +6352,7 @@ class Handler(BaseHTTPRequestHandler):
                     last_ack = now
                     try:
                         self._ws_send(json.dumps({"type": "ack", "chunks": chunks,
+                                                  "decoded": decoded_frames,
                                                   "bytes": total_bytes}))
                     except Exception:
                         break
@@ -6351,10 +6364,15 @@ class Handler(BaseHTTPRequestHandler):
                     hconn.close()
             except Exception:
                 pass
-            try:
-                cam_do_stop(name, node=node, restore=True)
-            except Exception:
-                pass
+            with CAM_LOCK:
+                is_current = (_WS_CAM_GEN.get(node) == gen)
+                if is_current:
+                    _WS_CAM_GEN.pop(node, None)
+            if is_current:
+                try:
+                    cam_do_stop(name, node=node, restore=True)
+                except Exception:
+                    pass
             try:
                 self.connection.close()
             except Exception:

@@ -761,14 +761,55 @@ class PipeDecoder(threading.Thread):
 
     def _spawn(self):
         vf = jpeg_vf(self.mirror, self.rotate, self.ystretch, fit=self.fit)
-        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error",
-               "-probesize", "16384", "-analyzeduration", "50000"]
-        if self.fmt == "matroska":
-            cmd += ["-fflags", "+nobuffer", "-flags", "low_delay"]
-        cmd += ["-f", self.fmt, "-i", "-", "-vf", vf,
-                "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
+        # Note: DO NOT pass "-fflags +nobuffer" for piped MediaRecorder streams!
+        # In ffmpeg's matroska/webm demuxer, +nobuffer skips packet buffering during
+        # avformat_find_stream_info, discarding the very first keyframe (SPS/PPS + IDR)
+        # that MediaRecorder emits once at t=0, causing 0 decoded frames forever.
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "warning",
+               "-probesize", "131072", "-analyzeduration", "200000",
+               "-flags", "low_delay",
+               "-f", self.fmt, "-i", "-", "-vf", vf,
+               "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, bufsize=0)
+                                     stderr=subprocess.PIPE, bufsize=0)
+        self._err_th = threading.Thread(target=self._drain_stderr, args=(self.proc,), daemon=True)
+        self._err_th.start()
+
+    def _drain_stderr(self, p):
+        if p is None or p.stderr is None:
+            return
+        lines = 0
+        try:
+            for raw in p.stderr:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                lines += 1
+                if lines <= 8 or lines % 100 == 0:
+                    print("camd: pipe %s ffmpeg: %s" % (self.node, line[:200]), flush=True)
+        except Exception:
+            pass
+
+    def close_proc(self):
+        self.stop.set()
+        p = self.proc
+        if p is None:
+            return
+        try:
+            if p.stdin:
+                p.stdin.close()
+        except Exception:
+            pass
+        if p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(timeout=0.3)
+            except Exception:
+                try:
+                    p.kill()
+                    p.wait(timeout=0.5)
+                except Exception:
+                    pass
 
     def push(self, data):
         if self.stop.is_set() or not data:
@@ -804,20 +845,7 @@ class PipeDecoder(threading.Thread):
             self.errors += 1
             print("camd: pipe decode %s failed: %s" % (self.node, exc), flush=True)
         finally:
-            try:
-                if p.stdin:
-                    p.stdin.close()
-            except Exception:
-                pass
-            if p.poll() is None:
-                try:
-                    p.terminate()
-                    p.wait(timeout=2)
-                except Exception:
-                    try:
-                        p.kill()
-                    except Exception:
-                        pass
+            self.close_proc()
 
 
 class NodeRouter:
@@ -989,7 +1017,12 @@ class NodeRouter:
         for obj in (old, old_dec):
             if obj is not None:
                 obj.stop.set()
-                if getattr(obj, "proc", None) is not None and obj.proc.poll() is None:
+                if hasattr(obj, "close_proc"):
+                    try:
+                        obj.close_proc()
+                    except Exception:
+                        pass
+                elif getattr(obj, "proc", None) is not None and obj.proc.poll() is None:
                     obj.proc.terminate()
         if kind in ("idle", "image"):
             # 静态源：只解码一帧，写线程原样重复，省掉每节点一个常驻 ffmpeg。
@@ -1133,7 +1166,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = self.rfile.read(length)
             ok = router.feed(data)
-            self._send({"ok": ok, "bytes": len(data)})
+            dec = router.decoder
+            self._send({"ok": ok, "bytes": len(data), "decoded": dec.frames if dec else 0})
             return
         if not self.path.startswith("/set"):
             self._send({"error": "not found"}, 404)

@@ -492,7 +492,14 @@ function connectCamWs(lens, node, rot, picked){
         }
       }
       if(m.type === 'ack' && m.chunks > 0){
-        camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' ' + (camMode || '') + ' · ' + m.chunks;
+        const dec = typeof m.decoded === 'number' ? m.decoded : m.chunks;
+        camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' ' + (camMode || '') + ' · ' + dec + '帧';
+        if(picked && m.chunks >= 15 && dec === 0){
+          toast(picked.tag + ' 解码无画面，自动切 JPEG 推流', 2600);
+          if(camRec){ try{ if(camRec.state !== 'inactive') camRec.stop(); }catch(_){} camRec = null; }
+          try{ ws.onclose = null; ws.close(); }catch(_){}
+          connectCamWs(lens, node, rot, null);
+        }
       }
     }catch(_){}
   };
