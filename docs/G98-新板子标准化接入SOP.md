@@ -1,0 +1,104 @@
+# G98 新板子标准化接入 SOP（与 13-fuxi-v4 升级指南）
+
+> 目标：以后每采购/上线一块新的 RK3588（G98）云手机主板，按本手册标准化入网，**15–20 分钟内**即可被 XSHHR 控制面纳管、具备公网低延迟远程控制+人脸核验能力以及最新纯 RT v89（Agent 1.15.10 + Probe 1.11.12）。
+
+---
+
+## 1. 新板子到货后，我们要做什么？（人工分配 vs 脚本自动）
+
+每接入一块新板子，只需人工确定 **4 个唯一参数**，其余全部由脚本自动完成：
+
+| 序号 | 人工分配参数 | 示例（第 2 块板） | 说明 |
+|---|---|---|---|
+| 1 | `BOARD_ID` | `g98-02` | 全局唯一板子编号（递增：`g98-01`, `g98-02`...） |
+| 2 | `BACKEND_TUNNEL_PORT` | `19002` | 阿里云内网反向隧道端口（`172.18.0.1:19002` → 板子 `:8098`） |
+| 3 | `PORTAL_TUNNEL_PORT` | `18890` | prod（`sales-ck`）门户反代端口（多板门户路由时分配，当前单板为 `18889`） |
+| 4 | `EGRESS_PROXIES` | 5 个独立住宅/机房代理 URL | 写入 `/etc/g98/egress.conf`，保证 5 台云手机 IP 隔离 |
+
+> **关于公网门户多板扩展提醒**：当前 `prod`（`sales-ck.kuaihuoyun.com`）的 `ota_server.py` 转发单条隧道 `127.0.0.1:18889`；第 2 块板上线前，只需在 `ota_server.py` 把单上游改成按 `board_id` 查表映射 `18889 / 18890 / ...`（签发 `/r/<token>` 时在 token 记录里附带 `board_id`），后端接口 `POST /api/v1/instances/{name}/portal-link` 契约完全不用变。
+
+---
+
+## 2. 新板子 6 步标准化上线流程
+
+### 步骤 1：底包刷机与黄金镜像/灾备包导入
+1. 刷入与基线一致的 Armbian 系统（`6.18.48-ophub`，见 [G98-生产基线版本表.md](G98-生产基线版本表.md)），确保已加载 `binder_linux`、`v4l2loopback`（12 路节点 `video20..31`）、`docker`（26.1.5+）。
+2. 将灾备包与黄金镜像 `g98/redroid-panthor-rt:13-fuxi-v4` 导到新板子：
+```bash
+# 在已有基准板子打包一次黄金镜像（1.88GB，zstd 压缩后约 650MB）
+docker save g98/redroid-panthor-rt:13-fuxi-v4 | zstd -T0 -o g98-redroid-13-fuxi-v4.tar.zst
+
+# 在新板子导入镜像与宿主脚本
+zstd -dc g98-redroid-13-fuxi-v4.tar.zst | docker load
+tar -xzf g98_recovery_bundle_latest.tar.gz -C /
+```
+
+### 步骤 2：为新板子生成全新独立设备身份与代理出口（红线）
+> **严禁复用旧板子的 `/srv/redroid/wx-identities.conf`！** 每块新板子的 5 台云手机必须重新生成独立的 IMEI / Android ID / MAC / 序列号 / Wi-Fi BSSID，并在 `/etc/g98/egress.conf` 配置独立的 5 条代理出口。
+
+### 步骤 3：板子侧一键初始化（`g98_onboard_board.sh`）
+在新板子以 root 执行（以第 2 块板 `g98-02`、端口 `19002` 为例）：
+```bash
+bash /root/deploy/g98_onboard_board.sh \
+  --board-id g98-02 \
+  --tunnel-port 19002 \
+  --aliyun-host sales.qlingtech.com
+```
+脚本自动完成：
+- 生成本板独立 `/etc/g98/cloudphone.token`（64 位随机 hex，`0600`）
+- 生成本板独立隧道密钥 `/root/.ssh/g98_backend_tunnel_ed25519`
+- 写入 `/etc/g98/backend-tunnel.env`、`g98-backend-tunnel.service`、`g98-api.service`（注入 `G98_BOARD_ID=g98-02`）并启用
+- 终端打印可直接复制的**阿里云登记命令**及本板 `api_base / api_token`。
+
+### 步骤 4：阿里云侧登记新板子公钥（`aliyun_register_board.sh`）
+在阿里云（`sales.qlingtech.com`）直接执行上一步打印的命令：
+```bash
+bash /opt/g98-ops/aliyun_register_board.sh \
+  --board-id g98-02 \
+  --tunnel-port 19002 \
+  --pubkey "ssh-ed25519 AAAA... g98-02"
+```
+- 自动校验端口在 `19000..19999` 且未与其他板子冲突；
+- 以 `restrict,port-forwarding,permitlisten="172.18.0.1:19002"` 幂等写入 `/home/g98tunnel/.ssh/authorized_keys`，**无需重启 sshd**，5 秒内自动建链。
+
+### 步骤 5：拉起 5 台 `13-fuxi-v4` 云手机并一键验收
+```bash
+# 板子上按序创建 wx1..wx5
+for i in 1 2 3 4 5; do
+  G98_IMAGE=g98/redroid-panthor-rt:13-fuxi-v4 bash /srv/redroid/wx-start.sh "$i"
+  bash /root/g98-netup.sh "wx$i"
+done
+
+# 板子本地健康检查（要求 fail=0）
+python3 /root/tests/g98_health_check.py
+python3 /root/tests/verify_api1_preview.py wx1
+python3 /root/tests/verify_sensors.py wx1
+
+# 阿里云 XSHHR 容器内执行端到端冒烟（必须 SUMMARY: PASS）
+docker exec sales-partner-1-0-12-gateway-1 python3 /tmp/smoke_backend_api.py \
+  --base-url http://172.18.0.1:19002 \
+  --token "<新板子 token>" \
+  --instance wx1
+```
+
+### 步骤 6：录入 XSHHR 后台控制面
+将 `(board_id=g98-02, api_base=http://172.18.0.1:19002, api_token=<token>)` 录入 XSHHR 后台板子池，由后台调用 `POST /api/v1/instances/{name}/agent/provision` 完成 5 台云手机的自动纳管。
+
+---
+
+## 3. 存量板子（`g98-01`）从 `13-fuxi-v3` 无损升级到 `13-fuxi-v4` 指南
+
+`13-fuxi-v4` 已在 `wx5` 完成全量回归验证（Camera API1/Metadata、NV12 SoftAVCEnc、10 路传感器+实时同步、Device Coherence、纯 RT v89 `rt_status=boot_ok` + Probe `TS199-SR16K-B12` + Agent `1.15.10-rt-m3`，Camera provider 空闲 CPU `0.2%`），且使用与 `13-fuxi-v3` **完全一致的 `workphone.keystore` 签名**（SHA256 `07:EA:D9:75:...`）。
+
+单台无损升级（保留 `/srv/redroid/wxN` 数据、微信登录态与 Agent 绑定凭据）：
+```bash
+N=2   # 逐台升级 wx2/wx3/wx4，最后在低峰期升级 wx1
+rm -f /srv/redroid/wx${N}/dalvik-cache/arm64/system@product@app@WorkPhone*
+docker rm -f wx${N}
+G98_IMAGE=g98/redroid-panthor-rt:13-fuxi-v4 bash /srv/redroid/wx-start.sh ${N}
+bash /root/g98-netup.sh wx${N}
+python3 /root/tests/verify_api1_preview.py wx${N}
+python3 /root/tests/verify_sensors.py wx${N}
+```
+
+> **秒级回滚**：只需将 `G98_IMAGE` 改回 `g98/redroid-panthor-rt:13-fuxi-v3` 并删掉上述 `WorkPhone*` dalvik-cache 重建容器即可。
