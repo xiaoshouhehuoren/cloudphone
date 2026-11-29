@@ -226,8 +226,9 @@ class Checker:
                 "mac=$(cat /sys/class/net/eth0/address 2>/dev/null); "
                 "fake=$(dumpsys sensorservice 2>/dev/null | grep -ic 'Fake ' || true); "
                 "fmq=$(logcat -d -t 200 2>/dev/null | grep -c 'pointer has become misaligned' || true); "
+                "prov=$(md5sum /vendor/bin/hw/android.hardware.camera.provider@2.4-service 2>/dev/null | cut -d' ' -f1); "
                 "echo BOOT=$boot; echo CAMS=$cams; echo MM=$mm; "
-                "echo AID=$aid; echo SER=$ser; echo MAC=$mac; echo FAKE_SENS=$fake; echo FMQ_ERR=$fmq"
+                "echo AID=$aid; echo SER=$ser; echo MAC=$mac; echo FAKE_SENS=$fake; echo FMQ_ERR=$fmq; echo PROV_MD5=$prov"
             )
             rc, out, err = run_cmd(["docker", "exec", name, "sh", "-c", cmd], timeout=12)
             if rc != 0:
@@ -258,6 +259,10 @@ class Checker:
             fmq_n = int(kv.get("FMQ_ERR", "0") or "0")
             self.add("PASS" if fmq_n == 0 else "FAIL",
                      name, "sensors_fmq_aligned", f"misaligned_recent={fmq_n}")
+
+            prov_md5 = kv.get("PROV_MD5", "")
+            self.add("PASS" if prov_md5 == "e1d0428d89c849b88b935f08d202b0e2" else "FAIL",
+                     name, "camera_provider_hi_fix", f"md5={prov_md5 or 'missing'}")
 
             identities[name] = {
                 "aid": kv.get("AID", ""),

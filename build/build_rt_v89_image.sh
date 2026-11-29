@@ -19,6 +19,7 @@ for f in framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe-s
   [[ -f "$f" ]] || { echo "ERROR: missing $WORK_DIR/$f" >&2; exit 1; }
 done
 
+cp /root/artifacts/android.hardware.camera.provider@2.4-service ./camera.provider-2.4-service
 cp /root/camera_v7.so ./camera_v7.so
 cp /root/g98-sensors.dex ./g98-sensors.dex
 cp /root/artifacts/g98-sensors.rc ./g98-sensors.rc
@@ -38,12 +39,13 @@ grep -q "android.hardware.sensors" ./vintf_manifest.xml
 chmod 0644 framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe-signed.apk \
   camera_v7.so g98-sensors.dex g98-sensors.rc g98_sensors_trace.bin.gz \
   media_profiles_V1_0.xml libstagefright_soft_avcenc.so vintf_manifest.xml g98-excluded-hardware.xml
-chmod 0755 g98-sensors.sh
+chmod 0755 g98-sensors.sh camera.provider-2.4-service
 
 # NOTE: Redroid container image has no /bin/sh for Dockerfile RUN layers; use host chmod + pure COPY.
 cat > Dockerfile <<'EOF'
 FROM g98/redroid-panthor-rt:13-fuxi-v3
 
+COPY camera.provider-2.4-service /vendor/bin/hw/android.hardware.camera.provider@2.4-service
 COPY framework_v89.jar /system/framework/framework.jar
 COPY rt.dex /system_ext/etc/salespartner/rt.dex
 COPY libsalespartner_rt.so /system_ext/lib64/libsalespartner_rt.so

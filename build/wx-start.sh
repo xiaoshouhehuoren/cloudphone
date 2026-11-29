@@ -170,6 +170,23 @@ ensure_soft_avcenc() {
   docker exec "$C" sh -c 'kill $(pidof media.codec) 2>/dev/null' >/dev/null 2>&1 || true
 }
 
+ensure_camera_provider() {
+  # 13-fuxi-v3 基础镜像里的 provider@2.4-service (md5 90938c54) 仍带旧空实现 HandleImporter，
+  # 第 8 帧后 mCirculatingBuffers 悬空会触发 "rejecting invalid output[0] ... (-38)" 致摄像头卡死。
+  # 停 provider 后再覆盖，避免运行中拷贝报 ETXTBSY；随后 configure_camera 会统一拉起。
+  local SRC=/root/artifacts/android.hardware.camera.provider@2.4-service
+  local DST=/vendor/bin/hw/android.hardware.camera.provider@2.4-service
+  [ -f "$SRC" ] || return 0
+  docker cp "$SRC" "$C:$DST.new" >/dev/null 2>&1 || return 0
+  if docker exec "$C" /system/bin/sh -c 'dst=$1; [ -f "$dst" ] && cmp -s "$dst.new" "$dst"' sh "$DST" >/dev/null 2>&1; then
+    docker exec "$C" rm -f "$DST.new" >/dev/null 2>&1 || true
+    return 0
+  fi
+  docker exec "$C" setprop ctl.stop vendor.camera-provider-2-4-legacy >/dev/null 2>&1 || true
+  sleep 1
+  docker exec "$C" /system/bin/sh -c 'dst=$1; chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"' sh "$DST" >/dev/null 2>&1 || true
+}
+
 ensure_camera_hal() {
   # androidboot.hardware=mt6983 使 hw_get_module 优先加载 camera.mt6983.so，
   # 同步铺入 camera.mt6983.so 与 camera.redroid.so 避免新建实例回退到基础镜像里的旧 HAL。
@@ -325,6 +342,7 @@ ensure_adbkeyboard
 ensure_sensors
 ensure_media_profiles
 ensure_soft_avcenc
+ensure_camera_provider
 ensure_camera_hal
 configure_camera
 start_touch
