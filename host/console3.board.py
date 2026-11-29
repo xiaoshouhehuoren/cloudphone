@@ -792,9 +792,9 @@ def rtc_active():
         return any(st.alive() for st in RTC_SESSIONS.values())
 
 
-RTC_IDLE_TIMEOUT = float(os.environ.get("G98_RTC_IDLE_TIMEOUT", "30"))
-# 起流后一直没人 WHEP 进来（页面在瞎重试）时，等待上限要比正常心跳超时短。
-RTC_FIRST_VIEW = float(os.environ.get("G98_RTC_FIRST_VIEW", "15"))
+RTC_IDLE_TIMEOUT = float(os.environ.get("G98_RTC_IDLE_TIMEOUT", "45"))
+# 起流后一直没人 WHEP/WS 进来时，等待上限要比正常心跳超时短（需留出冷启动时间）。
+RTC_FIRST_VIEW = float(os.environ.get("G98_RTC_FIRST_VIEW", "25"))
 
 
 def rtc_reap_idle(now=None):
@@ -858,18 +858,42 @@ def wake_screen(name):
             pass
 
 
-def capture_seed(name, w, h):
+def capture_seed(name, w, h, wake=False):
     """Grab one still frame first: screenrecord emits nothing on a fully idle
-    display, so frame_pump needs a seed before the first damage frame arrives."""
-    wake_screen(name)
+    display, so frame_pump needs a seed before the first damage frame arrives.
+    Prefer raw screencap (uncompressed RGBA, ~0.25s) over 'screencap -p' PNG (~1.3s)."""
+    if wake:
+        wake_screen(name)
     path = "/tmp/rtc-seed-%s.raw" % name
     try:
         os.unlink(path)
     except OSError:
         pass
+    # Fast path: raw screencap (12B or 16B header + sw*sh*4 RGBA) -> ffmpeg scale directly
+    try:
+        proc = subprocess.run(["docker", "exec", name, "screencap"],
+                              capture_output=True, timeout=12)
+        raw = proc.stdout if proc.returncode == 0 else b""
+        if len(raw) >= 16:
+            sw, sh, fmt = struct.unpack("<III", raw[:12])
+            body_len = sw * sh * 4
+            if fmt == 1 and sw > 0 and sh > 0 and len(raw) in (12 + body_len, 16 + body_len):
+                hdr = len(raw) - body_len
+                ff = subprocess.run(
+                    [FFMPEG_STREAM, "-hide_banner", "-loglevel", "error",
+                     "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (sw, sh),
+                     "-i", "-", "-vf", "scale=%d:%d:flags=fast_bilinear" % (w, h),
+                     "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-y", path],
+                    input=raw[hdr:], timeout=10,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if ff.returncode == 0 and os.path.getsize(path) == w * h * 3:
+                    return path
+    except Exception:  # noqa: BLE001
+        pass
+    # Fallback: screencap -p PNG
     cmd = ("docker exec %s screencap -p | %s -hide_banner -loglevel error "
            "-f image2pipe -vcodec png -i - -vf scale=%d:%d:flags=fast_bilinear "
-           "-frames:v 1 -pix_fmt rgb24 -f rawvideo %s"
+           "-frames:v 1 -pix_fmt rgb24 -f rawvideo -y %s"
            % (name, FFMPEG_STREAM, w, h, path))
     try:
         subprocess.run(["bash", "-c", cmd], timeout=20,
@@ -941,7 +965,7 @@ class RTCSession(object):
         k = min(1.0, (float(RTC_CAP_W * RTC_CAP_H) / float(w * h)) ** 0.5)
         cw = max(2, int(round(w * k / 2.0)) * 2)
         ch = max(2, int(round(h * k / 2.0)) * 2)
-        seed = capture_seed(self.name, cw, ch)
+        seed = capture_seed(self.name, cw, ch, wake=False)
         pump = "/root/frame_pump.py %d %d %d" % (cw, ch, RTC_FPS)
         if seed:
             pump += " " + seed
@@ -961,9 +985,14 @@ class RTCSession(object):
                                      stdin=subprocess.DEVNULL,
                                      stdout=self._logf, stderr=subprocess.STDOUT,
                                      start_new_session=True)
-        time.sleep(1.2)
+        time.sleep(0.7)
         if self.proc.poll() is not None:
             raise RuntimeError("Mediamtx 推流进程退出：" + self.tail(260))
+        # Reset timestamps AFTER pipeline actually spawns so slow wake/seed never
+        # eats into RTC_FIRST_VIEW and triggers premature rtc_reap_idle.
+        now = time.time()
+        self.started_at = now
+        self.last_view = now
         return self
 
     def _container_restarted(self):
@@ -2168,7 +2197,7 @@ function rtcStart(name){
     console.warn('webrtc', reason || 'failed');
     rtcFallback(gen, name);
   }
-  RTCP.timer = setTimeout(function(){ if(gen === RTCP.gen && !RTCP.got) fail('timeout'); }, 12000);
+  RTCP.timer = setTimeout(function(){ if(gen === RTCP.gen && !RTCP.got) fail('timeout'); }, 18000);
   function reveal(){
     if(gen !== RTCP.gen) return;
     RTCP.got = true; RTCP.retries = 0;
@@ -6555,6 +6584,10 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     continue
                 a = str(msg.get("a") or "")[:1].lower()
+                with RTC_LOCK:
+                    _rtc_st = RTC_SESSIONS.get(name)
+                if _rtc_st is not None:
+                    _rtc_st.touch()
                 if a == "k":
                     code = int(msg.get("code") or 0)
                     if not touch_send(name, "K %d" % code):
@@ -6718,8 +6751,7 @@ class Handler(BaseHTTPRequestHandler):
             with RTC_LOCK:
                 st = RTC_SESSIONS.get(name)
             if st is not None:
-                st.last_view = time.time()
-            st.viewed = True
+                st.touch()
             RTC_STARTS.pop(name, None)
         try:
             self.send_response(code)
@@ -7221,7 +7253,7 @@ class Handler(BaseHTTPRequestHandler):
             with RTC_LOCK:
                 st = RTC_SESSIONS.get(name)
             if st is not None:
-                st.last_view = time.time()
+                st.touch()
             return self._json({"ok": True, "alive": st is not None})
         if p == "/api/rtc/stop":
             n = rtc_stop(name)

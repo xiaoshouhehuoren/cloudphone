@@ -304,7 +304,7 @@ function startWssScreen(){
         if(scrRetry >= 2) startMjpegFallback('H.264 建流超时');
         else startWssScreen();
       }
-    }, 8000);
+    }, 15000);
 
     ws.onmessage = (ev) => {
       if(typeof ev.data === 'string'){

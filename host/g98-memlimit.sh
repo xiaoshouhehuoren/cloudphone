@@ -6,12 +6,13 @@
 # the kernel just drops its page cache first. memory.max is the hard line that
 # would OOM-kill; it is set well above the observed working set on purpose.
 #
-# Defaults: soft 2048MB, hard 3072MB (observed real usage 1.4-1.8GB per
-# instance with WeChat + camera stack). Override with
-# G98_MEM_HIGH_MB / G98_MEM_MAX_MB.
+# Defaults: soft 2688MB, hard 3584MB (active WeChat + push + system_server +
+# page cache routinely reaches ~2.1-2.4GB; 2048MB triggered continuous memory.high
+# throttling, swap thrashing and 15-20s screencap stalls on 16GB RK3588 boards).
+# Override with G98_MEM_HIGH_MB / G98_MEM_MAX_MB.
 set -u
-HIGH="${G98_MEM_HIGH_MB:-2048}"
-MAX="${G98_MEM_MAX_MB:-3072}"
+HIGH="${G98_MEM_HIGH_MB:-2688}"
+MAX="${G98_MEM_MAX_MB:-3584}"
 DOCKER=/usr/bin/docker
 [ -x "$DOCKER" ] || DOCKER=docker
 

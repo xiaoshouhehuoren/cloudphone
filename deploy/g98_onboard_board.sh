@@ -129,6 +129,12 @@ WantedBy=multi-user.target
 EOF
 fi
 
+# Avoid aggressive swap thrashing on 16GB RK3588 boards under WeChat workloads
+cat > /etc/sysctl.d/99-g98-memory.conf <<'EOF'
+vm.swappiness = 20
+EOF
+sysctl -w vm.swappiness=20 >/dev/null 2>&1 || true
+
 systemctl daemon-reload
 systemctl enable --now g98-api.service
 systemctl enable --now g98-backend-tunnel.service

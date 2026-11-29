@@ -39,9 +39,9 @@ read -r S M P A < <(awk -v c="$C" '$1==c {print $2, $3, $4, $5}' "$CONF")
 [ -n "${S:-}" ] && [ -n "${A:-}" ] || { echo "no identity for $C" >&2; exit 1; }
 create() {
   mkdir -p "/srv/redroid/$C"
-  # 内存上限：软线由 g98-memlimit.timer 每 5 分钟写 memory.high=2G；
-  # 这里给 docker 一个硬上界（3G + 1G swap），防止单实例把整板拖进 OOM。
-  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "/srv/redroid/$C:/data" --device /dev/dri --memory 3g --memory-swap 4g "$IMG" \
+  # 内存上限：软线由 g98-memlimit.timer 每 5 分钟写 memory.high=2688M；
+  # 这里给 docker 一个硬上界（3584M + 1G swap），避免微信活跃工作集顶破软限触发内核节流。
+  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "/srv/redroid/$C:/data" --device /dev/dri --memory 3584m --memory-swap 4608m "$IMG" \
     qemu=1 androidboot.hardware=mt6983 \
     androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" androidboot.redroid_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
