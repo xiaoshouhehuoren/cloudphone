@@ -21,7 +21,7 @@ button:active{opacity:.7}
 #kbar{position:fixed;left:0;right:0;bottom:0;height:calc(52px + var(--sb));padding:0 8px var(--sb);background:rgba(16,18,24,.96);border-top:1px solid #232733;display:flex;align-items:center;gap:6px;z-index:20}
 #kinp{flex:1;min-width:0;height:36px;padding:0 10px;border-radius:6px;border:1px solid #353c4f;background:#11141c;color:#fff;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
 #kinp:focus{border-color:#2a9d5c}
-#ksend{height:36px;padding:0 14px;background:#1d6f42;border-color:#2a9d5c}
+#kdel,#kent{height:36px;padding:0 10px;font-size:13px}
 #cam{position:fixed;right:8px;bottom:calc(60px + var(--sb));width:156px;background:#111;border:1px solid #2a9d5c;border-radius:10px;overflow:hidden;display:none;flex-direction:column;z-index:30;box-shadow:0 4px 18px rgba(0,0,0,.75);touch-action:none}
 #cam.show{display:flex}
 #cam.dragging{opacity:.9;border-color:#60a5fa;box-shadow:0 8px 26px rgba(0,0,0,.85)}
@@ -56,8 +56,9 @@ button:active{opacity:.7}
   <img id="scr" alt="">
 </div>
 <div id="kbar">
-  <input id="kinp" type="text" placeholder="输入文字后点发送…" autocomplete="off" autocorrect="off" spellcheck="false">
-  <button id="ksend">发送</button>
+  <input id="kinp" type="text" placeholder="直接打字即时输入（中英文/退格/回车）…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+  <button id="kdel" title="退格">⌫</button>
+  <button id="kent" title="回车">↵</button>
 </div>
 <div id="cam">
   <div class="bar" id="camBar">
@@ -372,14 +373,73 @@ document.getElementById('btnHome').onclick = () => {
   if(!sendInput({a:'k', code:3})) post('/api/key', {name:DEV, code:3});
 };
 
-function sendText(){
-  const t = kinp.value; if(!t) return;
-  kinp.value = '';
-  post('/api/text', {name:DEV, text:t});
-  toast('已发送文字');
+// 即时键盘直通：在底部输入框打字、选完中文候选词、按退格/回车，均直接输入云手机，无需点“发送”
+let kbComposing = false, kbBuf = '', kbTimer = 0;
+function pushKey(code){
+  if(!sendInput({a:'k', code})) post('/api/key', {name:DEV, code});
 }
-document.getElementById('ksend').onclick = sendText;
-kinp.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ ev.preventDefault(); sendText(); } });
+function pushText(t){
+  if(!t) return;
+  if(!sendInput({a:'x', text:t})) post('/api/text', {name:DEV, text:t});
+}
+function flushKbBuf(){
+  clearTimeout(kbTimer); kbTimer = 0;
+  if(!kbBuf) return;
+  const s = kbBuf; kbBuf = '';
+  pushText(s);
+}
+function queueAscii(ch){
+  kbBuf += ch;
+  clearTimeout(kbTimer);
+  kbTimer = setTimeout(flushKbBuf, 120);
+}
+function commitInputBox(){
+  if(kbComposing) return;
+  const t = kinp.value;
+  if(!t) return;
+  kinp.value = '';
+  if(kbBuf){ flushKbBuf(); }
+  // 单字符 ASCII 走微批量合并，中文/粘贴整句立即直发
+  if(t.length === 1 && t.charCodeAt(0) <= 127){
+    queueAscii(t);
+  }else{
+    pushText(t);
+  }
+}
+kinp.addEventListener('compositionstart', () => { kbComposing = true; });
+kinp.addEventListener('compositionend', () => {
+  kbComposing = false;
+  setTimeout(commitInputBox, 0);
+});
+kinp.addEventListener('input', (ev) => {
+  if(kbComposing || ev.isComposing) return;
+  commitInputBox();
+});
+kinp.addEventListener('keydown', (ev) => {
+  if(kbComposing || ev.isComposing) return;
+  if(ev.key === 'Backspace' && !kinp.value){
+    ev.preventDefault();
+    flushKbBuf();
+    pushKey(67);
+    return;
+  }
+  if(ev.key === 'Enter'){
+    ev.preventDefault();
+    commitInputBox();
+    flushKbBuf();
+    pushKey(66);
+  }
+});
+document.getElementById('kdel').onclick = () => { flushKbBuf(); pushKey(67); kinp.focus(); };
+document.getElementById('kent').onclick = () => { commitInputBox(); flushKbBuf(); pushKey(66); kinp.focus(); };
+// 电脑端打开门户时，无需点输入框也能直接敲键盘
+document.addEventListener('keydown', (ev) => {
+  if(document.activeElement === kinp || ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing) return;
+  if(ev.key === 'Backspace'){ ev.preventDefault(); flushKbBuf(); pushKey(67); return; }
+  if(ev.key === 'Enter'){ ev.preventDefault(); flushKbBuf(); pushKey(66); return; }
+  if(ev.key === 'Escape'){ ev.preventDefault(); pushKey(4); return; }
+  if(ev.key.length === 1){ ev.preventDefault(); queueAscii(ev.key); }
+});
 
 /* ==================== 3. 相机低延迟推流 (WSS MediaRecorder H264 + WSS JPEG 降级) ==================== */
 let camOpen = false, camStream = null, camWs = null, camRec = null, camPushT = 0;

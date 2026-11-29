@@ -1599,7 +1599,7 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
           <div class="vactions">
             <span id="vmode" class="mode">MJPEG</span>
             <button class="toolbtn" id="camopen" title="图片、视频或外部流注入云手机相机"><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>相机</button>
-            <button class="toolbtn" id="camqrbtn" title="手机扫码，把手机摄像头送进云手机">扫码</button>
+            <button class="toolbtn" id="camqrbtn" title="生成外网一次性二维码，手机扫码远程操控与推流">扫码</button>
             <button class="toolbtn" id="wechat">打开微信</button>
             <button class="toolbtn" id="zoom">放大</button>
             <button class="toolbtn" id="locopen" title="修改 GNSS/GPS 定位">定位</button>
@@ -1718,12 +1718,12 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
 <div id="toast"></div>
 <div id="qrmodal" class="qrwrap hide">
   <div class="qrcard">
-    <div class="eyebrow">Mobile camera</div>
-    <h3>用手机扫码</h3>
-    <div class="mini">手机和板子连同一网络。扫码后允许摄像头权限，手机画面会注入到云手机的相机节点。</div>
-    <img id="qrimg" alt="手机摄像头二维码">
+    <div class="eyebrow">Public one-time portal</div>
+    <h3>手机扫码远程接管</h3>
+    <div class="mini">外网可用（4G/5G/任意 Wi-Fi）。扫码进入一次性远程门户，支持触控、键盘输入、相机推流与传感器同步。</div>
+    <img id="qrimg" alt="外网一次性远程门户二维码">
     <div id="qrlog">生成中…</div>
-    <div class="camrow"><button class="ghost" id="qrpublic">外网一次性链接</button><button class="ghost" id="qrclose">关闭</button></div>
+    <div class="camrow"><button class="ghost" id="qrpublic">重新生成</button><button class="ghost" id="qrclose">关闭</button></div>
   </div>
 </div>
 <div id="livewrap" class="hide">
@@ -2604,32 +2604,28 @@ function openCam(){ camFillNodes(); setTab('cam'); setTimeout(camLibLoad, 150); 
 function closeCam(){ setTab('info'); }
 el('camopen').addEventListener('click', openCam);
 // desktop camera controls now live in the inspector "相机" tab
-function openQR(pub){
+function openQR(){
   if(!S.sel) return toast('先选一台实例');
   var node = el('camnode').value || '/dev/video20';
   // 节点号奇偶对应镜头：前置是 base+1（见 camNodeFor），后置是 base。
   var facing = (parseInt(String(node).replace(/[^0-9]/g, ''), 10) % 2) ? 'user' : 'environment';
   el('qrmodal').classList.remove('hide');
   el('qrimg').removeAttribute('src');
-  el('qrlog').textContent = pub ? '正在向外网网关申领一次性链接…' : '正在生成二维码…';
+  el('qrlog').textContent = '正在向外网网关申领一次性链接…';
   fetch('/api/cam/qr?name=' + encodeURIComponent(S.sel) + '&node=' + encodeURIComponent(node)
-        + '&facing=' + encodeURIComponent(facing) + (pub ? '&public=1' : ''))
+        + '&facing=' + encodeURIComponent(facing) + '&public=1')
     .then(function(r){ return r.json(); })
     .then(function(j){
       if(!j || j.error){ el('qrlog').textContent = (j && j.error) || '生成失败'; return; }
       el('qrimg').src = j.png;
-      if(j.public){
-        el('qrlog').textContent = '外网一次性 · ' + j.url + ' · ' +
-          Math.round((j.expires_in || 300) / 60) + ' 分钟内首次打开有效，打开后可继续用 30 分钟；再打开需重新生成';
-      } else {
-        el('qrlog').textContent = 'https://' + j.host + ':' + j.port + '/m · 手机全功能操控';
-      }
+      el('qrlog').textContent = '外网一次性 · ' + j.url + ' · ' +
+        Math.round((j.expires_in || 300) / 60) + ' 分钟内首次打开有效，打开后可继续用 30 分钟；再打开需点“重新生成”';
     })
     .catch(function(e){ el('qrlog').textContent = '请求失败：' + e; });
 }
 function closeQR(){ el('qrmodal').classList.add('hide'); }
 el('camqrbtn').addEventListener('click', function(){ closeCam(); openQR(); });
-el('qrpublic').addEventListener('click', function(){ openQR(true); });
+el('qrpublic').addEventListener('click', function(){ openQR(); });
 el('qrclose').addEventListener('click', closeQR);
 el('qrmodal').addEventListener('click', function(e){ if(e.target === this) closeQR(); });
 document.addEventListener('keydown', function(e){
@@ -5673,35 +5669,84 @@ def screenshot(name):
 ADB_IME = "com.android.adbkeyboard/.AdbIME"
 
 
-def type_text(name, text):
-    tmp = "/data/local/tmp/g98_type.txt"
-    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    ok, _ = cshell_run(name, "printf '%s' " + b64 + " | base64 -d > " + tmp, timeout=6)
+_IME_STATE = {}
+_IME_LOCK = threading.Lock()
+_TYPE_LOCKS = {}
+_TYPE_LOCKS_GUARD = threading.Lock()
+
+
+def _type_lock(name):
+    with _TYPE_LOCKS_GUARD:
+        lk = _TYPE_LOCKS.get(name)
+        if lk is None:
+            lk = threading.Lock()
+            _TYPE_LOCKS[name] = lk
+        return lk
+
+
+def _ensure_adb_ime(name):
+    """快速切换到 ADBKeyboard 并短时保持，避免连续中文输入时每次切 IME 卡 1 秒。"""
+    now = time.time()
+    with _IME_LOCK:
+        st = _IME_STATE.get(name)
+        if st and st.get("active") and now - st.get("at", 0) < 25:
+            st["at"] = now
+            return True, ""
+    ok, out = cshell_run(name, "ime list -s; echo ---; settings get secure default_input_method", timeout=6)
     if not ok:
-        try:
-            subprocess.run(["docker", "exec", "-i", name, "sh", "-c", "cat > " + tmp],
-                           input=text.encode("utf-8"), capture_output=True, timeout=12)
-            ok = True
-        except Exception as exc:  # noqa: BLE001
-            return False, "写入失败: " + str(exc)
-    if any(ord(ch) > 127 for ch in text):
-        rc, out, _ = dexec(name, ["sh", "-c", "ime list -s"], timeout=10)
-        if "adbkeyboard" not in out:
-            return False, "这个容器里没装 ADBKeyboard，中文打不进去（英文数字可以）"
-        _, prev, _ = dexec(name, ["sh", "-c", "settings get secure default_input_method"], timeout=10)
-        prev = prev.strip()
-        dexec(name, ["sh", "-c", "ime set " + ADB_IME], timeout=10)
-        time.sleep(0.35)
-        rc, out, err = dexec(name, ["sh", "-c", 'am broadcast -a ADB_INPUT_TEXT --es msg "$(cat ' + tmp + ')"'], timeout=15)
-        time.sleep(0.45)
-        if prev and "adbkeyboard" not in prev:
-            dexec(name, ["sh", "-c", "ime set " + prev], timeout=10)
-        return rc == 0 and "Broadcast completed" in (out + err), (out + err).strip()[:200]
-    ok2, out2 = cshell_run(name, "input text \"$(cat " + tmp + ")\"", timeout=8)
-    if ok2:
+        _, out, _ = dexec(name, ["sh", "-c", "ime list -s; echo ---; settings get secure default_input_method"], timeout=10)
+    if "adbkeyboard" not in (out or ""):
+        return False, "这个容器里没装 ADBKeyboard，中文打不进去（英文数字可以）"
+    parts = (out or "").split("---")
+    cur = parts[1].strip() if len(parts) > 1 else ""
+    if "adbkeyboard" not in cur:
+        ok2, _ = cshell_run(name, "ime set " + ADB_IME, timeout=6)
+        if not ok2:
+            dexec(name, ["sh", "-c", "ime set " + ADB_IME], timeout=10)
+        time.sleep(0.28)
+    with _IME_LOCK:
+        _IME_STATE[name] = {"active": True, "at": time.time(), "prev": cur}
+    return True, ""
+
+
+def type_text(name, text):
+    if not text:
         return True, ""
-    rc, out, err = dexec(name, ["sh", "-c", 'input text "$(cat ' + tmp + ')"'], timeout=15)
-    return rc == 0, (out + err).strip()[:200]
+    with _type_lock(name):
+        tmp = "/data/local/tmp/g98_type.txt"
+        b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        ok, _ = cshell_run(name, "printf '%s' " + b64 + " | base64 -d > " + tmp, timeout=6)
+        if not ok:
+            try:
+                subprocess.run(["docker", "exec", "-i", name, "sh", "-c", "cat > " + tmp],
+                               input=text.encode("utf-8"), capture_output=True, timeout=12)
+                ok = True
+            except Exception as exc:  # noqa: BLE001
+                return False, "写入失败: " + str(exc)
+        if any(ord(ch) > 127 for ch in text):
+            ok_ime, msg_ime = _ensure_adb_ime(name)
+            if not ok_ime:
+                return False, msg_ime
+            # 优先走 ADB_INPUT_B64（避免引号/换行/空格转义问题），兼容仅支持 ADB_INPUT_TEXT 的版本
+            ok2, out2 = cshell_run(name, "am broadcast -a ADB_INPUT_B64 --es msg " + b64, timeout=8)
+            if ok2 and "Broadcast completed" in (out2 or ""):
+                return True, ""
+            cmd_t = 'am broadcast -a ADB_INPUT_TEXT --es msg "$(cat ' + tmp + ')"'
+            ok3, out3 = cshell_run(name, cmd_t, timeout=8)
+            if ok3 and "Broadcast completed" in (out3 or ""):
+                return True, ""
+            rc, out, err = dexec(name, ["sh", "-c", cmd_t], timeout=15)
+            return rc == 0 and "Broadcast completed" in (out + err), (out + err).strip()[:200]
+        # ASCII 空格需转成 %s，否则 Android input text 会截断空格后内容
+        if " " in text:
+            safe = text.replace(" ", "%s")
+            b64s = base64.b64encode(safe.encode("utf-8")).decode("ascii")
+            cshell_run(name, "printf '%s' " + b64s + " | base64 -d > " + tmp, timeout=6)
+        ok2, out2 = cshell_run(name, "input text \"$(cat " + tmp + ")\"", timeout=8)
+        if ok2:
+            return True, ""
+        rc, out, err = dexec(name, ["sh", "-c", 'input text "$(cat ' + tmp + ')"'], timeout=15)
+        return rc == 0, (out + err).strip()[:200]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -5972,26 +6017,17 @@ class Handler(BaseHTTPRequestHandler):
             host = (self.headers.get("Host") or "").split(":")[0].strip()
             if not host or host in ("127.0.0.1", "localhost"):
                 host = TLS_IP
-            public = (qs.get("public") or ["0"])[0].lower() in ("1", "true", "yes")
-            if public:
-                facing = (qs.get("facing") or ["user"])[0]
-                minted = ota_public_mint(name, node, facing)
-                if minted.get("error"):
-                    return self._json({"error": minted["error"]}, 502)
-                png = cam_qr_png(minted["url"])
-                if not png:
-                    return self._json({"error": "qrencode 不可用"}, 500)
-                return self._json({"ok": True, "public": True, "url": minted["url"],
-                                   "expires_in": minted.get("expires_in", 300),
-                                   "node": node, "facing": facing,
-                                   "png": "data:image/png;base64," + base64.b64encode(png).decode()})
-            target = "https://%s:%d/m?%s" % (
-                host, TLS_PORT,
-                urlencode({"k": api_token(), "device": name, "node": node}))
-            png = cam_qr_png(target)
+            # 内网扫码已下线，所有扫码统一走外网一次性链接（OTA 网关 /r/<token> -> /p）
+            facing = (qs.get("facing") or ["environment"])[0]
+            minted = ota_public_mint(name, node, facing)
+            if minted.get("error"):
+                return self._json({"error": minted["error"]}, 502)
+            png = cam_qr_png(minted["url"])
             if not png:
                 return self._json({"error": "qrencode 不可用"}, 500)
-            return self._json({"ok": True, "host": host, "port": TLS_PORT,
+            return self._json({"ok": True, "public": True, "url": minted["url"],
+                               "expires_in": minted.get("expires_in", 300),
+                               "node": node, "facing": facing,
                                "png": "data:image/png;base64," + base64.b64encode(png).decode()})
         if p == "/api/cam/orient":
             name = (qs.get("name") or ["wx1"])[0]
@@ -6423,6 +6459,11 @@ class Handler(BaseHTTPRequestHandler):
                     code = int(msg.get("code") or 0)
                     if not touch_send(name, "K %d" % code):
                         cshell_run(name, "input keyevent %d" % code, timeout=8)
+                    continue
+                if a == "x":
+                    txt = str(msg.get("text") or "")
+                    if txt:
+                        threading.Thread(target=type_text, args=(name, txt), daemon=True).start()
                     continue
                 m = {"d": "D", "m": "M", "u": "U", "t": "T"}.get(a)
                 if not m:
