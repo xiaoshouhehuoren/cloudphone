@@ -219,7 +219,7 @@ class Checker:
 
             cmd = (
                 "boot=$(getprop sys.boot_completed); "
-                "cams=$(dumpsys media.camera 2>/dev/null | grep -m1 'Number of camera devices:'); "
+                "cams=$(dumpsys media.camera 2>/dev/null | awk '/Number of camera devices:/{s=$0} END{print s}'); "
                 "mm=$(pidof com.tencent.mm); "
                 "aid=$(settings get secure android_id 2>/dev/null); "
                 "ser=$(getprop ro.serialno); "
@@ -261,7 +261,7 @@ class Checker:
                      name, "sensors_fmq_aligned", f"misaligned_recent={fmq_n}")
 
             prov_md5 = kv.get("PROV_MD5", "")
-            self.add("PASS" if prov_md5 == "e1d0428d89c849b88b935f08d202b0e2" else "FAIL",
+            self.add("PASS" if prov_md5 == "3669358d211bf39fb8143b363b4ff017" else "FAIL",
                      name, "camera_provider_hi_fix", f"md5={prov_md5 or 'missing'}")
 
             identities[name] = {

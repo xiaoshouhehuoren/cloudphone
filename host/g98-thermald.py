@@ -161,8 +161,11 @@ def reap_orphan_logcats():
             continue
         if etimes < ORPHAN_MAX_AGE_SEC:
             continue
-        # Only target standalone debug 'docker exec wxN logcat' or bare 'logcat' streams with high CPU or huge age
-        if ("docker exec " in args and "logcat" in args) and ("facecap" not in args) and ("g98-soak" not in args):
+        # Target orphaned 'docker exec wxN logcat' pipelines as well as orphaned container-side
+        # 'logcat -b all' readers left behind after a disconnected docker exec session.
+        is_orphan_docker_logcat = ("docker exec " in args and "logcat" in args)
+        is_orphan_bare_logcat = (args.startswith("logcat ") or args.startswith("/system/bin/logcat ")) and ("-d" not in args.split())
+        if (is_orphan_docker_logcat or is_orphan_bare_logcat) and ("facecap" not in args) and ("g98-soak" not in args):
             try:
                 os.kill(pid, signal.SIGTERM)
                 reaped.append({"pid": pid, "etimes": etimes, "pcpu": pcpu, "args": args[:120]})

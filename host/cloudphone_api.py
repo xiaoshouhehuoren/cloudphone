@@ -210,7 +210,7 @@ def camera_state(name):
     rc, out, _ = dexec(name, "getprop vendor.camera.redroid.nodes")
     if rc == 0:
         st["nodes_prop"] = out.strip() or None
-    rc, out, _ = dexec(name, "dumpsys media.camera 2>/dev/null | grep -E 'Device [0-9]+ is|Active Camera Clients' | head -12")
+    rc, out, _ = dexec(name, "dumpsys media.camera 2>/dev/null | awk '/Device [0-9]+ is|Active Camera Clients/{if(n<12){print;n++}}'")
     if rc == 0:
         st["devices"] = len(re.findall(r"Device [0-9]+ is", out))
         st["open_devices"] = len(re.findall(r"Device [0-9]+ is open", out))

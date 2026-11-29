@@ -129,11 +129,16 @@ WantedBy=multi-user.target
 EOF
 fi
 
-# Avoid aggressive swap thrashing on 16GB RK3588 boards under WeChat workloads
+# Avoid aggressive USB swap thrashing on 16GB RK3588 boards under WeChat workloads
 cat > /etc/sysctl.d/99-g98-memory.conf <<'EOF'
 vm.swappiness = 20
+vm.page-cluster = 0
+vm.vfs_cache_pressure = 50
 EOF
-sysctl -w vm.swappiness=20 >/dev/null 2>&1 || true
+sysctl --system >/dev/null 2>&1 || true
+if [[ -x /usr/local/bin/g98-zram-setup.sh && -f /etc/systemd/system/g98-zram.service ]]; then
+  systemctl enable --now g98-zram.service >/dev/null 2>&1 || true
+fi
 
 systemctl daemon-reload
 systemctl enable --now g98-api.service

@@ -1,0 +1,13 @@
+[Unit]
+Description=G98 LZ4 ZRAM High-Priority Swap Setup
+DefaultDependencies=no
+After=local-fs.target
+Before=swap.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/g98-zram-setup.sh
+
+[Install]
+WantedBy=multi-user.target
