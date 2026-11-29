@@ -4348,11 +4348,16 @@ class _CShell:
             payload = cmd.encode("utf-8") + b"\nprintf '\\n%s\\n' " + tag + b"\n"
             self.p.stdin.write(payload)
             self.p.stdin.flush()
+            fd = self.p.stdout.fileno()
             end = time.time() + timeout
             while tag not in self.buf:
-                if time.time() > end:
+                rem = end - time.time()
+                if rem <= 0:
                     raise RuntimeError("shell timeout")
-                chunk = self.p.stdout.read(1) if False else self.p.stdout.read1(65536)
+                r, _, _ = select.select([fd], [], [], min(0.5, rem))
+                if not r:
+                    continue
+                chunk = os.read(fd, 65536)
                 if not chunk:
                     raise RuntimeError("shell eof")
                 self.buf += chunk
@@ -4385,6 +4390,33 @@ def cshell_run(name, cmd, timeout=6.0):
             if attempt:
                 return False, ""
     return False, ""
+
+
+def ime_editing_state(name):
+    """检测云手机当前是否处于可文本输入状态（软键盘请求显示或可编辑输入框聚焦）。"""
+    cmd = (
+        "dumpsys input_method | grep -E "
+        "'mShowRequested=|mInputShown=|mInputViewStarted=|"
+        "mServedInputConnection=|mCurrentTextBoxAttribute:|inputType='"
+    )
+    ok, out = cshell_run(name, cmd, timeout=2.5)
+    if not ok or not out:
+        return {"editing": False, "shown": False, "input_type": 0}
+    shown = (
+        "mInputShown=true" in out
+        or "mShowRequested=true" in out
+        or "mInputViewStarted=true" in out
+    )
+    m = re.search(
+        r"mCurrentTextBoxAttribute:\s*\n\s*inputType=(0x[0-9a-fA-F]+|\d+)",
+        out,
+    )
+    itype = int(m.group(1), 0) if m else 0
+    has_ic = (
+        "mServedInputConnection=RemoteInputConnectionImpl" in out
+        or "EditableInputConnection" in out
+    )
+    return {"editing": bool(shown and (itype != 0 or has_ic)), "shown": shown, "input_type": itype}
 
 
 def touch_send(name, line):
@@ -6428,7 +6460,42 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         w, h = screen_size(name)
-        self._ws_send(json.dumps({"type": "hello", "device": name, "w": w, "h": h}))
+        ws_lock = threading.Lock()
+        ws_closed = threading.Event()
+        ime_gen = [0]
+
+        def send_json(obj):
+            if ws_closed.is_set():
+                return
+            with ws_lock:
+                if ws_closed.is_set():
+                    return
+                try:
+                    self._ws_send(json.dumps(obj))
+                except Exception:  # noqa: BLE001
+                    ws_closed.set()
+
+        def probe_ime_async(delay=0.22):
+            ime_gen[0] += 1
+            my_gen = ime_gen[0]
+
+            def _run():
+                time.sleep(delay)
+                if ws_closed.is_set() or ime_gen[0] != my_gen:
+                    return
+                st = ime_editing_state(name)
+                if ws_closed.is_set() or ime_gen[0] != my_gen:
+                    return
+                send_json({
+                    "type": "ime",
+                    "editing": st["editing"],
+                    "shown": st["shown"],
+                    "input_type": st["input_type"],
+                })
+
+            threading.Thread(target=_run, daemon=True).start()
+
+        send_json({"type": "hello", "device": name, "w": w, "h": h})
         try:
             while True:
                 b0, b1 = self._recvn(2)
@@ -6446,7 +6513,8 @@ class Handler(BaseHTTPRequestHandler):
                 if op == 0x8:
                     return
                 if op == 0x9:
-                    self.connection.sendall(bytes([0x8A, len(data)]) + data)
+                    with ws_lock:
+                        self.connection.sendall(bytes([0x8A, len(data)]) + data)
                     continue
                 if op != 0x1:
                     continue
@@ -6459,11 +6527,16 @@ class Handler(BaseHTTPRequestHandler):
                     code = int(msg.get("code") or 0)
                     if not touch_send(name, "K %d" % code):
                         cshell_run(name, "input keyevent %d" % code, timeout=8)
+                    if code in (3, 4, 66):
+                        probe_ime_async(0.50)
                     continue
                 if a == "x":
                     txt = str(msg.get("text") or "")
                     if txt:
                         threading.Thread(target=type_text, args=(name, txt), daemon=True).start()
+                    continue
+                if a == "i":
+                    probe_ime_async(0.05)
                     continue
                 m = {"d": "D", "m": "M", "u": "U", "t": "T"}.get(a)
                 if not m:
@@ -6474,9 +6547,12 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     continue
                 touch_send(name, "%s %d %d" % (m, max(0, min(w - 1, x)), max(0, min(h - 1, y))))
+                if m in ("U", "T"):
+                    probe_ime_async(0.28)
         except Exception:  # noqa: BLE001
             pass
         finally:
+            ws_closed.set()
             try:
                 self.connection.close()
             except Exception:  # noqa: BLE001

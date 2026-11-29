@@ -1,31 +1,51 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>远程云手机</title>
 <style>
-:root{--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+:root{--st:0px;--sb:env(safe-area-inset-bottom,0px);--kb:0px}
+@media (display-mode:standalone),(display-mode:fullscreen){:root{--st:env(safe-area-inset-top,0px)}}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none}
-html,body{width:100%;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;touch-action:none}
-header{position:fixed;top:0;left:0;right:0;height:calc(44px + var(--st));padding:var(--st) 8px 0;background:rgba(16,18,24,.94);display:flex;align-items:center;gap:5px;z-index:20;border-bottom:1px solid #232733}
-.title{font-size:13px;font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.badge{font-size:10px;padding:2px 6px;border-radius:10px;background:#1e2636;color:#93c5fd;margin-left:4px;font-weight:500}
+html,body{width:100%;height:100%;height:100dvh;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden;touch-action:none}
+header{position:fixed;top:0;left:0;right:0;height:calc(40px + var(--st));padding:var(--st) 6px 0;background:rgba(16,18,24,.95);display:flex;align-items:center;gap:4px;z-index:20;border-bottom:1px solid #232733}
+.title{font-size:12px;font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;min-width:0}
+.badge{font-size:10px;padding:1px 5px;border-radius:9px;background:#1e2636;color:#93c5fd;margin-left:4px;font-weight:500;flex-shrink:0}
 .badge.ok{background:#123822;color:#86efac}
 .badge.warn{background:#3b2610;color:#fdba74}
-button{background:#232836;color:#fff;border:1px solid #353c4f;border-radius:6px;padding:6px 9px;font-size:12px;cursor:pointer;white-space:nowrap}
+button{background:#232836;color:#fff;border:1px solid #353c4f;border-radius:6px;padding:5px 7px;font-size:12px;cursor:pointer;white-space:nowrap}
 button.on{background:#1d6f42;border-color:#2a9d5c}
 button:active{opacity:.7}
-#wrap{position:fixed;top:calc(44px + var(--st));bottom:calc(52px + var(--sb));left:0;right:0;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden}
+#wrap{position:fixed;top:calc(40px + var(--st));bottom:calc(48px + var(--sb) + var(--kb));left:0;right:0;display:flex;align-items:flex-start;justify-content:center;background:#000;overflow:hidden}
 #scrv,#scr{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:none;touch-action:none;background:#000}
 #scrv.show,#scr.show{display:block}
-#kbar{position:fixed;left:0;right:0;bottom:0;height:calc(52px + var(--sb));padding:0 8px var(--sb);background:rgba(16,18,24,.96);border-top:1px solid #232733;display:flex;align-items:center;gap:6px;z-index:20}
-#kinp{flex:1;min-width:0;height:36px;padding:0 10px;border-radius:6px;border:1px solid #353c4f;background:#11141c;color:#fff;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
-#kinp:focus{border-color:#2a9d5c}
-#kdel,#kent{height:36px;padding:0 10px;font-size:13px}
-#cam{position:fixed;right:8px;bottom:calc(60px + var(--sb));width:156px;background:#111;border:1px solid #2a9d5c;border-radius:10px;overflow:hidden;display:none;flex-direction:column;z-index:30;box-shadow:0 4px 18px rgba(0,0,0,.75);touch-action:none}
+#kbar{position:fixed;left:0;right:0;bottom:var(--kb);height:calc(48px + var(--sb));padding:0 8px var(--sb);background:rgba(16,18,24,.97);border-top:1px solid #232733;display:flex;align-items:center;gap:6px;z-index:22;transition:border-color .18s}
+#kbar.ime-active{border-top-color:#2a9d5c}
+#kinp{flex:1;min-width:0;height:34px;padding:0 10px;border-radius:6px;border:1px solid #353c4f;background:#11141c;color:#fff;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
+#kinp:focus,#kbar.ime-active #kinp{border-color:#2a9d5c}
+#kdel,#kent{height:34px;padding:0 9px;font-size:13px}
+#imePill{position:fixed;left:50%;bottom:calc(56px + var(--sb) + var(--kb));transform:translateX(-50%);background:#1d6f42;color:#fff;border:1px solid #34d399;border-radius:18px;padding:7px 14px;font-size:13px;font-weight:500;z-index:35;display:none;box-shadow:0 4px 16px rgba(0,0,0,.65);cursor:pointer}
+#imePill.show{display:block}
+/* 全屏模式 */
+body.fs header{display:none}
+body.fs #wrap{top:0;bottom:var(--kb);align-items:center}
+body.fs #kbar{display:none}
+body.fs.fs-kb #kbar{display:flex;height:48px;padding:0 8px}
+body.fs.fs-kb #wrap{bottom:calc(48px + var(--kb))}
+body.fs #imePill{bottom:calc(14px + var(--kb))}
+body.fs.fs-kb #imePill{bottom:calc(56px + var(--kb))}
+#fsDock{position:fixed;right:6px;top:calc(12px + var(--st));display:none;flex-direction:column;gap:5px;padding:5px;border-radius:12px;background:rgba(16,18,24,.72);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:36;touch-action:none}
+body.fs #fsDock{display:flex}
+#fsDock button{padding:5px 7px;font-size:12px;background:rgba(35,40,54,.85);border-color:rgba(255,255,255,.18);min-width:34px;text-align:center}
+#fsDock.mini{padding:3px;border-radius:16px;opacity:.62}
+#fsDock.mini .fs-item{display:none}
+/* 相机浮窗 */
+#cam{position:fixed;right:8px;bottom:calc(56px + var(--sb) + var(--kb));width:156px;background:#111;border:1px solid #2a9d5c;border-radius:10px;overflow:hidden;display:none;flex-direction:column;z-index:30;box-shadow:0 4px 18px rgba(0,0,0,.75);touch-action:none}
+body.fs #cam{bottom:calc(12px + var(--kb))}
 #cam.show{display:flex}
 #cam.dragging{opacity:.9;border-color:#60a5fa;box-shadow:0 8px 26px rgba(0,0,0,.85)}
-#cam.big{left:6px!important;right:6px!important;top:calc(48px + var(--st))!important;bottom:calc(56px + var(--sb))!important;width:auto;height:auto}
+#cam.big{left:6px!important;right:6px!important;top:calc(44px + var(--st))!important;bottom:calc(52px + var(--sb) + var(--kb))!important;width:auto;height:auto}
+body.fs #cam.big{top:6px!important;bottom:calc(6px + var(--kb))!important}
 #cam .bar{height:32px;padding:0 5px 0 7px;display:flex;align-items:center;gap:3px;background:#161a24;border-bottom:1px solid #2a2f3d;cursor:grab;touch-action:none}
 #cam.dragging .bar{cursor:grabbing}
 #cam .bar .grip{font-size:11px;color:#64748b;margin-right:2px;letter-spacing:-1px}
@@ -41,7 +61,8 @@ button:active{opacity:.7}
 #cam.min .bar{border-bottom:none}
 #cam.min video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #cam.min .lensbar{display:none}
-#toast{position:fixed;top:calc(52px + var(--st));left:50%;transform:translateX(-50%);background:rgba(0,0,0,.86);border:1px solid #333;padding:6px 12px;border-radius:14px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40;max-width:88vw;text-align:center}
+#toast{position:fixed;top:calc(46px + var(--st));left:50%;transform:translateX(-50%);background:rgba(0,0,0,.86);border:1px solid #333;padding:6px 12px;border-radius:14px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40;max-width:88vw;text-align:center}
+body.fs #toast{top:10px}
 #toast.on{opacity:1}
 </style></head><body>
 <header>
@@ -50,6 +71,7 @@ button:active{opacity:.7}
   <button id="btnHome">桌面</button>
   <button id="btnSen">传感</button>
   <button id="btnCam">相机</button>
+  <button id="btnFull">全屏</button>
 </header>
 <div id="wrap">
   <video id="scrv" playsinline muted autoplay></video>
@@ -59,6 +81,15 @@ button:active{opacity:.7}
   <input id="kinp" type="text" placeholder="直接打字即时输入（中英文/退格/回车）…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
   <button id="kdel" title="退格">⌫</button>
   <button id="kent" title="回车">↵</button>
+</div>
+<button id="imePill" type="button">⌨ 检测到输入框，点此唤起键盘</button>
+<div id="fsDock">
+  <button id="fsToggle" title="展开/收起浮条">☰</button>
+  <button id="fsExit" class="fs-item" title="退出全屏">退出</button>
+  <button id="fsBack" class="fs-item" title="返回">返回</button>
+  <button id="fsHome" class="fs-item" title="桌面">桌面</button>
+  <button id="fsKb" class="fs-item" title="键盘">键盘</button>
+  <button id="fsCam" class="fs-item" title="相机">相机</button>
 </div>
 <div id="cam">
   <div class="bar" id="camBar">
@@ -86,13 +117,20 @@ const camBox = document.getElementById('cam');
 const camv = document.getElementById('camv');
 const camLbl = document.getElementById('camLbl');
 const btnCam = document.getElementById('btnCam');
+const btnFull = document.getElementById('btnFull');
 const camBar = document.getElementById('camBar');
 const btnCamBack = document.getElementById('btnCamBack');
 const btnCamFront = document.getElementById('btnCamFront');
 const btnCamMin = document.getElementById('btnCamMin');
 const btnCamBig = document.getElementById('btnCamBig');
 const btnSen = document.getElementById('btnSen');
+const kbar = document.getElementById('kbar');
 const kinp = document.getElementById('kinp');
+const imePill = document.getElementById('imePill');
+const fsDock = document.getElementById('fsDock');
+const fsToggle = document.getElementById('fsToggle');
+const fsCam = document.getElementById('fsCam');
+const fsKb = document.getElementById('fsKb');
 const toastEl = document.getElementById('toast');
 let toastT = 0;
 
@@ -111,6 +149,59 @@ function wsUrl(path){
 function post(url, body){
   return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => {});
 }
+
+/* ==================== 0. 全屏模式与真机软键盘视口适配 ==================== */
+let isFull = false;
+let baseViewportH = window.innerHeight;
+function syncKeyboardInset(){
+  const vv = window.visualViewport;
+  if(!vv) return;
+  const ih = window.innerHeight;
+  if(ih > baseViewportH) baseViewportH = ih;
+  const kb = Math.max(0, Math.round(ih - vv.height - vv.offsetTop));
+  document.documentElement.style.setProperty('--kb', kb + 'px');
+  if(kb > 80){
+    imePill.classList.remove('show');
+  }
+  requestAnimationFrame(clampCamPos);
+}
+if(window.visualViewport){
+  window.visualViewport.addEventListener('resize', syncKeyboardInset);
+  window.visualViewport.addEventListener('scroll', syncKeyboardInset);
+}
+
+function setFullState(on, tryNative){
+  isFull = !!on;
+  document.body.classList.toggle('fs', isFull);
+  if(!isFull) document.body.classList.remove('fs-kb');
+  btnFull.classList.toggle('on', isFull);
+  if(isFull){
+    fsDock.classList.remove('mini');
+    if(tryNative){
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if(req){
+        try{ const r = req.call(el); if(r && r.catch) r.catch(() => {}); }catch(_){}
+      }
+    }
+    toast('已进入全屏，右上角可展开工具条', 1800);
+  }else if(tryNative){
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    if(ex && (document.fullscreenElement || document.webkitFullscreenElement)){
+      try{ const r = ex.call(document); if(r && r.catch) r.catch(() => {}); }catch(_){}
+    }
+  }
+  requestAnimationFrame(clampCamPos);
+}
+btnFull.onclick = () => setFullState(!isFull, true);
+document.getElementById('fsExit').onclick = () => setFullState(false, true);
+fsToggle.onclick = () => fsDock.classList.toggle('mini');
+document.addEventListener('fullscreenchange', () => {
+  if(!document.fullscreenElement && isFull) setFullState(false, false);
+});
+document.addEventListener('webkitfullscreenchange', () => {
+  if(!document.webkitFullscreenElement && isFull) setFullState(false, false);
+});
 
 /* ==================== 1. 低延迟屏幕通道 (WSS fMP4 + MJPEG 自动降级) ==================== */
 let screenMode = 'none';
@@ -152,11 +243,9 @@ function flushSb(){
   if(!scrSb || scrSb.updating || !scrQueue.length) return;
   if(!scrMs || scrMs.readyState !== 'open') return;
   try{
-    // If queue grew too deep on a slow network, keep init + latest chunks
     if(scrQueue.length > 24) scrQueue.splice(0, scrQueue.length - 6);
     scrSb.appendBuffer(scrQueue.shift());
   }catch(e){
-    // QuotaExceededError or decode error -> trim or reset
     try{
       if(scrSb && !scrSb.updating && scrSb.buffered.length){
         const end = scrSb.buffered.end(scrSb.buffered.length - 1);
@@ -177,7 +266,7 @@ function startWssScreen(){
   screenMode = 'wss';
   scr.classList.remove('show');
   scrv.classList.add('show');
-  setBadge('H264连接中', '');
+  setBadge('连接中', '');
   scrMs = new MS();
   scrv.disableRemotePlayback = true;
   scrv.src = URL.createObjectURL(scrMs);
@@ -189,7 +278,6 @@ function startWssScreen(){
       scrSb = scrMs.addSourceBuffer(mime);
       scrSb.mode = 'segments';
       scrSb.addEventListener('updateend', () => {
-        // Trim old buffer to prevent memory growth
         try{
           if(scrSb.buffered.length && !scrSb.updating){
             const s = scrSb.buffered.start(0);
@@ -233,7 +321,7 @@ function startWssScreen(){
         gotInit = true;
         scrRetry = 0;
         clearTimeout(initTimer);
-        setBadge('H264 30fps', 'ok');
+        setBadge('H264', 'ok');
         scrv.play().catch(() => {});
       }
       scrFrames++;
@@ -250,11 +338,10 @@ function startWssScreen(){
         startMjpegFallback('WS 重连失败');
         return;
       }
-      setBadge('重连中', 'warn');
+      setBadge('重连', 'warn');
       scrReconnT = setTimeout(startWssScreen, 1000 * scrRetry);
     };
 
-    // Live edge catch-up: keep latency under ~0.35s
     scrCatchT = setInterval(() => {
       try{
         if(scrv.buffered && scrv.buffered.length){
@@ -274,14 +361,87 @@ function startWssScreen(){
   });
 }
 
-/* ==================== 2. 触控低延迟通道 (WSS /ws/input + HTTP 降级) ==================== */
+/* ==================== 2. 触控低延迟通道 + 云手机输入框自动唤起真机键盘 ==================== */
 let inpWs = null, inpReady = false;
+let cloudEditing = false, cloudInputType = 0, imeCheckT = 0;
+
+function inputModeFromAndroid(itype){
+  const cls = itype & 0x0f;
+  const vari = itype & 0x0ff0;
+  if(cls === 3) return 'tel';
+  if(cls === 2) return (itype & 0x2000) ? 'decimal' : 'numeric';
+  if(cls === 1 && (vari === 0x20 || vari === 0xd0)) return 'email';
+  if(cls === 1 && vari === 0x10) return 'url';
+  return 'text';
+}
+function isMobileBrowser(){
+  return /Android|iPhone|iPad|iPod|Mobile|MicroMessenger/i.test(navigator.userAgent || '');
+}
+function focusRealKeyboard(fromGesture){
+  if(isFull) document.body.classList.add('fs-kb');
+  kinp.inputMode = inputModeFromAndroid(cloudInputType);
+  try{ kinp.focus({preventScroll: true}); }catch(_){ try{ kinp.focus(); }catch(__){} }
+  if(navigator.virtualKeyboard && typeof navigator.virtualKeyboard.show === 'function'){
+    try{ navigator.virtualKeyboard.show(); }catch(_){}
+  }
+  if(fromGesture){
+    imePill.classList.remove('show');
+    return;
+  }
+  clearTimeout(imeCheckT);
+  imeCheckT = setTimeout(() => {
+    if(!cloudEditing) return;
+    const vv = window.visualViewport;
+    const kbOpen = vv ? ((window.innerHeight - vv.height - vv.offsetTop) > 80) : (document.activeElement === kinp);
+    if(isMobileBrowser() && !kbOpen){
+      imePill.classList.add('show');
+    }else{
+      imePill.classList.remove('show');
+    }
+  }, 240);
+}
+function handleCloudIme(m){
+  const editing = !!m.editing;
+  const prev = cloudEditing;
+  cloudEditing = editing;
+  cloudInputType = Number(m.input_type || 0);
+  kbar.classList.toggle('ime-active', editing);
+  if(editing){
+    kinp.placeholder = '云手机输入框已聚焦，直接打字…';
+    if(!prev || document.activeElement !== kinp){
+      focusRealKeyboard(false);
+    }
+  }else{
+    kinp.placeholder = '直接打字即时输入（中英文/退格/回车）…';
+    imePill.classList.remove('show');
+    if(prev){
+      if(document.activeElement === kinp) kinp.blur();
+      if(isFull) document.body.classList.remove('fs-kb');
+    }
+  }
+}
+imePill.onclick = () => focusRealKeyboard(true);
+fsKb.onclick = () => {
+  if(!isFull) return;
+  const show = !document.body.classList.contains('fs-kb');
+  document.body.classList.toggle('fs-kb', show);
+  if(show) focusRealKeyboard(true);
+  else kinp.blur();
+};
+
 function connectInputWs(){
   if(inpWs && (inpWs.readyState === 0 || inpWs.readyState === 1)) return;
   try{
     const ws = new WebSocket(wsUrl('/ws/input?name=' + encodeURIComponent(DEV)));
     inpWs = ws;
     ws.onopen = () => { inpReady = true; };
+    ws.onmessage = (ev) => {
+      if(typeof ev.data !== 'string') return;
+      try{
+        const m = JSON.parse(ev.data);
+        if(m.type === 'ime') handleCloudIme(m);
+      }catch(_){}
+    };
     ws.onclose = () => { inpReady = false; setTimeout(connectInputWs, 2500); };
     ws.onerror = () => { inpReady = false; };
   }catch(_){ inpReady = false; }
@@ -300,7 +460,6 @@ function relPos(ev){
   if(!r.width || !r.height) return null;
   let iw = (el === scrv ? scrv.videoWidth : scr.naturalWidth) || 1080;
   let ih = (el === scrv ? scrv.videoHeight : scr.naturalHeight) || 2400;
-  // object-fit: contain actual drawn rect
   const s = Math.min(r.width / iw, r.height / ih);
   const dw = iw * s, dh = ih * s;
   const ox = r.left + (r.width - dw) / 2, oy = r.top + (r.height - dh) / 2;
@@ -313,7 +472,6 @@ let drag = null, lpT = 0, lastMove = 0;
 function bindTouch(el){
   el.addEventListener('pointerdown', ev => {
     ev.preventDefault();
-    if(document.activeElement === kinp) kinp.blur();
     const p = relPos(ev); if(!p) return;
     drag = {x:p.fx, y:p.fy, lx:p.fx, ly:p.fy, t:Date.now(), lp:false, ws:false};
     el.setPointerCapture && el.setPointerCapture(ev.pointerId);
@@ -344,13 +502,17 @@ function bindTouch(el){
     if(!drag) return;
     const d = drag; drag = null;
     const p = relPos(ev) || {fx:d.lx, fy:d.ly};
+    const isTap = Math.hypot(p.fx - d.x, p.fy - d.y) < 0.025 && !d.lp;
     if(d.ws){
       sendInput({a:'u', fx:p.fx, fy:p.fy});
+      // 若云手机当前已在输入状态且用户再次点按，在同步用户手势内直接唤起真机软键盘（绕过 iOS/微信异步 focus 限制）
+      if(isTap && cloudEditing && document.activeElement !== kinp){
+        focusRealKeyboard(true);
+      }
       return;
     }
     if(d.lp) return;
-    const dist = Math.hypot(p.fx - d.x, p.fy - d.y);
-    if(dist < 0.025){
+    if(isTap){
       post('/api/tap', {name:DEV, fx:p.fx, fy:p.fy});
     }else{
       const dur = Math.max(120, Math.min(800, Date.now() - d.t));
@@ -366,12 +528,13 @@ function bindTouch(el){
 bindTouch(scrv);
 bindTouch(scr);
 
-document.getElementById('btnBack').onclick = () => {
-  if(!sendInput({a:'k', code:4})) post('/api/key', {name:DEV, code:4});
-};
-document.getElementById('btnHome').onclick = () => {
-  if(!sendInput({a:'k', code:3})) post('/api/key', {name:DEV, code:3});
-};
+function sendNavKey(code){
+  if(!sendInput({a:'k', code})) post('/api/key', {name:DEV, code});
+}
+document.getElementById('btnBack').onclick = () => sendNavKey(4);
+document.getElementById('btnHome').onclick = () => sendNavKey(3);
+document.getElementById('fsBack').onclick = () => sendNavKey(4);
+document.getElementById('fsHome').onclick = () => sendNavKey(3);
 
 // 即时键盘直通：在底部输入框打字、选完中文候选词、按退格/回车，均直接输入云手机，无需点“发送”
 let kbComposing = false, kbBuf = '', kbTimer = 0;
@@ -399,13 +562,13 @@ function commitInputBox(){
   if(!t) return;
   kinp.value = '';
   if(kbBuf){ flushKbBuf(); }
-  // 单字符 ASCII 走微批量合并，中文/粘贴整句立即直发
   if(t.length === 1 && t.charCodeAt(0) <= 127){
     queueAscii(t);
   }else{
     pushText(t);
   }
 }
+kinp.addEventListener('focus', () => { imePill.classList.remove('show'); });
 kinp.addEventListener('compositionstart', () => { kbComposing = true; });
 kinp.addEventListener('compositionend', () => {
   kbComposing = false;
@@ -432,12 +595,11 @@ kinp.addEventListener('keydown', (ev) => {
 });
 document.getElementById('kdel').onclick = () => { flushKbBuf(); pushKey(67); kinp.focus(); };
 document.getElementById('kent').onclick = () => { commitInputBox(); flushKbBuf(); pushKey(66); kinp.focus(); };
-// 电脑端打开门户时，无需点输入框也能直接敲键盘
 document.addEventListener('keydown', (ev) => {
   if(document.activeElement === kinp || ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing) return;
   if(ev.key === 'Backspace'){ ev.preventDefault(); flushKbBuf(); pushKey(67); return; }
   if(ev.key === 'Enter'){ ev.preventDefault(); flushKbBuf(); pushKey(66); return; }
-  if(ev.key === 'Escape'){ ev.preventDefault(); pushKey(4); return; }
+  if(ev.key === 'Escape'){ ev.preventDefault(); if(isFull) setFullState(false, true); else pushKey(4); return; }
   if(ev.key.length === 1){ ev.preventDefault(); queueAscii(ev.key); }
 });
 
@@ -595,6 +757,7 @@ async function openCamFor(lens){
   camOpen = true;
   camBox.classList.add('show');
   btnCam.classList.add('on');
+  fsCam.classList.add('on');
   markLens();
   toast(lens === 'front' ? '正在打开前置摄像头…' : '正在打开后置摄像头…');
   try{
@@ -605,7 +768,7 @@ async function openCamFor(lens){
                 nm === 'NotFoundError' ? '未找到摄像头' :
                 nm === 'NotReadableError' ? '摄像头被其它应用占用' : ('摄像头打开失败：' + (nm || err));
     toast(msg, 3500);
-    camBox.classList.remove('show'); btnCam.classList.remove('on'); camOpen = false;
+    camBox.classList.remove('show'); btnCam.classList.remove('on'); fsCam.classList.remove('on'); camOpen = false;
     return;
   }
   const vt = camStream.getVideoTracks()[0];
@@ -621,19 +784,25 @@ async function openCamFor(lens){
   const rot = (vw > vh) ? 0 : 270;
   const node = nodeFor(lens);
   connectCamWs(lens, node, rot, pickRecorderMime());
-  // 打开相机时自动开启实时传感器同步（Android 浏览器无需额外弹窗，iOS 若需授权则静默忽略，仍可手动点“传感”）
   if(!senOn){ startSen(true).catch(() => {}); }
+}
+function camBounds(w, h){
+  const hdr = document.querySelector('header').getBoundingClientRect();
+  const kbr = kbar.getBoundingClientRect();
+  const minX = 4, maxX = Math.max(minX, window.innerWidth - w - 4);
+  const minY = isFull ? 4 : Math.round(hdr.bottom + 4);
+  const bottomLimit = (isFull && !document.body.classList.contains('fs-kb'))
+    ? (window.visualViewport ? window.visualViewport.height : window.innerHeight)
+    : kbr.top;
+  const maxY = Math.max(minY, Math.round(bottomLimit - h - 4));
+  return {minX, maxX, minY, maxY};
 }
 function clampCamPos(){
   if(!camOpen || camBox.classList.contains('big') || !camBox.style.left) return;
   const r = camBox.getBoundingClientRect();
-  const hdr = document.querySelector('header').getBoundingClientRect();
-  const kbar = document.getElementById('kbar').getBoundingClientRect();
-  const minX = 4, maxX = Math.max(minX, window.innerWidth - r.width - 4);
-  const minY = Math.round(hdr.bottom + 4);
-  const maxY = Math.max(minY, Math.round(kbar.top - r.height - 4));
-  const nx = Math.min(maxX, Math.max(minX, parseFloat(camBox.style.left) || r.left));
-  const ny = Math.min(maxY, Math.max(minY, parseFloat(camBox.style.top) || r.top));
+  const b = camBounds(r.width, r.height);
+  const nx = Math.min(b.maxX, Math.max(b.minX, parseFloat(camBox.style.left) || r.left));
+  const ny = Math.min(b.maxY, Math.max(b.minY, parseFloat(camBox.style.top) || r.top));
   camBox.style.left = nx + 'px';
   camBox.style.top = ny + 'px';
   camBox.style.right = 'auto';
@@ -658,13 +827,9 @@ function clampCamPos(){
   function onMove(ev){
     if(!d || ev.pointerId !== d.id) return;
     ev.preventDefault();
-    const hdr = document.querySelector('header').getBoundingClientRect();
-    const kbar = document.getElementById('kbar').getBoundingClientRect();
-    const minX = 4, maxX = Math.max(minX, window.innerWidth - d.w - 4);
-    const minY = Math.round(hdr.bottom + 4);
-    const maxY = Math.max(minY, Math.round(kbar.top - d.h - 4));
-    const nx = Math.min(maxX, Math.max(minX, d.ox + (ev.clientX - d.sx)));
-    const ny = Math.min(maxY, Math.max(minY, d.oy + (ev.clientY - d.sy)));
+    const b = camBounds(d.w, d.h);
+    const nx = Math.min(b.maxX, Math.max(b.minX, d.ox + (ev.clientX - d.sx)));
+    const ny = Math.min(b.maxY, Math.max(b.minY, d.oy + (ev.clientY - d.sy)));
     camBox.style.left = Math.round(nx) + 'px';
     camBox.style.top = Math.round(ny) + 'px';
   }
@@ -692,11 +857,13 @@ function closeCam(){
   camBox.classList.remove('show', 'big', 'min', 'dragging');
   btnCamMin.textContent = '—';
   btnCam.classList.remove('on');
+  fsCam.classList.remove('on');
   stopCamPipeline();
   post('/api/cam/stop', {name:DEV, node:nodeFor(curLens), restore:true});
   toast('已关闭相机');
 }
 btnCam.onclick = () => camOpen ? closeCam() : openCamFor(curLens);
+fsCam.onclick = () => camOpen ? closeCam() : openCamFor(curLens);
 btnCamBack.onclick = () => { if(curLens !== 'back' || !camOpen) openCamFor('back'); };
 btnCamFront.onclick = () => { if(curLens !== 'front' || !camOpen) openCamFor('front'); };
 btnCamMin.onclick = () => setCamMin(!camBox.classList.contains('min'));
@@ -749,21 +916,26 @@ async function startSen(silent){
   try{ senWs = new WebSocket(wsUrl('/ws/sensor?name=' + encodeURIComponent(DEV))); }catch(_){ senWs = null; }
   let seq = 0;
   senT = setInterval(() => {
-    const keys = Object.keys(senVals); if(!keys.length) return;
+    const keys = Object.keys(senVals);
+    if(!keys.length) return;
     seq++;
     if(senWs && senWs.readyState === 1){
       try{ senWs.send(JSON.stringify({on:keys, v:senVals, seq, mono:Math.round(performance.now())})); return; }catch(_){}
     }
     post('/api/sensors/live', {name:DEV, on:keys, vals:senVals});
   }, 50);
-  toast('已同步手机传感器');
+  if(!silent) toast('已开启手机运动传感器同步');
 }
-btnSen.onclick = () => senOn ? stopSen() : startSen();
+btnSen.onclick = () => senOn ? stopSen() : startSen(false);
 
 window.addEventListener('pagehide', () => {
   stopMseScreen();
-  if(inpWs) try{ inpWs.close(); }catch(_){}
-  if(camOpen) closeCam();
+  if(camOpen){
+    stopCamPipeline();
+    if(navigator.sendBeacon){
+      navigator.sendBeacon('/api/cam/stop', new Blob([JSON.stringify({name:DEV, node:nodeFor(curLens), restore:true})], {type:'application/json'}));
+    }
+  }
   if(senOn) stopSen();
 });
 
