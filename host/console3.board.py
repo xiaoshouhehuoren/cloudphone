@@ -792,7 +792,7 @@ def rtc_active():
         return any(st.alive() for st in RTC_SESSIONS.values())
 
 
-RTC_IDLE_TIMEOUT = float(os.environ.get("G98_RTC_IDLE_TIMEOUT", "45"))
+RTC_IDLE_TIMEOUT = float(os.environ.get("G98_RTC_IDLE_TIMEOUT", "30"))
 # 起流后一直没人 WHEP 进来（页面在瞎重试）时，等待上限要比正常心跳超时短。
 RTC_FIRST_VIEW = float(os.environ.get("G98_RTC_FIRST_VIEW", "15"))
 
@@ -829,7 +829,7 @@ def rtc_janitor():
 
 RTC_CAP_W = 480
 RTC_CAP_H = 1066
-RTC_FPS = max(10, min(60, int(os.environ.get("G98_RTC_FPS", "30"))))
+RTC_FPS = max(10, min(60, int(os.environ.get("G98_RTC_FPS", "20"))))
 
 
 def kill_wx_pipeline(name):
@@ -952,10 +952,10 @@ class RTCSession(object):
             "| %s -hide_banner -loglevel warning -threads 1 -f rawvideo -pix_fmt rgb24 "
             "-s %dx%d -framerate %d -i - -flags +low_delay "
             "-an -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -level 4.0 "
-            "-x264-params aud=1:repeat-headers=1:sync-lookahead=0:rc-lookahead=0:bframes=0 -g 30 -keyint_min 30 -sc_threshold 0 "
-            "-b:v 1000k -maxrate 1200k -bufsize 2400k -pix_fmt yuv420p -flush_packets 1 "
+            "-x264-params aud=1:repeat-headers=1:sync-lookahead=0:rc-lookahead=0:bframes=0 -g %d -keyint_min %d -sc_threshold 0 "
+            "-b:v 800k -maxrate 1000k -bufsize 2000k -pix_fmt yuv420p -flush_packets 1 "
             "-max_delay 0 -muxdelay 0 -muxpreload 0 -f rtsp -rtsp_transport tcp %s"
-        ) % (self.name, cw, ch, pump, FFMPEG_STREAM, cw, ch, RTC_FPS, RTC_RTSP % self.name)
+        ) % (self.name, cw, ch, pump, FFMPEG_STREAM, cw, ch, RTC_FPS, RTC_FPS, RTC_FPS, RTC_RTSP % self.name)
         self._logf = open(self.log, "wb")
         self.proc = subprocess.Popen(["bash", "-c", self._pipeline],
                                      stdin=subprocess.DEVNULL,
@@ -2196,10 +2196,11 @@ function rtcStart(name){
   post('/api/rtc/start', {name:name}).then(function(j){
     if(gen !== RTCP.gen) return;
     if(!j || j.error) throw new Error((j && j.error) || 'rtc start failed');
-    // 观看端心跳：服务端 45s 收不到就停编码器（关标签页不再泄漏 screenrecord）
+    // 观看端心跳：服务端 30s 收不到就停编码器；标签页不可见时不续命，避免挂后台空转编码发热
     if(RTCP.ping){ clearInterval(RTCP.ping); }
     RTCP.ping = setInterval(function(){
       if(gen !== RTCP.gen){ clearInterval(RTCP.ping); RTCP.ping = null; return; }
+      if(document.hidden) return;
       post('/api/rtc/ping', {name:name}).catch(function(){});
     }, 15000);
     var pc = new RTCPeerConnection({iceServers:[]});
@@ -2263,6 +2264,27 @@ function rtcStart(name){
   }).catch(function(e){ fail(e && e.message); });
   return true;
 }
+var _rtcHideT = null, _rtcPausedByHide = false;
+window.addEventListener('pagehide', function(){ try{ rtcStop(); }catch(e){} });
+document.addEventListener('visibilitychange', function(){
+  if(document.hidden){
+    if(_rtcHideT){ clearTimeout(_rtcHideT); _rtcHideT = null; }
+    if(RTCP.active){
+      _rtcHideT = setTimeout(function(){
+        _rtcHideT = null;
+        if(document.hidden && RTCP.active){ _rtcPausedByHide = true; rtcStop(); }
+      }, 10000);
+    }
+  } else {
+    if(_rtcHideT){ clearTimeout(_rtcHideT); _rtcHideT = null; }
+    if(_rtcPausedByHide && S.sel && !RTCP.active){
+      _rtcPausedByHide = false;
+      rtcStart(S.sel);
+    } else if(RTCP.active && RTCP.name){
+      post('/api/rtc/ping', {name:RTCP.name}).catch(function(){});
+    }
+  }
+});
 function select(n){
   try{ rtcStop(); }catch(e){ console.warn('rtc stop', e); }
   try{ mseStop(); }catch(e){ console.warn('mse stop', e); }
@@ -3977,7 +3999,7 @@ function connect(){
   fetch('/api/rtc/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:DEV})}).then(function(r){return r.json()}).then(function(j){
     if(g!==gen)return;if(!j||j.error)throw new Error((j&&j.error)||'rtc start failed');
     if(pingT){clearInterval(pingT)}
-    pingT=setInterval(function(){if(g!==gen){clearInterval(pingT);pingT=null;return}post('/api/rtc/ping',{name:DEV}).catch(function(){})},15000);
+    pingT=setInterval(function(){if(g!==gen){clearInterval(pingT);pingT=null;return}if(document.hidden)return;post('/api/rtc/ping',{name:DEV}).catch(function(){})},15000);
     pc=new RTCPeerConnection({iceServers:[]});
     pc.addTransceiver('video',{direction:'recvonly'});
     pc.ontrack=function(ev){if(g!==gen)return;var st=(ev.streams&&ev.streams[0])||new MediaStream([ev.track]);try{V.srcObject=st}catch(e){}try{V.play().catch(function(){})}catch(e){}};
@@ -3993,8 +4015,18 @@ V.onplaying=function(){got=true;retries=0;if(timer){clearTimeout(timer);timer=nu
 V.onloadeddata=V.onplaying;
 V.onended=function(){if(!document.hidden)fail('画面结束')};
 function startStats(){if(statsT)clearInterval(statsT);statsT=setInterval(function(){if(!pc)return;pc.getStats(null).then(function(rs){var fps=0,rtt=-1,jb=-1;rs.forEach(function(s){if(s.type==='inbound-rtp'&&s.kind==='video'){fps=s.framesPerSecond||0;jb=s.jitter?Math.round(s.jitter*1000):-1}if(s.type==='candidate-pair'&&s.state==='succeeded'&&s.currentRoundTripTime!=null)rtt=Math.round(s.currentRoundTripTime*1000)});if(got)setStat((fps||0)+'fps'+(rtt>=0?' · '+rtt+'ms':''))}).catch(function(){})},1500)}
+var hideT=null,pausedByHide=false;
 window.addEventListener('pagehide',function(){stopPC()});
-document.addEventListener('visibilitychange',function(){if(!document.hidden&&got&&V.paused)try{V.play().catch(function(){})}catch(e){}});
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden){
+    if(hideT){clearTimeout(hideT);hideT=null;}
+    if(pc){hideT=setTimeout(function(){hideT=null;if(document.hidden&&pc){pausedByHide=true;stopPC();}},10000);}
+  }else{
+    if(hideT){clearTimeout(hideT);hideT=null;}
+    if(pausedByHide&&!pc){pausedByHide=false;connect();}
+    else if(got&&V.paused){try{V.play().catch(function(){})}catch(e){}}
+  }
+});
 var IW={ws:null,ok:false,name:null};
 function inputWS(){if(IW.ws&&IW.ws.readyState===1)return IW.ws;if(IW.ws){try{IW.ws.close()}catch(e){}IW.ws=null}try{var u=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/input?name='+encodeURIComponent(DEV);var w=new WebSocket(u);w.onopen=function(){IW.ok=true};w.onclose=function(){IW.ok=false};w.onerror=function(){IW.ok=false};IW.ws=w;return w}catch(e){return null}}
 function sendInput(a,fx,fy){var w=IW.ok?IW.ws:inputWS();if(w&&w.readyState===1&&IW.ok){try{w.send(JSON.stringify({a:a,fx:fx,fy:fy}));return Promise.resolve({ok:true})}catch(e){}}return post('/api/touch',{name:DEV,a:a,fx:fx,fy:fy})}

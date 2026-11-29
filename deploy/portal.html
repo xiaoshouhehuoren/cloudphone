@@ -928,7 +928,36 @@ async function startSen(silent){
 }
 btnSen.onclick = () => senOn ? stopSen() : startSen(false);
 
+let scrHideT = 0, scrPausedByHide = false;
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden){
+    clearTimeout(scrHideT);
+    // 相机推流中不暂停（防手机切权限弹窗误断人脸验证）
+    if(!camOpen){
+      scrHideT = setTimeout(() => {
+        scrHideT = 0;
+        if(document.hidden && !camOpen){
+          scrPausedByHide = true;
+          stopMseScreen();
+          if(screenMode === 'mjpeg'){ try{ scr.removeAttribute('src'); }catch(_){} }
+          setBadge('后台暂停', 'warn');
+        }
+      }, 12000);
+    }
+  } else {
+    clearTimeout(scrHideT); scrHideT = 0;
+    if(scrPausedByHide){
+      scrPausedByHide = false;
+      scrRetry = 0;
+      startWssScreen();
+    } else if(scrv.paused && screenMode === 'wss'){
+      scrv.play().catch(() => {});
+    }
+  }
+});
+
 window.addEventListener('pagehide', () => {
+  clearTimeout(scrHideT); scrHideT = 0;
   stopMseScreen();
   if(camOpen){
     stopCamPipeline();

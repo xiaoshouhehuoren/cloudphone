@@ -1,0 +1,13 @@
+[Unit]
+Description=G98 RK3588 Dynamic Thermal Governor & Runaway Process Watchdog
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/g98-thermald.py
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

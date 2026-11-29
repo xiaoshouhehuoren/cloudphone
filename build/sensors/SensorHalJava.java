@@ -11,9 +11,13 @@ import java.nio.channels.*;
 import java.util.Random;
 
 public class SensorHalJava {
-    static void log(String s) {
-        try (FileOutputStream f = new FileOutputStream("/data/local/tmp/sensors_java.log", true)) {
-            f.write((s + "\n").getBytes("UTF-8"));
+    static synchronized void log(String s) {
+        try {
+            File lf = new File("/data/local/tmp/sensors_java.log");
+            boolean append = !lf.exists() || lf.length() < 262144;
+            try (FileOutputStream f = new FileOutputStream(lf, append)) {
+                f.write((s + "\n").getBytes("UTF-8"));
+            }
         } catch (Throwable t) {}
     }
 
@@ -150,6 +154,7 @@ public class SensorHalJava {
     }
 
     public static class Hal extends ISensors.Stub {
+        private final Object fmqLock = new Object();
         private MappedByteBuffer queue;
         private RandomAccessFile queueStream;
         private int quantum;
@@ -157,6 +162,7 @@ public class SensorHalJava {
         private int writeOff;
         private int dataOff;
         private int flagOff;
+        private int dataLen;
         private int capacity;
         private long queueAddr;
         private java.lang.Process futexProc;
@@ -285,30 +291,32 @@ public class SensorHalJava {
         }
 
         private void mapQueue(MQDescriptor<Event, Byte> desc) {
-            try {
-                if (desc == null || desc.handle == null || desc.handle.fds.length == 0) {
-                    log("mapQueue no fd");
-                    return;
+            synchronized (fmqLock) {
+                try {
+                    if (desc == null || desc.handle == null || desc.handle.fds.length == 0) {
+                        log("mapQueue no fd");
+                        return;
+                    }
+                    ParcelFileDescriptor pfd = desc.handle.fds[0];
+                    quantum = desc.quantum;
+                    readOff = (int) desc.grantors[0].offset;
+                    writeOff = (int) desc.grantors[1].offset;
+                    dataOff = (int) desc.grantors[2].offset;
+                    flagOff = (int) desc.grantors[3].offset;
+                    dataLen = (int) desc.grantors[2].extent;
+                    capacity = dataLen / quantum;
+                    int mapLen = flagOff + 4;
+                    queueStream = new RandomAccessFile("/proc/self/fd/" + pfd.getFd(), "rw");
+                    queue = queueStream.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, mapLen);
+                    queue.order(ByteOrder.LITTLE_ENDIAN);
+                    queueAddr = bufferAddress(queue);
+                    startFutexHelper(pfd.getFd(), flagOff);
+                    log("mapQueue fd=" + pfd.getFd() + " quantum=" + quantum + " cap=" + capacity
+                        + " readOff=" + readOff + " writeOff=" + writeOff + " dataOff=" + dataOff + " flagOff=" + flagOff
+                        + " addr=" + queueAddr);
+                } catch (Throwable t) {
+                    log("mapQueue error: " + t);
                 }
-                ParcelFileDescriptor pfd = desc.handle.fds[0];
-                quantum = desc.quantum;
-                readOff = (int) desc.grantors[0].offset;
-                writeOff = (int) desc.grantors[1].offset;
-                dataOff = (int) desc.grantors[2].offset;
-                flagOff = (int) desc.grantors[3].offset;
-                int dataLen = (int) desc.grantors[2].extent;
-                capacity = dataLen / quantum;
-                int mapLen = flagOff + 4;
-                queueStream = new RandomAccessFile("/proc/self/fd/" + pfd.getFd(), "rw");
-                queue = queueStream.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, mapLen);
-                queue.order(ByteOrder.LITTLE_ENDIAN);
-                queueAddr = bufferAddress(queue);
-                startFutexHelper(pfd.getFd(), flagOff);
-                log("mapQueue fd=" + pfd.getFd() + " quantum=" + quantum + " cap=" + capacity
-                    + " readOff=" + readOff + " writeOff=" + writeOff + " dataOff=" + dataOff + " flagOff=" + flagOff
-                    + " addr=" + queueAddr);
-            } catch (Throwable t) {
-                log("mapQueue error: " + t);
             }
         }
 
@@ -442,13 +450,17 @@ public class SensorHalJava {
         }
 
         private boolean writeSensor(int idx, long ts) {
+            synchronized (fmqLock) {
             if (queue == null) return false;
             int handle = handles[idx];
             int type = types[idx];
             long wp = queue.getLong(writeOff);
             long rp = queue.getLong(readOff);
-            if (wp - rp >= capacity - 1) return false;   // reader behind: drop instead of overwriting unread slots
-            int base = dataOff + (int)(wp % capacity) * quantum;
+            java.lang.invoke.VarHandle.acquireFence();
+            // AOSP FMQ read/write pointers are byte counters (multiples of quantum), NOT element counts.
+            if (dataLen <= 0 || quantum <= 0 || (wp % quantum) != 0 || (rp % quantum) != 0) return false;
+            if (wp < rp || (wp - rp) >= (long)(dataLen - quantum)) return false;   // reader behind: never overwrite unread slots
+            int base = dataOff + (int)(wp % dataLen);
             for (int i = 0; i < quantum; i++) queue.put(base + i, (byte) 0);
             queue.putLong(base, ts);
             queue.putInt(base + 8, handle);
@@ -527,12 +539,14 @@ public class SensorHalJava {
                     }
                 }
             }
-            // ARM: make the payload visible before SensorService sees the new write index.
+            // ARM: make the payload visible before SensorService sees the new write byte offset.
             java.lang.invoke.VarHandle.fullFence();
-            queue.putLong(writeOff, wp + 1);
+            queue.putLong(writeOff, wp + quantum);
+            java.lang.invoke.VarHandle.fullFence();
             queue.putInt(flagOff, 1);
             wakeFutex();
             return true;
+            }
         }
 
         @Override public int getInterfaceVersion() { return 1; }
@@ -604,20 +618,32 @@ public class SensorHalJava {
         }
         @Override public void flush(int sensorHandle) {
             log("flush handle=" + sensorHandle);
-            try {
-                if (queue == null) return;
-                long wp = queue.getLong(writeOff);
-                int base = dataOff + (int)(wp % capacity) * quantum;
-                for (int i = 0; i < quantum; i++) queue.put(base + i, (byte) 0);
-                queue.putLong(base, SystemClock.elapsedRealtimeNanos());
-                queue.putInt(base + 8, sensorHandle);
-                queue.putInt(base + 12, 0);
-                queue.put(base + 16, (byte) 3);
-                queue.putInt(base + 24, 1);
-                queue.putLong(writeOff, wp + 1);
-                queue.putInt(flagOff, 1);
-                wakeFutex();
-            } catch (Throwable t) { log("flush error: " + t); }
+            synchronized (fmqLock) {
+                try {
+                    if (queue == null) return;
+                    long wp = queue.getLong(writeOff);
+                    long rp = queue.getLong(readOff);
+                    java.lang.invoke.VarHandle.acquireFence();
+                    if (dataLen <= 0 || quantum <= 0 || (wp % quantum) != 0 || (rp % quantum) != 0) return;
+                    if (wp < rp || (wp - rp) >= (long)(dataLen - quantum)) {
+                        log("flush skip queue full wp=" + wp + " rp=" + rp);
+                        return;
+                    }
+                    int base = dataOff + (int)(wp % dataLen);
+                    for (int i = 0; i < quantum; i++) queue.put(base + i, (byte) 0);
+                    queue.putLong(base, SystemClock.elapsedRealtimeNanos());
+                    queue.putInt(base + 8, sensorHandle);
+                    queue.putInt(base + 12, 0);
+                    queue.put(base + 16, (byte) 3);
+                    queue.putInt(base + 24, 1);
+                    // ARM: make flush event payload visible before advancing writePtr (byte offset).
+                    java.lang.invoke.VarHandle.fullFence();
+                    queue.putLong(writeOff, wp + quantum);
+                    java.lang.invoke.VarHandle.fullFence();
+                    queue.putInt(flagOff, 1);
+                    wakeFutex();
+                } catch (Throwable t) { log("flush error: " + t); }
+            }
         }
         @Override public void injectSensorData(Event event) {
             log("inject handle=" + event.sensorHandle + " type=" + event.sensorType);

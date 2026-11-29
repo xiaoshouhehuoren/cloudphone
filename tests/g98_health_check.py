@@ -19,7 +19,7 @@ import sys
 import urllib.request
 
 CONTAINERS = ["wx1", "wx2", "wx3", "wx4", "wx5"]
-REQ_SERVICES = ["g98-camd", "g98-dashboard", "g98-cam-tunnel", "g98-mediamtx"]
+REQ_SERVICES = ["g98-camd", "g98-dashboard", "g98-cam-tunnel", "g98-mediamtx", "g98-thermald"]
 OPT_SERVICES = ["g98-facecap-wx1"]
 PUBLIC_HEALTH_URL = os.environ.get(
     "G98_PUBLIC_HEALTH_URL", "https://sales-ck.kuaihuoyun.com/health"
@@ -112,8 +112,15 @@ class Checker:
                     pass
         if temps:
             mx = max(temps)
-            self.add("PASS" if mx < 78 else ("WARN" if mx < 85 else "FAIL"),
-                     "host", "thermal", f"max={mx:.1f}C")
+            td_note = ""
+            try:
+                with open("/run/g98-thermald.json", "r", encoding="utf-8") as fh:
+                    td = json.load(fh)
+                td_note = f" tier={td.get('tier', '?')}"
+            except (OSError, ValueError):
+                pass
+            self.add("PASS" if mx < 72 else ("WARN" if mx < 82 else "FAIL"),
+                     "host", "thermal", f"max={mx:.1f}C{td_note}")
 
         try:
             with open("/proc/loadavg", "r", encoding="utf-8") as fh:
@@ -218,8 +225,9 @@ class Checker:
                 "ser=$(getprop ro.serialno); "
                 "mac=$(cat /sys/class/net/eth0/address 2>/dev/null); "
                 "fake=$(dumpsys sensorservice 2>/dev/null | grep -ic 'Fake ' || true); "
+                "fmq=$(logcat -d -t 200 2>/dev/null | grep -c 'pointer has become misaligned' || true); "
                 "echo BOOT=$boot; echo CAMS=$cams; echo MM=$mm; "
-                "echo AID=$aid; echo SER=$ser; echo MAC=$mac; echo FAKE_SENS=$fake"
+                "echo AID=$aid; echo SER=$ser; echo MAC=$mac; echo FAKE_SENS=$fake; echo FMQ_ERR=$fmq"
             )
             rc, out, err = run_cmd(["docker", "exec", name, "sh", "-c", cmd], timeout=12)
             if rc != 0:
@@ -246,6 +254,10 @@ class Checker:
             fake_n = int(kv.get("FAKE_SENS", "0") or "0")
             self.add("PASS" if fake_n == 0 else "FAIL",
                      name, "sensors_real_names", f"fake_matches={fake_n}")
+
+            fmq_n = int(kv.get("FMQ_ERR", "0") or "0")
+            self.add("PASS" if fmq_n == 0 else "FAIL",
+                     name, "sensors_fmq_aligned", f"misaligned_recent={fmq_n}")
 
             identities[name] = {
                 "aid": kv.get("AID", ""),

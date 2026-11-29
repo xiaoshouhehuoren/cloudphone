@@ -111,9 +111,28 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+if [[ -f /root/g98-thermald.py ]]; then
+  cat > /etc/systemd/system/g98-thermald.service <<'EOF'
+[Unit]
+Description=G98 RK3588 Dynamic Thermal Governor & Runaway Process Watchdog
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/g98-thermald.py
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
 systemctl daemon-reload
 systemctl enable --now g98-api.service
 systemctl enable --now g98-backend-tunnel.service
+[[ -f /etc/systemd/system/g98-thermald.service ]] && systemctl enable --now g98-thermald.service
 
 sleep 1
 echo "[CHECK] Local /health:"
