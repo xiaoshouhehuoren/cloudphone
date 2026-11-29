@@ -347,17 +347,17 @@ function startWssScreen(){
         if(scrv.buffered && scrv.buffered.length){
           const end = scrv.buffered.end(scrv.buffered.length - 1);
           const lag = end - scrv.currentTime;
-          if(lag > 0.45){
-            scrv.currentTime = Math.max(0, end - 0.12);
-          }else if(lag > 0.25){
-            scrv.playbackRate = 1.15;
+          if(lag > 0.25){
+            scrv.currentTime = Math.max(0, end - 0.06);
+          }else if(lag > 0.12){
+            scrv.playbackRate = 1.12;
           }else if(scrv.playbackRate !== 1.0){
             scrv.playbackRate = 1.0;
           }
         }
         if(scrv.paused && gotInit) scrv.play().catch(() => {});
       }catch(_){}
-    }, 500);
+    }, 200);
   });
 }
 
@@ -606,6 +606,9 @@ document.addEventListener('keydown', (ev) => {
 /* ==================== 3. 相机低延迟推流 (WSS MediaRecorder H264 + WSS JPEG 降级) ==================== */
 let camOpen = false, camStream = null, camWs = null, camRec = null, camPushT = 0;
 let camPushed = 0, camMode = '', camBusy = false;
+let camReconnT = 0, camWatchT = 0, camPingT = 0, camRetry = 0, camRecovering = false;
+let camLastChunkAt = 0, camLastDecAt = 0, camLastDec = 0, camForceJpeg = false;
+let camCurRot = 270, camHiddenAt = 0;
 const camCanvas = document.createElement('canvas');
 const camCtx = camCanvas.getContext('2d');
 let curLens = 'back';
@@ -628,14 +631,21 @@ function markLens(){
   camBox.classList.toggle('rear', curLens === 'back');
   camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + (camMode ? ' ' + camMode : '');
 }
-function stopCamPipeline(){
+function stopCamTransportOnly(){
   clearInterval(camPushT); camPushT = 0;
+  clearInterval(camPingT); camPingT = 0;
+  clearTimeout(camReconnT); camReconnT = 0;
   camBusy = false;
   if(camRec){ try{ if(camRec.state !== 'inactive') camRec.stop(); }catch(_){} camRec = null; }
-  if(camWs){ try{ camWs.onclose = null; camWs.close(); }catch(_){} camWs = null; }
+  if(camWs){ try{ camWs.onclose = null; camWs.onerror = null; camWs.close(); }catch(_){} camWs = null; }
+  camMode = '';
+}
+function stopCamPipeline(){
+  clearInterval(camWatchT); camWatchT = 0;
+  camRecovering = false; camRetry = 0; camForceJpeg = false;
+  stopCamTransportOnly();
   if(camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
   camv.srcObject = null;
-  camMode = '';
 }
 function pickRecorderMime(){
   if(typeof MediaRecorder === 'undefined') return null;
@@ -665,10 +675,103 @@ async function gum(lens){
   }
   throw lastErr || new Error('getUserMedia failed');
 }
+function camStreamHealthy(){
+  if(!camStream) return false;
+  const tracks = camStream.getVideoTracks ? camStream.getVideoTracks() : [];
+  if(!tracks.length) return false;
+  return tracks.some(t => t.readyState === 'live' && !t.muted);
+}
+function bindCamTrackHooks(stream){
+  if(!stream || !stream.getVideoTracks) return;
+  stream.getVideoTracks().forEach(t => {
+    t.onended = () => { if(camOpen) scheduleCamRecover('track_ended', true); };
+    t.onunmute = () => {
+      if(camOpen && !document.hidden && (!camWs || camWs.readyState !== 1 || Date.now() - camLastChunkAt > 2000)){
+        scheduleCamRecover('track_unmute', false);
+      }
+    };
+  });
+}
+function startCamKeepaliveAndWatch(){
+  clearInterval(camPingT);
+  camPingT = setInterval(() => {
+    if(camOpen && camWs && camWs.readyState === 1){
+      try{ camWs.send(JSON.stringify({type:'ping', ts:Date.now()})); }catch(_){}
+    }
+  }, 15000);
+  clearInterval(camWatchT);
+  camWatchT = setInterval(() => {
+    if(!camOpen || document.hidden || camRecovering) return;
+    const now = Date.now();
+    if(!camWs || camWs.readyState !== 1){
+      scheduleCamRecover('ws_down', !camStreamHealthy());
+      return;
+    }
+    if(!camStreamHealthy()){
+      scheduleCamRecover('track_unhealthy', true);
+      return;
+    }
+    if(camLastChunkAt && (now - camLastChunkAt > 3500)){
+      scheduleCamRecover('chunk_stall', true);
+      return;
+    }
+    if(camPushed > 10 && camLastDecAt && (now - camLastDecAt > 6000)){
+      scheduleCamRecover('decode_stall', false);
+    }
+  }, 1500);
+}
+function scheduleCamRecover(reason, needReopenStream){
+  if(!camOpen) return;
+  if(document.hidden){
+    camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' 后台待恢复';
+    return;
+  }
+  if(camRecovering) return;
+  clearTimeout(camReconnT);
+  const wait = Math.min(3500, 400 + camRetry * 500);
+  camRetry++;
+  camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' 重连中…';
+  camReconnT = setTimeout(() => {
+    camReconnT = 0;
+    if(!camOpen || document.hidden) return;
+    recoverCam(reason, needReopenStream || !camStreamHealthy());
+  }, wait);
+}
+async function recoverCam(reason, reopenStream){
+  if(!camOpen || camRecovering) return;
+  camRecovering = true;
+  const lens = curLens;
+  try{
+    stopCamTransportOnly();
+    if(reopenStream || !camStreamHealthy()){
+      if(camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+      camStream = await gum(lens);
+      bindCamTrackHooks(camStream);
+      camv.srcObject = camStream;
+      try{ await camv.play(); }catch(_){}
+      await new Promise(r => setTimeout(r, 150));
+      const vt = camStream.getVideoTracks()[0];
+      const st = (vt && vt.getSettings) ? vt.getSettings() : {};
+      const vw = camv.videoWidth || st.width || 640;
+      const vh = camv.videoHeight || st.height || 480;
+      camCurRot = (vw > vh) ? 0 : 270;
+    }else if(camv.paused){
+      try{ await camv.play(); }catch(_){}
+    }
+    const node = nodeFor(lens);
+    const picked = camForceJpeg ? null : pickRecorderMime();
+    camRecovering = false;
+    connectCamWs(lens, node, camCurRot, picked, true);
+  }catch(_){
+    camRecovering = false;
+    scheduleCamRecover('retry', true);
+  }
+}
 function startJpegOverWs(ws){
   camMode = 'JPEG';
   markLens();
   camPushed = 0;
+  camLastChunkAt = Date.now();
   camPushT = setInterval(() => {
     if(!camOpen || camWs !== ws || ws.readyState !== 1 || camBusy || camv.readyState < 2) return;
     if(ws.bufferedAmount > 512 * 1024) return;
@@ -685,12 +788,15 @@ function startJpegOverWs(ws){
         if(camOpen && camWs === ws && ws.readyState === 1){
           ws.send(ab);
           camPushed++;
+          camLastChunkAt = Date.now();
         }
       }).catch(() => {}).finally(() => { camBusy = false; });
     }, 'image/jpeg', 0.65);
   }, 110);
+  startCamKeepaliveAndWatch();
 }
-function connectCamWs(lens, node, rot, picked){
+function connectCamWs(lens, node, rot, picked, silent){
+  stopCamTransportOnly();
   const fmt = picked ? picked.fmt : 'jpeg';
   const url = wsUrl('/ws/cam_push?name=' + encodeURIComponent(DEV) +
                     '&node=' + encodeURIComponent(node) +
@@ -703,11 +809,20 @@ function connectCamWs(lens, node, rot, picked){
     if(typeof ev.data !== 'string') return;
     try{
       const m = JSON.parse(ev.data);
-      if(m.type === 'error'){ toast('推流错误：' + m.error, 3000); return; }
+      if(m.type === 'error'){
+        toast('推流错误：' + m.error, 3000);
+        scheduleCamRecover('srv_err', false);
+        return;
+      }
       if(m.type === 'hello'){
+        camRetry = 0;
+        camPushed = 0;
+        camLastChunkAt = Date.now();
+        camLastDecAt = Date.now();
+        camLastDec = 0;
         if(picked){
           try{
-            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:900000});
+            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:1200000});
             camRec = rec;
             camMode = picked.tag;
             markLens();
@@ -715,35 +830,48 @@ function connectCamWs(lens, node, rot, picked){
               if(!e.data || !e.data.size || !camOpen || camWs !== ws || ws.readyState !== 1) return;
               if(ws.bufferedAmount > 1024 * 1024) return;
               e.data.arrayBuffer().then(ab => {
-                if(camOpen && camWs === ws && ws.readyState === 1) ws.send(ab);
+                if(camOpen && camWs === ws && ws.readyState === 1){
+                  ws.send(ab);
+                  camPushed++;
+                  camLastChunkAt = Date.now();
+                }
               }).catch(() => {});
             };
+            rec.onerror = () => {
+              if(camOpen && camWs === ws) scheduleCamRecover('rec_err', true);
+            };
             rec.start(100);
-            toast((lens === 'front' ? '前置' : '后置') + ' ' + picked.tag + ' 实时推流中');
+            startCamKeepaliveAndWatch();
+            toast((silent ? '相机已自动恢复：' : '') + (lens === 'front' ? '前置' : '后置') + ' ' + picked.tag + ' 实时推流中');
           }catch(_){
             try{ ws.onclose = null; ws.close(); }catch(__){}
-            connectCamWs(lens, node, rot, null);
+            connectCamWs(lens, node, rot, null, silent);
           }
         }else{
           startJpegOverWs(ws);
-          toast((lens === 'front' ? '前置' : '后置') + ' JPEG 实时推流中');
+          toast((silent ? '相机已自动恢复：' : '') + (lens === 'front' ? '前置' : '后置') + ' JPEG 实时推流中');
         }
       }
       if(m.type === 'ack' && m.chunks > 0){
         const dec = typeof m.decoded === 'number' ? m.decoded : m.chunks;
+        if(dec > camLastDec){ camLastDec = dec; camLastDecAt = Date.now(); }
         camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' ' + (camMode || '') + ' · ' + dec + '帧';
         if(picked && m.chunks >= 15 && dec === 0){
           toast(picked.tag + ' 解码无画面，自动切 JPEG 推流', 2600);
-          if(camRec){ try{ if(camRec.state !== 'inactive') camRec.stop(); }catch(_){} camRec = null; }
-          try{ ws.onclose = null; ws.close(); }catch(_){}
-          connectCamWs(lens, node, rot, null);
+          camForceJpeg = true;
+          connectCamWs(lens, node, rot, null, false);
         }
       }
     }catch(_){}
   };
+  ws.onerror = () => {};
   ws.onclose = () => {
     if(camOpen && camWs === ws){
-      camLbl.textContent = (curLens === 'front' ? '前置' : '后置') + ' 已断开';
+      camWs = null;
+      clearInterval(camPingT); camPingT = 0;
+      clearInterval(camPushT); camPushT = 0;
+      if(camRec){ try{ if(camRec.state !== 'inactive') camRec.stop(); }catch(_){} camRec = null; }
+      scheduleCamRecover('ws_closed', false);
     }
   };
 }
@@ -771,6 +899,7 @@ async function openCamFor(lens){
     camBox.classList.remove('show'); btnCam.classList.remove('on'); fsCam.classList.remove('on'); camOpen = false;
     return;
   }
+  bindCamTrackHooks(camStream);
   const vt = camStream.getVideoTracks()[0];
   const st = (vt && vt.getSettings) ? vt.getSettings() : {};
   if(lens === 'front' && st.facingMode && st.facingMode !== 'user'){
@@ -781,9 +910,9 @@ async function openCamFor(lens){
   await new Promise(r => setTimeout(r, 150));
   const vw = camv.videoWidth || st.width || 640;
   const vh = camv.videoHeight || st.height || 480;
-  const rot = (vw > vh) ? 0 : 270;
+  camCurRot = (vw > vh) ? 0 : 270;
   const node = nodeFor(lens);
-  connectCamWs(lens, node, rot, pickRecorderMime());
+  connectCamWs(lens, node, camCurRot, pickRecorderMime(), false);
   if(!senOn){ startSen(true).catch(() => {}); }
 }
 function camBounds(w, h){
@@ -895,9 +1024,26 @@ function stopSen(){
   senOn = false; btnSen.classList.remove('on');
   window.removeEventListener('devicemotion', onMotion);
   window.removeEventListener('deviceorientation', onOrient);
-  clearInterval(senT); senT = 0; senVals = {};
-  if(senWs){ try{ senWs.send(JSON.stringify({on:[], v:{}})); senWs.close(); }catch(_){} senWs = null; }
+  clearInterval(senT); senT = 0; clearTimeout(senReconnT); senReconnT = 0; senVals = {};
+  if(senWs){ try{ senWs.onclose = null; senWs.send(JSON.stringify({on:[], v:{}})); senWs.close(); }catch(_){} senWs = null; }
   post('/api/sensors/live', {name:DEV, on:[], vals:{}});
+}
+let senReconnT = 0, senHttpAt = 0;
+function connectSenWs(){
+  if(!senOn || (senWs && senWs.readyState <= 1)) return;
+  clearTimeout(senReconnT); senReconnT = 0;
+  try{
+    const ws = new WebSocket(wsUrl('/ws/sensor?name=' + encodeURIComponent(DEV)));
+    senWs = ws;
+    ws.onclose = () => {
+      if(senWs === ws) senWs = null;
+      if(senOn && !document.hidden){
+        clearTimeout(senReconnT);
+        senReconnT = setTimeout(connectSenWs, 2000);
+      }
+    };
+    ws.onerror = () => {};
+  }catch(_){ senWs = null; }
 }
 async function startSen(silent){
   if(senOn) return;
@@ -913,7 +1059,7 @@ async function startSen(silent){
   senOn = true; btnSen.classList.add('on');
   window.addEventListener('devicemotion', onMotion);
   window.addEventListener('deviceorientation', onOrient);
-  try{ senWs = new WebSocket(wsUrl('/ws/sensor?name=' + encodeURIComponent(DEV))); }catch(_){ senWs = null; }
+  connectSenWs();
   let seq = 0;
   senT = setInterval(() => {
     const keys = Object.keys(senVals);
@@ -922,6 +1068,10 @@ async function startSen(silent){
     if(senWs && senWs.readyState === 1){
       try{ senWs.send(JSON.stringify({on:keys, v:senVals, seq, mono:Math.round(performance.now())})); return; }catch(_){}
     }
+    if(!senWs && !document.hidden && !senReconnT) connectSenWs();
+    const now = Date.now();
+    if(now - senHttpAt < 300) return;
+    senHttpAt = now;
     post('/api/sensors/live', {name:DEV, on:keys, vals:senVals});
   }, 50);
   if(!silent) toast('已开启手机运动传感器同步');
@@ -931,6 +1081,7 @@ btnSen.onclick = () => senOn ? stopSen() : startSen(false);
 let scrHideT = 0, scrPausedByHide = false;
 document.addEventListener('visibilitychange', () => {
   if(document.hidden){
+    if(camOpen) camHiddenAt = Date.now();
     clearTimeout(scrHideT);
     // 相机推流中不暂停（防手机切权限弹窗误断人脸验证）
     if(!camOpen){
@@ -952,6 +1103,16 @@ document.addEventListener('visibilitychange', () => {
       startWssScreen();
     } else if(scrv.paused && screenMode === 'wss'){
       scrv.play().catch(() => {});
+    }
+    if(senOn && (!senWs || senWs.readyState > 1)) connectSenWs();
+    if(camOpen){
+      const awayMs = camHiddenAt ? (Date.now() - camHiddenAt) : 0;
+      camHiddenAt = 0;
+      const needReopen = !camStreamHealthy() || awayMs > 3000;
+      if(needReopen || !camWs || camWs.readyState !== 1 || (Date.now() - camLastChunkAt > 2000)){
+        camRetry = 0;
+        recoverCam('visibility', needReopen);
+      }
     }
   }
 });

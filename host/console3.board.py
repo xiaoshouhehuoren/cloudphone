@@ -829,7 +829,7 @@ def rtc_janitor():
 
 RTC_CAP_W = 480
 RTC_CAP_H = 1066
-RTC_FPS = max(10, min(60, int(os.environ.get("G98_RTC_FPS", "20"))))
+RTC_FPS = max(10, min(60, int(os.environ.get("G98_RTC_FPS", "30"))))
 
 
 def kill_wx_pipeline(name):
@@ -977,7 +977,7 @@ class RTCSession(object):
             "-s %dx%d -framerate %d -i - -flags +low_delay "
             "-an -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -level 4.0 "
             "-x264-params aud=1:repeat-headers=1:sync-lookahead=0:rc-lookahead=0:bframes=0 -g %d -keyint_min %d -sc_threshold 0 "
-            "-b:v 800k -maxrate 1000k -bufsize 2000k -pix_fmt yuv420p -flush_packets 1 "
+            "-b:v 1000k -maxrate 1200k -bufsize 2400k -pix_fmt yuv420p -flush_packets 1 "
             "-max_delay 0 -muxdelay 0 -muxpreload 0 -f rtsp -rtsp_transport tcp %s"
         ) % (self.name, cw, ch, pump, FFMPEG_STREAM, cw, ch, RTC_FPS, RTC_FPS, RTC_FPS, RTC_RTSP % self.name)
         self._logf = open(self.log, "wb")
@@ -6213,6 +6213,10 @@ class Handler(BaseHTTPRequestHandler):
             hdr = bytes([0x82, 127]) + n.to_bytes(8, "big")
         self.connection.sendall(hdr + data)
 
+    def _ws_send_ping(self, payload=b""):
+        p = payload[:125]
+        self.connection.sendall(bytes([0x89, len(p)]) + p)
+
     def _ws_screen(self, name):
         """公网低延迟屏幕通道：复用 RTCSession 的 MediaMTX RTSP H.264，-c:v copy 封包为 fMP4 通过 WS 推送。
         既不增加额外 H.264 编码负载，也不与内网 WebRTC 互斥。"""
@@ -6392,16 +6396,41 @@ class Handler(BaseHTTPRequestHandler):
         gen = time.time()
         with CAM_LOCK:
             _WS_CAM_GEN[node] = gen
+        ws_lock = threading.Lock()
+        ws_closed = threading.Event()
+
+        def send_json(obj):
+            if ws_closed.is_set():
+                return False
+            with ws_lock:
+                if ws_closed.is_set():
+                    return False
+                try:
+                    self._ws_send(json.dumps(obj))
+                    return True
+                except Exception:  # noqa: BLE001
+                    ws_closed.set()
+                    return False
+
+        def _keepalive():
+            while not ws_closed.wait(20.0):
+                with ws_lock:
+                    if ws_closed.is_set():
+                        return
+                    try:
+                        self._ws_send_ping(b"ka")
+                    except Exception:  # noqa: BLE001
+                        ws_closed.set()
+                        return
+
         try:
             st = cam_do_start(name, node, arg, kind, geom=geom)
-            self._ws_send(json.dumps({"type": "hello", "device": name, "node": node,
-                                      "kind": kind, "fmt": arg, "ok": True}))
+            send_json({"type": "hello", "device": name, "node": node,
+                       "kind": kind, "fmt": arg, "ok": True})
         except Exception as exc:  # noqa: BLE001
-            try:
-                self._ws_send(json.dumps({"type": "error", "error": str(exc)[:180]}))
-            except Exception:
-                pass
+            send_json({"type": "error", "error": str(exc)[:180]})
             return
+        threading.Thread(target=_keepalive, daemon=True).start()
         chunks = 0
         decoded_frames = 0
         total_bytes = 0
@@ -6440,9 +6469,18 @@ class Handler(BaseHTTPRequestHandler):
                 if op == 0x8:
                     break
                 if op == 0x9:
-                    self.connection.sendall(bytes([0x8A, len(data)]) + data)
+                    with ws_lock:
+                        self.connection.sendall(bytes([0x8A, len(data)]) + data)
                     continue
                 if op == 0xA:
+                    continue
+                if op == 0x1:
+                    try:
+                        jm = json.loads(data.decode("utf-8", "ignore"))
+                        if jm.get("type") == "ping":
+                            send_json({"type": "pong", "chunks": chunks, "decoded": decoded_frames})
+                    except Exception:
+                        pass
                     continue
                 if op != 0x2 or not data:
                     continue
@@ -6479,15 +6517,14 @@ class Handler(BaseHTTPRequestHandler):
                 now = time.time()
                 if now - last_ack >= 1.5:
                     last_ack = now
-                    try:
-                        self._ws_send(json.dumps({"type": "ack", "chunks": chunks,
-                                                  "decoded": decoded_frames,
-                                                  "bytes": total_bytes}))
-                    except Exception:
+                    if not send_json({"type": "ack", "chunks": chunks,
+                                      "decoded": decoded_frames,
+                                      "bytes": total_bytes}):
                         break
         except Exception:  # noqa: BLE001
             pass
         finally:
+            ws_closed.set()
             try:
                 if hconn:
                     hconn.close()
@@ -6556,7 +6593,19 @@ class Handler(BaseHTTPRequestHandler):
 
             threading.Thread(target=_run, daemon=True).start()
 
+        def _keepalive_inp():
+            while not ws_closed.wait(20.0):
+                with ws_lock:
+                    if ws_closed.is_set():
+                        return
+                    try:
+                        self._ws_send_ping(b"ka")
+                    except Exception:  # noqa: BLE001
+                        ws_closed.set()
+                        return
+
         send_json({"type": "hello", "device": name, "w": w, "h": h})
+        threading.Thread(target=_keepalive_inp, daemon=True).start()
         try:
             while True:
                 b0, b1 = self._recvn(2)
@@ -6638,8 +6687,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", acc)
         self.end_headers()
         self.close_connection = True
-        self._ws_send(json.dumps({"type": "hello", "device": name,
-                                  "slots": [k for k, _i in SENSOR_SLOTS]}))
+        ws_lock = threading.Lock()
+        ws_closed = threading.Event()
+
+        def send_json(obj):
+            if ws_closed.is_set():
+                return False
+            with ws_lock:
+                if ws_closed.is_set():
+                    return False
+                try:
+                    self._ws_send(json.dumps(obj))
+                    return True
+                except Exception:  # noqa: BLE001
+                    ws_closed.set()
+                    return False
+
+        def _keepalive_sen():
+            while not ws_closed.wait(20.0):
+                with ws_lock:
+                    if ws_closed.is_set():
+                        return
+                    try:
+                        self._ws_send_ping(b"ka")
+                    except Exception:  # noqa: BLE001
+                        ws_closed.set()
+                        return
+
+        send_json({"type": "hello", "device": name,
+                   "slots": [k for k, _i in SENSOR_SLOTS]})
+        threading.Thread(target=_keepalive_sen, daemon=True).start()
         last_ack = 0.0
         last_seq = last_mono = None
         dropped = 0
@@ -6664,7 +6741,10 @@ class Handler(BaseHTTPRequestHandler):
                 if op == 0x8:
                     return
                 if op == 0x9:
-                    self.connection.sendall(bytes([0x8A, len(data)]) + data)
+                    with ws_lock:
+                        self.connection.sendall(bytes([0x8A, len(data)]) + data)
+                    continue
+                if op == 0xA:
                     continue
                 if op != 0x1:
                     continue
@@ -6686,7 +6766,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     m = sensor_write_live(name, on, vals)
                 except OSError as exc:
-                    self._ws_send(json.dumps({"type": "error", "error": str(exc)}))
+                    send_json({"type": "error", "error": str(exc)})
                     time.sleep(0.2)
                     continue
                 if seq is not None:
@@ -6701,10 +6781,11 @@ class Handler(BaseHTTPRequestHandler):
                         ack["seq"] = last_seq
                     if dropped:
                         ack["dropped"] = dropped
-                    self._ws_send(json.dumps(ack))
+                    send_json(ack)
         except Exception:  # noqa: BLE001
             pass
         finally:
+            ws_closed.set()
             try:
                 sensor_write_live(name, [], {})
             except Exception:  # noqa: BLE001
