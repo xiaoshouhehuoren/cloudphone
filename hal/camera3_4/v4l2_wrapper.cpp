@@ -559,8 +559,9 @@ int V4L2Wrapper::SetFormat(const StreamFormat& desired_format,
   // Keep track of our new format.
   format_.reset(new StreamFormat(new_format));
 
-  // Format changed, request new buffers.
-  int res = RequestBuffers(1);
+  // Format changed, request new buffers (4 slots prevent pipeline stalls on
+  // 30fps preview+callback dual-stream clients like WeChat FaceFlashUI).
+  int res = RequestBuffers(4);
   if (res) {
     HAL_LOGE("Requesting buffers for new format failed.");
     return res;
@@ -636,22 +637,22 @@ int V4L2Wrapper::EnqueueRequest(
     return -ENODEV;
   }
 
-  // Find a free buffer index. Could use some sort of persistent hinting
-  // here to improve expected efficiency, but buffers_.size() is expected
-  // to be low enough (<10 experimentally) that it's not worth it.
+  // Find and reserve a free buffer index atomically under buffer_queue_lock_.
+  // Previously active was only set AFTER VIDIOC_QBUF, so DequeueRequest could
+  // finish and clear active=false before EnqueueRequest wrote active=true,
+  // permanently leaking slots until "stream is already full" (-ENODEV).
   int index = -1;
   {
     std::lock_guard<std::mutex> guard(buffer_queue_lock_);
     for (size_t i = 0; i < buffers_.size(); ++i) {
       if (!buffers_[i].active) {
+        buffers_[i].active = true;
         index = i;
         break;
       }
     }
   }
   if (index < 0) {
-    // Note: The HAL should be tracking the number of buffers in flight
-    // for each stream, and should never overflow the device.
     HAL_LOGE("Cannot enqueue buffer: stream is already full.");
     return -ENODEV;
   }
@@ -667,37 +668,32 @@ int V4L2Wrapper::EnqueueRequest(
   // and fill out remaining fields.
   if (IoctlLocked(VIDIOC_QUERYBUF, &device_buffer) < 0) {
     HAL_LOGE("QUERYBUF fails: %s", strerror(errno));
-    // Return buffer index.
     std::lock_guard<std::mutex> guard(buffer_queue_lock_);
     buffers_[index].active = false;
     return -ENODEV;
   }
 
-  // Setup our request context and fill in the user pointer field.
-  RequestContext* request_context;
-  void* data;
+  // Populate request context while the slot is already marked active, BEFORE
+  // handing the buffer to the kernel via VIDIOC_QBUF.
   {
     std::lock_guard<std::mutex> guard(buffer_queue_lock_);
-    request_context = &buffers_[index];
+    RequestContext* request_context = &buffers_[index];
     request_context->camera_buffer->SetDataSize(device_buffer.length);
     request_context->camera_buffer->Reset();
     request_context->camera_buffer->SetFourcc(format_->v4l2_pixel_format());
     request_context->camera_buffer->SetWidth(format_->width());
     request_context->camera_buffer->SetHeight(format_->height());
     request_context->request = request;
-    data = request_context->camera_buffer->GetData();
   }
-  (void)data;
 
   // Pass the buffer to the camera.
   if (IoctlLocked(VIDIOC_QBUF, &device_buffer) < 0) {
     HAL_LOGE("QBUF fails: %s", strerror(errno));
+    std::lock_guard<std::mutex> guard(buffer_queue_lock_);
+    buffers_[index].request.reset();
+    buffers_[index].active = false;
     return -ENODEV;
   }
-
-  // Mark the buffer as in flight.
-  std::lock_guard<std::mutex> guard(buffer_queue_lock_);
-  request_context->active = true;
 
   return 0;
 }
@@ -751,11 +747,22 @@ int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
     return -EAGAIN;
   }
   RequestContext* request_context = &buffers_[buffer.index];
+  bool mismatched_index = false;
+  if (!request_context->request) {
+    // v4l2loopback cycles through all allocated ring buffers (0..max_buffers-1)
+    // as the producer writes frames, regardless of which slot EnqueueRequest
+    // picked. Pair this freshly arrived frame with an active pending request
+    // instead of dropping half the stream.
+    for (auto& ctx : buffers_) {
+      if (ctx.active && ctx.request) {
+        request_context = &ctx;
+        mismatched_index = true;
+        break;
+      }
+    }
+  }
   if (!request_context->request) {
     HAL_LOGW("Dequeued buffer %u has no pending request.", buffer.index);
-    // Give the slot straight back: dropping the frame without requeueing starves
-    // the producer, and because the fd stays POLLIN-ready this path then spins a
-    // whole core on providers that stream faster than the client requests.
     v4l2_buffer requeue;
     memset(&requeue, 0, sizeof(requeue));
     requeue.type = buffer.type;
@@ -776,6 +783,14 @@ int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
     }
     memcpy(request_context->camera_buffer->GetData(),
            mapped_buffers_[buffer.index].start, copy_size);
+  }
+  if (mismatched_index) {
+    v4l2_buffer requeue;
+    memset(&requeue, 0, sizeof(requeue));
+    requeue.type = buffer.type;
+    requeue.memory = buffer.memory;
+    requeue.index = buffer.index;
+    IoctlLocked(VIDIOC_QBUF, &requeue);
   }
 
   if (request) {

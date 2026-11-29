@@ -769,7 +769,7 @@ class PipeDecoder(threading.Thread):
                "-probesize", "131072", "-analyzeduration", "200000",
                "-flags", "low_delay",
                "-f", self.fmt, "-i", "-", "-vf", vf,
-               "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
+               "-fps_mode", "vfr", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, bufsize=0)
         self._err_th = threading.Thread(target=self._drain_stderr, args=(self.proc,), daemon=True)

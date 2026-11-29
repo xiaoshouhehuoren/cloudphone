@@ -184,9 +184,16 @@ public class SensorHalJava {
         private final int[] handles = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
         private final int[] types = {1, 4, 2, 11, 9, 10, 5, 8, 6, 19};
         private final String[] names = {
-            "Fake Accelerometer", "Fake Gyroscope", "Fake Magnetometer", "Fake Rotation Vector",
-            "Fake Gravity", "Fake Linear Acceleration", "Fake Light", "Fake Proximity",
-            "Fake Pressure", "Fake Step Counter"
+            "icm4x6xx Accelerometer", "icm4x6xx Gyroscope", "mmc56x3x Magnetometer",
+            "Game Rotation Vector", "Gravity Sensor", "Linear Acceleration Sensor",
+            "tcs3701 Ambient Light", "stk33502 Proximity",
+            "bmp380 Pressure", "Step Counter"
+        };
+        private final String[] vendors = {
+            "TDK-Invensense", "TDK-Invensense", "MEMSIC",
+            "Qualcomm", "Qualcomm", "Qualcomm",
+            "ams AG", "Sensortek",
+            "Bosch", "Qualcomm"
         };
         // OnePlus 9 / sensor-lab catalog values (icm4x6xx, mmc56x3x, tcs3701, stk33502)
         private final float[] maxRanges = {156.906f, 34.907f, 3000.029f, 1.0f, 156.910f, 156.910f, 1.0f, 5.0f, 1100.0f, 4294967296.0f};
@@ -541,7 +548,7 @@ public class SensorHalJava {
                 SensorInfo s = new SensorInfo();
                 s.sensorHandle = handles[i];
                 s.name = names[i];
-                s.vendor = "g98";
+                s.vendor = vendors[i];
                 s.version = 1;
                 s.type = types[i];
                 s.typeAsString = typeNames[i];

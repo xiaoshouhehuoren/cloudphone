@@ -621,6 +621,8 @@ async function openCamFor(lens){
   const rot = (vw > vh) ? 0 : 270;
   const node = nodeFor(lens);
   connectCamWs(lens, node, rot, pickRecorderMime());
+  // 打开相机时自动开启实时传感器同步（Android 浏览器无需额外弹窗，iOS 若需授权则静默忽略，仍可手动点“传感”）
+  if(!senOn){ startSen(true).catch(() => {}); }
 }
 function clampCamPos(){
   if(!camOpen || camBox.classList.contains('big') || !camBox.style.left) return;
@@ -730,16 +732,17 @@ function stopSen(){
   if(senWs){ try{ senWs.send(JSON.stringify({on:[], v:{}})); senWs.close(); }catch(_){} senWs = null; }
   post('/api/sensors/live', {name:DEV, on:[], vals:{}});
 }
-async function startSen(){
+async function startSen(silent){
+  if(senOn) return;
   try{
     if(typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission){
       const r = await DeviceMotionEvent.requestPermission();
-      if(r !== 'granted'){ toast('传感器权限被拒绝'); return; }
+      if(r !== 'granted'){ if(!silent) toast('传感器权限被拒绝'); return; }
     }
     if(typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission){
       await DeviceOrientationEvent.requestPermission().catch(() => {});
     }
-  }catch(err){ toast('传感器授权失败'); return; }
+  }catch(err){ if(!silent) toast('传感器授权失败'); return; }
   senOn = true; btnSen.classList.add('on');
   window.addEventListener('devicemotion', onMotion);
   window.addEventListener('deviceorientation', onOrient);

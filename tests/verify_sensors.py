@@ -14,9 +14,9 @@ import subprocess
 import sys
 
 EXPECTED = [
-    "Fake Accelerometer", "Fake Gyroscope", "Fake Magnetometer",
-    "Fake Rotation Vector", "Fake Gravity", "Fake Linear Acceleration",
-    "Fake Light", "Fake Proximity", "Fake Pressure", "Fake Step Counter",
+    "icm4x6xx Accelerometer", "icm4x6xx Gyroscope", "mmc56x3x Magnetometer",
+    "Game Rotation Vector", "Gravity Sensor", "Linear Acceleration Sensor",
+    "tcs3701 Ambient Light", "stk33502 Proximity", "bmp380 Pressure", "Step Counter",
 ]
 
 
