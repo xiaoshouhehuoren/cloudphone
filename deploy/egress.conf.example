@@ -1,0 +1,26 @@
+# G98 per-container egress configuration (/srv/redroid/egress.conf)
+# Format (whitespace separated):
+#   <container> <mode:direct|proxy> <primary_url|-> <backup_url|-> <dns_upstream|223.5.5.5:53>
+#
+# Supported proxy URL schemes:
+#   socks5://[user:pass@]host:port
+#   http://[user:pass@]host:port
+#
+# Fail-closed guarantee:
+#   When mode=proxy, g98-netup.sh starts /root/g98-egress-proxy.py inside the
+#   container netns with SO_MARK=0x200000 and installs iptables/ip6tables OUTPUT
+#   REJECT rules. All container TCP goes through the proxy, DNS is tunneled over
+#   TCP via the proxy, and direct TCP/UDP/QUIC/DNS/IPv6 are rejected. If both
+#   primary and backup proxies fail, container egress stops instead of falling
+#   back to the host direct IP. Host management (SSH/dashboard/OTA tunnel) is
+#   unaffected because it runs in the root netns.
+#
+# Examples (currently direct until dedicated residential/static proxies are provisioned):
+wx1 direct - - 223.5.5.5:53
+wx2 direct - - 223.5.5.5:53
+wx3 direct - - 223.5.5.5:53
+wx4 direct - - 223.5.5.5:53
+wx5 direct - - 223.5.5.5:53
+#
+# Example with primary + backup SOCKS5 proxy:
+# wx1 proxy socks5://user1:pass1@1.2.3.4:1080 socks5://user1b:pass1b@5.6.7.8:1080 223.5.5.5:53

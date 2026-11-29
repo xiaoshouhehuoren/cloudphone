@@ -129,11 +129,14 @@ class Checker:
         cnt = int(out.strip()) if rc in (0, 1) and out.strip().isdigit() else -1
         self.add("PASS" if cnt == 1 else "FAIL", "host", "proc:g98-camd", f"count={cnt}")
 
-        rc, out, _ = run_cmd(["pgrep", "-fc", "netns_dns.py"], timeout=5)
-        dcnt = int(out.strip()) if rc in (0, 1) and out.strip().isdigit() else -1
-        st = "PASS" if dcnt == running_count else "WARN"
-        self.add(st, "host", "proc:netns_dns",
-                 f"count={dcnt} expected={running_count}")
+        rc_d, out_d, _ = run_cmd(["pgrep", "-fc", r"^python3 /root/netns_dns\.py"], timeout=5)
+        rc_e, out_e, _ = run_cmd(["pgrep", "-fc", r"^python3 /root/g98-egress-proxy\.py"], timeout=5)
+        dcnt = int(out_d.strip()) if rc_d in (0, 1) and out_d.strip().isdigit() else 0
+        ecnt = int(out_e.strip()) if rc_e in (0, 1) and out_e.strip().isdigit() else 0
+        tot = dcnt + ecnt
+        st = "PASS" if tot == running_count else "WARN"
+        self.add(st, "host", "proc:netns_egress",
+                 f"total={tot} (direct_dns={dcnt} proxy={ecnt}) expected={running_count}")
 
         rc, out, _ = run_cmd(["ps", "-eo", "pcpu,comm"], timeout=5)
         if rc == 0:
