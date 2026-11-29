@@ -54,10 +54,20 @@ ensure_excluded_hardware() {
   local XML=/root/artifacts/g98-excluded-hardware.xml
   local DST=/system/etc/permissions/g98-excluded-hardware.xml
   [ -f "$XML" ] || { echo "$C: missing $XML" >&2; return 1; }
-  # PackageManager reads feature XML during boot. If this instance was already
-  # booted, the next normal boot picks up a changed file; never force a restart.
+  # PackageManager reads feature XML during boot. On a fresh container, /init
+  # needs ~1-3s to mount /system and expose /system/bin/sh; wait briefly before
+  # docker exec so cold-start recovery never trips on "exec /bin/sh: no such file".
+  local i ready=0
+  for i in $(seq 1 30); do
+    if docker exec "$C" /system/bin/sh -c 'test -d /system/etc/permissions' >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  [ "$ready" = "1" ] || { echo "$C: /system/bin/sh not ready for excluded-hardware XML" >&2; return 1; }
   docker cp "$XML" "$C:$DST.new" >/dev/null
-  docker exec "$C" sh -c '
+  docker exec "$C" /system/bin/sh -c '
     set -e
     dst=$1
     if [ -f "$dst" ] && cmp -s "$dst.new" "$dst"; then
@@ -85,11 +95,14 @@ ensure_regional_settings() {
 }
 
 ensure_adbkeyboard() {
-  # 容器是 docker run 重建的，装过的 IME 会丢：从 /srv/redroid/apk 补装。
+  # 容器是 docker run 重建的，装过的 IME 会丢：从 /root/artifacts 或 /srv/redroid/apk 补装。
   # 只安装 + enable，不改默认输入法（改了 WeChat 侧容易看出被接管）。
-  local APK="${G98_APK_DIR:-/srv/redroid/apk}/ADBKeyboard.apk"
+  local APK="" cand
   docker exec "$C" ime list -s 2>/dev/null | grep -q adbkeyboard && return 0
-  [ -f "$APK" ] || return 0
+  for cand in     "${G98_APK_DIR:-/srv/redroid/apk}/ADBKeyboard.apk"     "${G98_APK_DIR:-/srv/redroid/apk}/adbkeyboard.apk"     "/root/artifacts/ADBKeyboard.apk"; do
+    if [ -f "$cand" ]; then APK="$cand"; break; fi
+  done
+  [ -n "$APK" ] || return 0
   docker cp "$APK" "$C:/data/local/tmp/ADBKeyboard.apk" >/dev/null 2>&1 || return 0
   docker exec "$C" pm install -r /data/local/tmp/ADBKeyboard.apk >/dev/null 2>&1 || return 0
   docker exec "$C" ime enable com.android.adbkeyboard/.AdbIME >/dev/null 2>&1 || true
@@ -111,11 +124,15 @@ ensure_sensors() {
     # 幂等兜底：只用 boot_completed 会与 system_server 启动时同步等 ISensors 互相死锁）。
     docker cp "$A/g98-sensors.rc" "$C:/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
     docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
+    docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
+    docker exec "$C" chmod 644 /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
     return 0
   fi
   docker cp "$A/g98-sensors.dex" "$C:/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || return 0
   docker cp "$A/g98-sensors.rc" "$C:/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
   docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
+  docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
+  docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
   [ -f "$A/g98_sensors_trace.bin.gz" ] && docker cp "$A/g98_sensors_trace.bin.gz" "$C:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
   [ -f "$A/vintf-manifest.xml" ] && docker cp "$A/vintf-manifest.xml" "$C:/vendor/etc/vintf/manifest.xml" >/dev/null 2>&1 || true
   # 只保留 sensors 的 AIDL 声明：声明了 gnss 却没人提供 IGnss 时 servicemanager 会
@@ -124,7 +141,7 @@ ensure_sensors() {
   echo "$C: sensor stack installed, restarting to load it" >> /var/log/g98-wx-start.log
   docker restart "$C" >/dev/null 2>&1 || true
   local i
-  for i in $(seq 1 60); do
+  for i in $(seq 1 90); do
     [ "$(docker exec "$C" getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
     sleep 2
   done
@@ -153,11 +170,37 @@ ensure_soft_avcenc() {
   docker exec "$C" sh -c 'kill $(pidof media.codec) 2>/dev/null' >/dev/null 2>&1 || true
 }
 
+ensure_camera_hal() {
+  # androidboot.hardware=mt6983 使 hw_get_module 优先加载 camera.mt6983.so，
+  # 同步铺入 camera.mt6983.so 与 camera.redroid.so 避免新建实例回退到基础镜像里的旧 HAL。
+  # 随后 configure_camera 会先重启 provider 再重启 cameraserver 加载新 HAL。
+  local SRC=/root/artifacts/camera.mt6983.so
+  [ -f "$SRC" ] || SRC=/root/artifacts/camera.redroid.so
+  [ -f "$SRC" ] || SRC=/root/camera_v7.so
+  [ -f "$SRC" ] || return 0
+  local DST
+  for DST in /vendor/lib64/hw/camera.mt6983.so /vendor/lib64/hw/camera.redroid.so; do
+    docker cp "$SRC" "$C:$DST.new" >/dev/null 2>&1 || continue
+    docker exec "$C" /system/bin/sh -c '
+      set -e
+      dst=$1
+      if [ -f "$dst" ] && cmp -s "$dst.new" "$dst"; then
+        rm -f "$dst.new"
+      else
+        chmod 644 "$dst.new"
+        mv -f "$dst.new" "$dst"
+      fi
+    ' sh "$DST" >/dev/null 2>&1 || true
+  done
+}
+
 configure_camera() {
   # 每台云手机独占一对 v4l2loopback 节点：wx1=video20/21，wx2=22/23 … wx6=30/31。
   # 以前 5 台容器共用 video10/11，任何一台开相机都会和别人抢同一条 v4l2 队列。
-  local BP=$((20 + 2 * (N - 1))) FP=$((BP + 1))
-  local BN=/dev/video$BP FN=/dev/video$FP
+  local BP=$((20 + 2 * (N - 1)))
+  local FP=$((BP + 1))
+  local BN="/dev/video$BP"
+  local FN="/dev/video$FP"
   if ! systemctl is-active --quiet g98-camd; then
     systemctl start g98-camidle.service >/dev/null 2>&1 || true
   fi
@@ -181,7 +224,12 @@ configure_camera() {
   docker exec "$C" setprop ctl.stop vendor.camera-provider-2-7-ext >/dev/null 2>&1 || true
   # The legacy provider must be restarted once after keep_format.  A plain
   # ctl.start leaves a stale HAL and Camera2 fails preview stream setup.
+  # 顺序同 g98-camd-adopt.sh：先重启 provider，间隔 2 秒再重启 cameraserver，
+  # 避免 cameraserver 持有旧 HAL/旧元数据缓存。
   docker exec "$C" setprop ctl.restart vendor.camera-provider-2-4-legacy >/dev/null 2>&1 || true
+  sleep 2
+  docker exec "$C" setprop ctl.restart cameraserver >/dev/null 2>&1 || true
+  sleep 1
 }
 geo_default() {
   # 默认定位：跟随板子当前所在位置（出口 IP 城市），人为改过就保留人为坐标。
@@ -277,6 +325,7 @@ ensure_adbkeyboard
 ensure_sensors
 ensure_media_profiles
 ensure_soft_avcenc
+ensure_camera_hal
 configure_camera
 start_touch
 sleep 2
