@@ -273,9 +273,15 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
        {OTHER_TEMPLATES, ANDROID_EDGE_MODE_FAST}}));
 
   // TODO(b/31023454): subcomponents of flash.
+  // K50 真机档案：主摄（后置）带闪光灯，前置没有。v4l2loopback 没有
+  // V4L2_CID_FLASH_CLASS 控制项，默认会声明"无闪光灯"；这里按机型档案声明：
+  // 后摄 FLASH_INFO_AVAILABLE=TRUE，前摄保持 FALSE（真机如此）。
+  // FLASH_STATE 仍是 UNAVAILABLE（没有真实灯可点）。
   components.insert(
       std::unique_ptr<PartialMetadataInterface>(new Property<uint8_t>(
-          ANDROID_FLASH_INFO_AVAILABLE, ANDROID_FLASH_INFO_AVAILABLE_FALSE)));
+          ANDROID_FLASH_INFO_AVAILABLE,
+          (id == 0) ? ANDROID_FLASH_INFO_AVAILABLE_TRUE
+                    : ANDROID_FLASH_INFO_AVAILABLE_FALSE)));
   components.insert(FixedState<uint8_t>(ANDROID_FLASH_STATE,
                                         ANDROID_FLASH_STATE_UNAVAILABLE));
   components.insert(NoEffectMenuControl<uint8_t>(
@@ -585,6 +591,7 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
     HAL_LOGE("Failed to initialize format components.");
     return res;
   }
+
 
   *result = std::make_unique<Metadata>(std::move(components));
   return 0;

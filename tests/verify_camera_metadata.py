@@ -5,7 +5,7 @@ Checks every running wx instance (or explicit args):
   - pixelArraySize == V4L2 node native WxH (no fabricated 8000x6000 / 5184x3888)
   - activeArraySize == (0, 0, W, H)
   - sensor.orientation == 90
-  - flash.info.available == FALSE
+  - flash.info.available == TRUE on cam0 (back, K50 profile) and FALSE on cam1 (front)
   - 640x480 and native WxH present in availableStreamConfigurations (fmt 34 OUTPUT)
 """
 import os
@@ -93,8 +93,9 @@ def main():
                 print("  [FAIL] cam%d activeArray %s != (0,0,%d,%d)" % (idx, c["active_array"], nsz[0], nsz[1])); ok = False
             if c["orientation"] != 90:
                 print("  [FAIL] cam%d orientation %s != 90" % (idx, c["orientation"])); ok = False
-            if c["flash"] != "FALSE":
-                print("  [FAIL] cam%d flash %s != FALSE" % (idx, c["flash"])); ok = False
+            want_flash = "TRUE" if idx == 0 else "FALSE"
+            if c["flash"] != want_flash:
+                print("  [FAIL] cam%d flash %s != %s" % (idx, c["flash"], want_flash)); ok = False
             if not {(640, 480), nsz}.issubset(c["cfgs"]):
                 print("  [FAIL] cam%d missing 640x480 or native %s in stream configs" % (idx, nsz)); ok = False
         if ok:

@@ -437,8 +437,25 @@ public class SensorHalJava {
                 v += devBias[idx][k & 3];
                 if (idx == 6) v *= devLightScale;                        // 光照：整体系数
                 if ((idx == 6 || idx == 7 || idx == 8) && v < 0) v = 0;  // 非负量
+                v = nz(idx, v);                                          // 器件本底噪声
             }
             return v;
+        }
+
+        // 真机 IMU 有本底噪声和量化网格：原样回放 trace 会让 |a| 几乎恒定、标准差≈0，
+        // 合成传感器检测（短时间内 sd 过小 / 取值过于离散）一抓就中。这里按类型叠高斯噪声
+        // 再量化到该器件的分辨率，均值不变、方差与真机同量级。
+        private final java.util.Random noiseRnd = new java.util.Random(0x5EED ^ devSeed);
+        private float nz(int idx, float v) {
+            int type = (idx >= 0 && idx < types.length) ? types[idx] : -1;
+            double sd;
+            float q;
+            if (type == 1) { sd = 0.035; q = 0.004788f; }        // 加速度 m/s^2（K50 IMU 约 4.8e-3 分辨率）
+            else if (type == 4) { sd = 0.004; q = 0.001065f; }   // 陀螺 rad/s
+            else if (type == 2) { sd = 0.9; q = 0.0625f; }       // 磁力 uT
+            else return v;
+            double g = noiseRnd.nextGaussian() * sd;
+            return Math.round((v + (float) g) / q) * q;
         }
 
         private static long fnv(String s) {

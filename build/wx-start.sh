@@ -6,7 +6,7 @@ CONF=/srv/redroid/wx-identities.conf
 IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v6}
 # Application-facing product profile only. Keep the existing base image, display
 # settings and mt6983 HAL ABI selector unchanged for both profiles.
-PROFILE=${G98_DEVICE_PROFILE:-fuxi}
+PROFILE=${G98_DEVICE_PROFILE:-matisse}
 W=1080; H=2400; DPI=440; FPS=30
 MANUFACTURER=Xiaomi
 case "$PROFILE" in
@@ -14,6 +14,13 @@ case "$PROFILE" in
     MODEL=2211133C; DEVICE=fuxi; NAME=fuxi; FLAVOR=fuxi-user
     BRAND=Xiaomi
     FP=Xiaomi/fuxi/fuxi:13/TKQ1.221114.001/V14.0.9.0.TMCCNXM:user/release-keys
+    ;;
+  matisse)
+    # 红米 K50 Pro：Dimensity 9000 = MT6983，与 androidboot.hardware=mt6983 同源，
+    # 内核/GPU/相机参数才对得上；用 K50（rubens, Dimensity 8100）会出现 SoC 与 HAL 矛盾。
+    MODEL=22011211C; DEVICE=matisse; NAME=matisse; FLAVOR=matisse-user
+    BRAND=Redmi
+    FP=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys
     ;;
   k50)
     MODEL=22041211AC; DEVICE=rubens; NAME=rubens; FLAVOR=rubens-user
@@ -45,7 +52,7 @@ create() {
     qemu=1 androidboot.hardware=mt6983 \
     androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" androidboot.redroid_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
-    ro.hardware.gralloc=g98 ro.hw_timeout_multiplier=10 \
+    ro.hardware.gralloc=mt6983 ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
@@ -211,6 +218,56 @@ ensure_camera_hal() {
   done
 }
 
+ensure_hw_aliases() {
+  # ro.hardware.{egl,vulkan}=mali / ro.hardware.gralloc=mt6983 后，hw_get_module 会去找
+  # libEGL_mali.so / libGLESv2_mali.so / vulkan.mali.so / gralloc.mt6983.so；
+  # 用符号链接指向实际实现，既加载成功，App 读到的硬件名也是 MTK 真机名。
+  # 正常镜像里已烤好，这里只是兜底（换底座镜像时不需要重新打包）。
+  docker exec "$C" /system/bin/sh -c '
+    cd /vendor/lib64 || exit 0
+    [ -e egl/libEGL_mesa.so ] && ln -sfn libEGL_mesa.so egl/libEGL_mali.so
+    [ -e egl/libGLESv2_mesa.so ] && ln -sfn libGLESv2_mesa.so egl/libGLESv2_mali.so
+    [ -e egl/libGLESv1_CM_mesa.so ] && ln -sfn libGLESv1_CM_mesa.so egl/libGLESv1_CM_mali.so
+    [ -e hw/vulkan.panfrost.so ] && ln -sfn vulkan.panfrost.so hw/vulkan.mali.so
+    [ -e hw/gralloc.g98.so ] && [ ! -e hw/gralloc.mt6983.so ] && cp -f hw/gralloc.g98.so hw/gralloc.mt6983.so
+    true
+  ' >/dev/null 2>&1 || true
+}
+
+mask_v4l2_nodes() {
+  # /sys/class/video4linux 是全局 sysfs，容器里能看到板子的 RK 硬件解码节点
+  # （rkvdec/rk3568-vpu/rk3588-vepu…）。把只含 v4l2loopback 虚拟节点的目录
+  # bind 上去：App 枚举摄像头时只看得到 mtk-camN，看不到 Rockchip 节点。
+  # /dev 节点保持不动，mediaserver 的硬件解码还能工作。
+  docker exec "$C" /system/bin/sh -c '
+    mount --bind /sys/devices/virtual/video4linux /sys/class/video4linux 2>/dev/null
+    true
+  ' >/dev/null 2>&1 || true
+}
+
+mask_proc_identity() {
+  # /proc/cmdline、/proc/1/cmdline、/proc/version、/proc/cpuinfo 直接暴露板子身份
+  # （Armbian UUID 根分区、6.18.x-ophub 内核、Rockchip RK3588）。用 bind mount 把
+  # /root/artifacts 下准备好的 MT6983 假文件盖上去，App 读到的是真机信息。
+  local A=/root/artifacts f
+  for f in fake_version fake_cmdline fake_cpuinfo fake_initcmdline; do
+    [ -f "$A/$f" ] || return 0
+  done
+  docker exec "$C" mkdir -p /data/local/tmp/.g98proc >/dev/null 2>&1 || true
+  for f in fake_version fake_cmdline fake_cpuinfo fake_initcmdline; do
+    docker cp "$A/$f" "$C:/data/local/tmp/.g98proc/$f" >/dev/null 2>&1 || true
+  done
+  docker exec "$C" /system/bin/sh -c '
+    D=/data/local/tmp/.g98proc
+    chmod 444 $D/* 2>/dev/null
+    mount --bind $D/fake_version /proc/version 2>/dev/null
+    mount --bind $D/fake_cmdline /proc/cmdline 2>/dev/null
+    mount --bind $D/fake_cpuinfo /proc/cpuinfo 2>/dev/null
+    mount --bind $D/fake_initcmdline /proc/1/cmdline 2>/dev/null
+    true
+  ' >/dev/null 2>&1 || true
+}
+
 configure_camera() {
   # 每台云手机独占一对 v4l2loopback 节点：wx1=video20/21，wx2=22/23 … wx6=30/31。
   # 以前 5 台容器共用 video10/11，任何一台开相机都会和别人抢同一条 v4l2 队列。
@@ -345,6 +402,9 @@ ensure_soft_avcenc
 ensure_camera_provider
 ensure_camera_hal
 configure_camera
+ensure_hw_aliases
+mask_proc_identity
+mask_v4l2_nodes
 start_touch
 sleep 2
 docker exec "$C" am start -n com.tencent.mm/.ui.LauncherUI >/dev/null 2>&1 || true
