@@ -437,19 +437,27 @@ void Camera::completeRequest(std::shared_ptr<CaptureRequest> request, int err)
       return;
     }
 
-    // Notify the framework with the shutter time (extracted from the result).
-    int64_t timestamp = 0;
-    // TODO(b/31360070): The general metadata methods should be part of the
-    // default_camera_hal namespace, not the v4l2_camera_hal namespace.
-    int res = v4l2_camera_hal::SingleTagValue(
-        request->settings, ANDROID_SENSOR_TIMESTAMP, &timestamp);
-    if (res) {
-        ALOGE("%s:%d: Request for frame %d is missing required metadata.",
-              __func__, mId, request->frame_number);
-        // TODO(b/31653322): Send RESULT error.
-        // For now sending REQUEST error instead.
-        completeRequestWithError(request);
-        return;
+    // Notify the framework with the shutter time. v4l2_wrapper already stamped
+    // the real capture instant (phone capture time on the board's BOOTTIME
+    // clock, the same time base the injected sensor events use), so prefer it
+    // over the request-side timestamp the metadata factory filled in when the
+    // capture request was submitted — that one is just "when we got the
+    // request" and is what made camera frames and sensor frames look
+    // out of sync to WeChat.
+    int64_t timestamp = request->sensor_timestamp;
+    if (timestamp <= 0) {
+        // TODO(b/31360070): The general metadata methods should be part of the
+        // default_camera_hal namespace, not the v4l2_camera_hal namespace.
+        int res = v4l2_camera_hal::SingleTagValue(
+            request->settings, ANDROID_SENSOR_TIMESTAMP, &timestamp);
+        if (res) {
+            ALOGE("%s:%d: Request for frame %d is missing required metadata.",
+                  __func__, mId, request->frame_number);
+            // TODO(b/31653322): Send RESULT error.
+            // For now sending REQUEST error instead.
+            completeRequestWithError(request);
+            return;
+        }
     }
     queueResult(request, 0, timestamp);
     flushResultsLocked();

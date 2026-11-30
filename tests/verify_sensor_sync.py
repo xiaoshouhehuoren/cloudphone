@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import socket
+import re
 import struct
 import subprocess
 import sys
@@ -56,12 +57,26 @@ def send_text(s, text):
     s.sendall(hdr + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(data)))
 
 
+def boot_now():
+    """板子 CLOCK_BOOTTIME（秒）：v2 live 文件用 boot 时间戳，ago 也按它算。"""
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+
 def read_live():
+    """读 live 文件：v2 布局 276B（magic/ver/mask/rx_boot/phone_now/rtt_half +
+    40 float 槽 + 10 int64 每槽采样时刻）。兼容 v1 180B 旧布局。"""
     with open(LIVE, "rb") as f:
-        buf = f.read(180)
-    magic, ver, mask, wall = struct.unpack_from("<iiIq", buf, 0)
+        buf = f.read(276)
+    magic, ver, mask = struct.unpack_from("<iiI", buf, 0)
+    if ver >= 2:
+        rx_boot, phone_now, rtt_half = struct.unpack_from("<qqq", buf, 12)
+        vals = struct.unpack_from("<40f", buf, 36)
+        monos = struct.unpack_from("<10q", buf, 196)
+        return magic, ver, mask, rx_boot, phone_now, rtt_half, vals, monos
+    wall = struct.unpack_from("<q", buf, 12)[0]
     vals = struct.unpack_from("<40f", buf, 20)
-    return magic, ver, mask, wall, vals
+    return magic, ver, mask, wall, 0, 0, vals, (0,) * 10
 
 
 def main():
@@ -74,14 +89,23 @@ def main():
     gyro = [0.11, 0.22, 0.33]
     light = [512.0]
     t0 = time.time()
+    # mono 用板子 BOOTTIME 减 40ms 冒充手机 performance.now()（真实门户发的是
+    # 手机单调时钟，两者只差一个常量偏移，HAL 用 age=phone_now-mono 回推），
+    # rtt 给 20ms，验证 HAL 能算出 ageMs ≈ 40ms 并把事件戳回推。
     while time.time() - t0 < 1.6:
+        mono_ms = boot_now() * 1000.0 - 40.0
         send_text(s, json.dumps({"on": ["acc", "gyro", "light"],
-                                 "v": {"acc": acc, "gyro": gyro, "light": light}}))
+                                 "v": {"acc": acc, "gyro": gyro, "light": light},
+                                 "mono": mono_ms, "rtt": 20.0,
+                                 "m": {"acc": mono_ms - 40.0,
+                                       "gyro": mono_ms - 40.0,
+                                       "light": mono_ms - 40.0}}))
         time.sleep(0.04)
-    magic, ver, mask, wall, vals = read_live()
-    age = time.time() - wall / 1000.0
-    print("[%s] file magic=0x%08X ver=%d mask=0x%X age=%.2fs" % (NAME, magic, ver, mask, age))
-    if magic != MAGIC or ver != 1:
+    magic, ver, mask, rx_boot, phone_now, rtt_half, vals, monos = read_live()
+    age = (boot_now() - rx_boot / 1e9) if ver >= 2 else (time.time() - rx_boot / 1000.0)
+    print("[%s] file magic=0x%08X ver=%d mask=0x%X age=%.2fs mono0=%s" %
+          (NAME, magic, ver, mask, age, monos[0] if ver >= 2 else "n/a"))
+    if magic != MAGIC or ver != 2:
         fails.append("bad header")
     if mask != 0x43:
         fails.append("mask 0x%X != 0x43" % mask)
@@ -93,7 +117,7 @@ def main():
         fails.append("light %r" % (vals[24],))
     s.close()
     time.sleep(0.6)
-    _m, _v, mask2, _w, _x = read_live()
+    mask2 = read_live()[2]
     print("[%s] after close mask=0x%X" % (NAME, mask2))
     if mask2 != 0:
         # 若控制台里还有别的浏览器在同步，服务器会继续收到它的帧，mask 不会归零。
@@ -101,7 +125,8 @@ def main():
         print("[%s] note: %s" % (NAME, warn))
     try:
         out = subprocess.run(["/usr/bin/docker", "exec", NAME, "sh", "-c",
-                              "grep -a 'live mask=' " + HAL_LOG + " | tail -5"],
+                              "grep -a -E 'live (mask|type)=' " + HAL_LOG + " | tail -6"
+                              + "; grep -a 'ageMs=' " + HAL_LOG + " | tail -3"],
                              capture_output=True, text=True, timeout=20).stdout
     except Exception as exc:  # noqa: BLE001
         out = ""
@@ -109,6 +134,12 @@ def main():
     print("[%s] hal log: %s" % (NAME, out.strip().replace("\n", " | ")))
     if "live mask=0x43" not in out:
         fails.append("HAL did not observe live mask")
+    # v2：HAL 应该已能算出 age（手机采样到板子收到的时间差）并回推事件戳。
+    m = re.search(r"ageMs=(\d+)", out or "")
+    if not m:
+        fails.append("HAL did not report ageMs (v2 live path unused)")
+    elif not (10 <= int(m.group(1)) <= 120):
+        fails.append("HAL ageMs=%s out of range" % m.group(1))
     if fails:
         print("RESULT FAIL (%s): %s" % (NAME, "; ".join(fails)))
         return 1

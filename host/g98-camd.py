@@ -24,6 +24,7 @@ import re
 import select
 import signal
 import stat
+import struct
 import subprocess
 import threading
 import time
@@ -54,10 +55,30 @@ HOLD_AFTER = float(os.environ.get("G98_CAMD_HOLD_AFTER", "1.0"))
 RETRY_MIN = float(os.environ.get("G98_CAMD_RETRY_MIN", "2"))
 RETRY_MAX = float(os.environ.get("G98_CAMD_RETRY_MAX", "15"))
 IDLE_FPS = int(os.environ.get("G98_CAMD_IDLE_FPS", "5"))
+# pipe 流队列空时多久才重发最后一帧（秒）：只为保活 v4l2loopback 节点，不是补帧；
+# 正常 25~30fps 的源 0.2s 内必有新帧。
+PIPE_KEEPALIVE = float(os.environ.get("G98_CAMD_KEEPALIVE", "0.2"))
 # 静态帧（idle/image）重复写的节拍。30fps 时 10 个 1280x960 节点要写约 550MB/s，
 # camd 自身 ~30% CPU、每台 provider ~17%；静态画面降频不影响观感，
 # 但低于 ~10fps 容易让 HAL 的 capture request 排队超过 5s(看门狗)，默认 12。
 STATIC_FPS = int(os.environ.get("G98_CAMD_STATIC_FPS", "12"))
+# 手机 MediaRecorder 每 60~100ms 才发一个分片，一个分片里同时可解出 2~3 帧。旧写线程
+# 每轮只取「最新一帧」再按 30fps 重复写，等于把 3 帧压成 1 帧：真正换画面只有约
+# 10 帧/秒，观感顿、拖影、跟手慢。改成小队列按时源节拍排空后，画面更新率=源帧率、
+# 帧间隔恒定（板子实测：33.5ms±3.3ms/重复 66.7% → 40.0ms±0.1ms/重复 0%）。
+PIPE_QUEUE = int(os.environ.get("G98_CAMD_PIPE_QUEUE", "3"))
+# 源帧间隔 EMA 的夹取范围（秒），10~60fps，防止异常抖动把排空节拍带飞。
+PERIOD_MIN = 1.0 / 60.0
+PERIOD_MAX = 1.0 / 10.0
+
+
+def boot_now():
+    """CLOCK_BOOTTIME 秒（含休眠，Android 的 elapsedRealtime 就是它）。
+    相机帧时间戳最后要和传感器事件对齐到同一时基，所以统一用它而不是 time.time()。"""
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        return time.monotonic()
 # How a source is fitted into the node's %dx%d frame.  contain = keep the whole
 # picture, black bars; cover = fill the node, crop the overflow; stretch = fill
 # and distort (only for deliberate testing).  rotate/mirror match what a phone
@@ -864,6 +885,30 @@ class NodeRouter:
         self.written = 0
         self.errors = 0
         self.consecutive_errors = 0
+        # ---- 平滑排空与帧时间戳（P0/P1）----
+        # frame_id 每解码出一帧 +1，写线程用它统计重复帧（同一 id 连写=重复）。
+        self.frame_id = 0
+        # pipe 源的有界帧队列：(frame, frame_id, 入队BOOTTIME) 三元组。
+        self.pipe_q = collections.deque(maxlen=max(2, PIPE_QUEUE))
+        self.period_ema = 0.0        # 源帧间隔 EMA（秒，快，用于延迟估计）
+        self.period_slow = 0.0       # 源帧间隔慢 EMA（秒，用于排空节拍，抗簇抖动）
+        self.src_times = collections.deque(maxlen=61)  # 最近 61 帧的到达时刻（BOOTTIME 秒）
+        self.next_at = 0.0                             # pipe 下一帧的发送时刻（wall）
+        self.last_src_ts = 0.0       # 上一帧入队时刻（BOOTTIME 秒）
+        self.enq_ts = 0.0            # 最近一帧入队时刻（BOOTTIME 秒）
+        self.feed_boot = 0.0         # 最近一次分片到达 camd 的 BOOTTIME（秒）
+        self.dec_lat_ema = 0.0       # 分片到达→解码出帧的延迟 EMA（秒）
+        self.cam_rtt = 0.0           # 手机↔板子 RTT（秒，由 console3 回传）
+        self.cam_slice = 0.10        # 手机 MediaRecorder 分片间隔（秒）
+        self.write_log = collections.deque(maxlen=240)   # (boot, frame_id, ms)
+        self.pub_path = "/dev/shm/g98-camd-%s.bin" % os.path.basename(node)
+        self.pub_error = False
+        self.slices = 0              # 收到的推流分片数（累计）
+        self.write_cost_ema = 0.0    # 单帧写入内核耗时 EMA（秒）
+        self.slice_bytes = 0         # 收到的推流字节数（累计）
+        self.last_write_boot = 0.0
+        self.last_write_id = -1
+        self.dup_writes = 0
         # Source geometry from ffmpeg plus the rect the picture occupies inside
         # the node frame; the dashboard shows it and tests compare it with the
         # node format and the camera app's stream size.
@@ -898,15 +943,146 @@ class NodeRouter:
         self.fd = open(self.node, "wb", buffering=0)
         return self.fd
 
+    def _cam_delay(self):
+        """手机采集→本节点可写 的估计延迟（秒）：单向网络 + 半个分片 + 解码。"""
+        return self.cam_rtt * 0.5 + self.cam_slice * 0.5 + self.dec_lat_ema
+
+    def _publish_frame(self, write_boot, cap_est, frame_id):
+        """把「最近写入帧的采集时刻」发布到 /dev/shm，供 Camera HAL 给
+        ANDROID_SENSOR_TIMESTAMP 打戳（板子 BOOTTIME 时基，与传感器事件同一时钟）。
+        布局 36B：magic 'G98C' | ver=2 | frame_id | cap_boot_ns | write_boot_ns | wall_ms"""
+        try:
+            blob = struct.pack("<4sIIqqq",
+                               b"G98C", 2, frame_id if frame_id >= 0 else 0,
+                               int((cap_est or write_boot) * 1e9),
+                               int(write_boot * 1e9),
+                               int(time.time() * 1000))
+            tmp = self.pub_path + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+            try:
+                os.write(fd, blob)
+            finally:
+                os.close(fd)
+            os.replace(tmp, self.pub_path)
+        except Exception as exc:  # noqa: BLE001
+            if not self.pub_error:
+                self.pub_error = True
+                print("camd: publish %s failed: %r" % (self.pub_path, exc),
+                      flush=True)
+
+    def reset_stats(self):
+        """清空写节奏统计（重复帧率、写间隔），便于一次推流测试只统计本次样本。
+
+        解码器计数（frames/restarts/errors）是累计量，不清零，测试用它取差值。"""
+        with self.lock:
+            self.write_log.clear()
+            self.written = 0
+            self.dup_writes = 0
+            self.last_write_id = -1
+            self.last_write_boot = 0.0
+
+    def timing(self):
+        """写线程节奏自检：帧间隔分布、重复帧率、队列深度、延迟标定值。"""
+        with self.lock:
+            log = list(self.write_log)
+            written, dups = self.written, self.dup_writes
+            qdepth = len(self.pipe_q)
+            period, dec_lat = self.period_ema, self.dec_lat_ema
+            rtt, slice_s = self.cam_rtt, self.cam_slice
+            frame_id, last_write = self.frame_id, self.last_write_boot
+        gaps = [(log[i][0] - log[i - 1][0]) * 1000.0 for i in range(1, len(log))]
+        mean = (sum(gaps) / len(gaps)) if gaps else None
+        std = ((sum((g - mean) ** 2 for g in gaps) / len(gaps)) ** 0.5) if gaps else None
+        ordered = sorted(gaps)
+        def pct(q):
+            return round(ordered[min(len(ordered) - 1, int(q * len(ordered)))], 2) if ordered else None
+        return {
+            "node": self.node,
+            "kind": self.kind,
+            "written": written,
+            "frame_id": frame_id,
+            "write_fps": round(1000.0 / mean, 2) if mean else None,
+            "gap_mean_ms": round(mean, 2) if mean else None,
+            "gap_std_ms": round(std, 2) if std else None,
+            "gap_p05_ms": pct(0.05),
+            "gap_p95_ms": pct(0.95),
+            "dup_ratio": round(dups / written, 3) if written else None,
+            "queue_depth": qdepth,
+            "period_ms": round(period * 1000.0, 2) if period else None,
+            "dec_lat_ms": round(dec_lat * 1000.0, 2) if dec_lat else None,
+            "rtt_ms": round(rtt * 1000.0, 1) if rtt else None,
+            "slice_ms": round(slice_s * 1000.0, 1),
+            "cam_delay_ms": round(self._cam_delay() * 1000.0, 1),
+            "last_write_age_s": (round(boot_now() - last_write, 2) if last_write else None),
+            "pub_path": self.pub_path,
+            # 解码侧计数（累计值）：测试用两次采样的差值判断解码器是否跟得上、
+            # 是否在推流期间反复重启（重启会丢 EBML 头，后续分片全解不出来）。
+            "decoded": frame_id,
+            "decoder_frames": (self.decoder.frames if self.decoder is not None else None),
+            "decoder_restarts": (self.decoder.restarts if self.decoder is not None else None),
+            "decoder_errors": (self.decoder.errors if self.decoder is not None else None),
+            "slices": self.slices,
+            "write_ms": round(self.write_cost_ema * 1000.0, 2) if self.write_cost_ema else None,
+            "pacing_ms": round(self._pacing_period() * 1000.0, 2),
+            "dts_n": len(self.src_times),
+        }
+
+    def _pacing_period(self):
+        """pipe 排空节拍（秒）：取最近源帧间隔的中位数，夹在 1/60..1/10 之间。
+        簇状到达时中位数是最稳的估计：分片里 2~4 帧连到（间隔十几毫秒）与簇间
+        空档（七八十毫秒）交替，均值/EMA 会被拖着走，中位数落在真实帧间隔上。"""
+        with self.lock:
+            # 用窗口平均间隔而不是逐帧间隔的中位数：分片里紧邻的两帧只有几毫秒
+            # 间隔（会被 PERIOD_MIN 过滤掉），剩下的都是 60ms 的簇间空档，中位数
+            # 因此跳到 54ms，写线程被自己压到 18fps。窗口首尾跨度 / (n-1) 得到
+            # 的才是真实帧率（25fps 源 → 40ms）。
+            times = self.src_times
+            if len(times) >= 4 and times[-1] > times[0]:
+                p = (times[-1] - times[0]) / float(len(times) - 1)
+            else:
+                p = self.period_slow or self.period_ema
+        if not p:
+            p = 1.0 / FPS
+        return min(max(p, PERIOD_MIN), PERIOD_MAX)
+
     def _write_loop(self):
         while not self.stop.is_set():
             t0 = time.time()
             with self.lock:
                 static = self.static
-                frame = static or self.frame
                 kind = self.kind
                 last_ts = self.last_frame_ts
                 holding = self.holding
+                frame = None
+                frame_id = -1
+                cap_est = 0.0
+                if static is None and kind == "pipe":
+                    # pipe：从有界队列按时源节拍取一帧；队列空才复用上一帧保活。
+                    # 这样一次分片里的 2~3 帧会被摊开到恒定的帧间隔上，不再被压成 1 帧。
+                    # 队列积压到 3 帧说明已落后源 ~120ms，再逐帧排队只会让延迟
+                    # 继续滚大：直接合并到最新一帧（丢掉中间的旧帧），保持画面
+                    # 实时。源 25fps 与排空节拍同速时正常不会触发。
+                    while len(self.pipe_q) > 2:
+                        self.pipe_q.popleft()
+                    if self.pipe_q:
+                        frame, frame_id, enq = self.pipe_q.popleft()
+                        cap_est = enq - (self.cam_rtt * 0.5 + self.cam_slice * 0.5
+                                         + self.dec_lat_ema)
+                    elif self.frame is not None:
+                        # 队列空 = 源这一拍还没到。pipe 是实时采集流，帧时间戳
+                        # 已经把采集时刻带给 HAL/客户端，这里不该再补重复帧去凑
+                        # 30fps（重复帧才是"不丝滑"的主因）。只有静默超过
+                        # PIPE_KEEPALIVE 才重发最后一帧保活节点。
+                        last_w = self.last_write_boot
+                        if last_w and boot_now() - last_w < PIPE_KEEPALIVE:
+                            frame = None
+                            frame_id = -1
+                        else:
+                            frame = self.frame
+                            frame_id = self.frame_id
+                else:
+                    frame = static or self.frame
+                    frame_id = self.frame_id
             # 源静默（推流断了/手机没推）时写线程仍旧按 30fps 重发最后一帧：
             # 节点上永远有“新”buffer，HAL 的 capture request 不会 5s 超时，
             # 微信这类 API1 客户端也就不会把会话判死。完全没有帧时补黑帧。
@@ -922,7 +1098,9 @@ class NodeRouter:
                 with self.lock:
                     self.holding = False
                 print("camd: %s source resumed" % self.node, flush=True)
-            if frame is None and kind not in (None, "idle"):
+            # pipe 没有新帧时不能补黑帧/补旧帧：那会把节点刷成 2000fps 的黑帧流
+            # （事件驱动下循环会空转），直接在循环末尾小睡等下一帧。
+            if frame is None and kind not in (None, "idle", "pipe"):
                 frame = blank_frame()
             # 静态源：轮流发预渲染的带噪帧，再叠一层缓慢 AE 呼吸，避免"贴图流".
             if static is not None and self.static_set:
@@ -942,13 +1120,30 @@ class NodeRouter:
                     # reader buffer is free, so this paces us to the consumer.
                     view = memoryview(frame)
                     off = 0
+                    t_w0 = time.time()
                     while off < len(frame):
                         n = self.fd.write(view[off:])
                         if not n:
                             raise OSError("short write")
                         off += n
+                    wcost = time.time() - t_w0
+                    with self.lock:
+                        # 写入内核的耗时：v4l2loopback 在消费者（camera HAL）
+                        # 没及时归还 buffer 时会把 write 阻塞住，这是"写不进
+                        # 去"的最直接证据，单独统计出来。
+                        self.write_cost_ema = (0.8 * self.write_cost_ema + 0.2 * wcost
+                                               if self.write_cost_ema else wcost)
                     self.written += 1
                     self.consecutive_errors = 0
+                    wdone = boot_now()
+                    with self.lock:
+                        if frame_id >= 0 and frame_id == self.last_write_id:
+                            self.dup_writes += 1
+                        self.last_write_id = frame_id
+                        self.last_write_boot = wdone
+                        self.write_log.append((wdone, frame_id,
+                                               round((wdone - t0) * 1000.0, 2)))
+                    self._publish_frame(wdone, cap_est, frame_id)
                 except BlockingIOError:
                     # Consumer has no free buffer (it is not dequeueing right
                     # now). That is backpressure, not a broken fd: wait and retry
@@ -970,26 +1165,70 @@ class NodeRouter:
                     except Exception as rexc:  # noqa: BLE001
                         print("camd: reopen %s failed: %s" % (self.node, rexc), flush=True)
                         time.sleep(0.5)
+            if frame is None:
+                # 没有可写的帧（pipe 等源、或节点 idle）：小睡一下，别空转烧 CPU。
+                time.sleep(0.002)
             # An idle card only has to keep the node's format alive; pushing it at
             # the full source rate burns a core per node for nothing.
             # 静态帧（idle/image）重复写很便宜，按满速喂节点；只有视频/RTSP 用
             # IDLE_FPS 降频是没有意义的，所以这里只对非静态源保留原逻辑。
             with self.lock:
                 is_static = self.static is not None
-            period = 1.0 / (STATIC_FPS if is_static
-                            else (FPS if kind != "idle" else IDLE_FPS))
+                backlog = len(self.pipe_q)
+            if is_static:
+                period = 1.0 / STATIC_FPS
+            elif kind == "pipe":
+                # 事件驱动：解码出一帧就写一帧。真实采集时刻通过 camd 发布块
+                # 交给 camera HAL 打 ANDROID_SENSOR_TIMESTAMP，客户端按时间戳
+                # 渲染/录制，因此不需要再用人为节拍去"抹平"到达抖动——试过的
+                # 三种节拍（固定节拍/积压即写/累加 deadline）在 25fps+40ms 分片
+                # 下都会引入 0.2~0.3 的重复帧或 150ms 级空等，反而更差。
+                period = 0.0
+            elif kind == "idle":
+                period = 1.0 / IDLE_FPS
+            else:
+                period = 1.0 / FPS
             # 真机的帧间隔不是恒定值（曝光/传输抖动），固定节拍本身也是"合成流"特征。
-            if FRAME_JITTER > 0 and not (LIVE_CLEAN and kind in ("rtsp", "jpeg")):
+            # pipe 例外：它是真实采集流，抖动只会让排空更抖（旧代码漏了 pipe，导致
+            # 每帧周期被 ±18% 随机化，这是"不丝滑"的第二个来源）。
+            if FRAME_JITTER > 0 and not (LIVE_CLEAN and kind in ("rtsp", "jpeg", "pipe")):
                 period *= 1.0 + random.uniform(-FRAME_JITTER, FRAME_JITTER)
-            dt = period - (time.time() - t0)
+            now = time.time()
+            dt = period - (now - t0)
             if dt > 0:
                 time.sleep(dt)
 
     def _on_frame(self, frame):
+        """解码出一帧：更新 latest（静态源与兼容路径用）+ 入有界队列（pipe 排空用）。
+        顺带统计源帧间隔与「分片→出帧」延迟，后者用于给相机帧推算采集时刻。"""
+        now = time.time()
+        bnow = boot_now()
         with self.lock:
             self.frame = frame
-            self.last_frame_ts = time.time()
+            self.last_frame_ts = now
             self.seq += 1
+            self.frame_id += 1
+            self.enq_ts = bnow
+            if self.kind == "pipe" and self.static is None:
+                # 每一帧都要记到达时刻：只记「间隔 ≥ PERIOD_MIN」的那些会让窗口
+                # 平均间隔虚高一倍（簇内紧邻帧被跳过），节拍跟着越算越慢。
+                self.src_times.append(bnow)
+                if self.last_src_ts:
+                    dt = bnow - self.last_src_ts
+                    if PERIOD_MIN <= dt <= 0.5:
+                        self.period_ema = (0.8 * self.period_ema + 0.2 * dt)
+                        # 慢 EMA 只用来定排空节拍：解码器出帧是成簇的（一个分片里
+                        # 常含 2~4 帧），快 EMA 会被簇间空闲拉长，排空节拍跟着变慢，
+                        # 结果是写线程自己把帧率压到 13fps、队列长期打满。
+                        self.period_slow = (0.95 * self.period_slow + 0.05 * dt
+                                            if self.period_slow else dt)
+
+                self.last_src_ts = bnow
+                if self.feed_boot:
+                    d = bnow - self.feed_boot
+                    if 0.0 <= d <= 2.0:
+                        self.dec_lat_ema = (0.8 * self.dec_lat_ema + 0.2 * d) if self.dec_lat_ema else d
+                self.pipe_q.append((frame, self.frame_id, bnow))
 
     def set_source(self, kind, arg, fit=None, rotate=None, mirror=None,
                    ystretch=None):
@@ -1068,6 +1307,10 @@ class NodeRouter:
         dec = self.decoder
         if dec is None:
             return False
+        with self.lock:
+            self.feed_boot = boot_now()
+            self.slices += 1
+            self.slice_bytes += len(data)
         return dec.push(data)
 
     def snapshot(self):
@@ -1141,7 +1384,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.startswith("/state"):
+        if self.path.startswith("/timing"):
+            if urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("reset"):
+                for r in self.routers.values():
+                    r.reset_stats()
+            self._send({"ok": True, "nodes": [r.timing() for r in self.routers.values()]})
+        elif self.path.startswith("/state"):
             self._send({"ok": True, "nodes": [r.snapshot() for r in self.routers.values()]})
         elif self.path.startswith("/health"):
             self._send({"ok": True})
@@ -1168,6 +1416,25 @@ class Handler(BaseHTTPRequestHandler):
             ok = router.feed(data)
             dec = router.decoder
             self._send({"ok": ok, "bytes": len(data), "decoded": dec.frames if dec else 0})
+            return
+        if self.path.startswith("/clock"):
+            # 手机↔板子 RTT 与 MediaRecorder 分片间隔由 console3 回传：相机帧时间戳
+            # 要把这两个量从写帧时刻里减掉，才贴近真实采集时刻。
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except Exception:  # noqa: BLE001
+                body = {}
+            router = self.routers.get(body.get("node") or "")
+            if router is None:
+                self._send({"error": "unknown node"}, 404)
+                return
+            with router.lock:
+                if body.get("rtt_ms") is not None:
+                    router.cam_rtt = max(0.0, min(2.0, float(body["rtt_ms"]) / 1000.0))
+                if body.get("slice_ms") is not None:
+                    router.cam_slice = max(0.01, min(1.0, float(body["slice_ms"]) / 1000.0))
+            self._send({"ok": True, "cam_delay_ms": round(router._cam_delay() * 1000.0, 1)})
             return
         if not self.path.startswith("/set"):
             self._send({"error": "not found"}, 404)

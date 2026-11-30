@@ -114,42 +114,86 @@ public class SensorHalJava {
     }
 
     // 手机实时传感器：手机浏览器把选中的传感器通过 dashboard 写进
-    // /data/local/tmp/g98-sensors-live.bin，HAL 在这里读。固定 180 字节布局：
-    // magic(int) ver(int) mask(int) wallMs(long) + 10 个槽位各 4 个 float。
-    // mask 某位为 1 表示该槽位用手机实时值，为 0 的槽位继续回放真机 trace。
+    // /data/local/tmp/g98-sensors-live.bin，HAL 在这里读。
+    // v1（180B，旧）：magic(int) ver(int) mask(int) wallMs(long) + 10 槽 x 4 float。
+    // v2（276B）：额外带手机单调时钟，让事件时间戳回到"采样时刻"而不是"板子这一刻"：
+    //   0 magic | 4 ver=2 | 8 mask | 12 rxBootNs | 20 phoneNowNs | 28 rttHalfNs
+    //   36 40x float 值 | 196 10x int64 各槽采样时刻(手机 performance.now 纳秒)
+    // 事件时刻 = rxBootNs - (phoneNowNs - slotMonoNs) - rttHalfNs，落在板子 BOOTTIME 时基上，
+    // 与相机帧时间戳同源，避免"传感器比画面早/晚"的穿帮。
     static class Live {
         static final int MAGIC = 0x4739384C;  // "G98L"
-        static final int SIZE = 12 + 8 + 10 * 16;
+        static final int SIZE_V1 = 12 + 8 + 10 * 16;
+        static final int SIZE_V2 = 36 + 10 * 16 + 10 * 8;
+        final int ver;
         final int mask;
-        final long wallMs;
+        final long wallMs;         // 文件 mtime（板子墙钟），只用于新鲜度判断
+        final long rxBootNs;       // 板子收到该包时的 CLOCK_BOOTTIME 纳秒
+        final long phoneNowNs;     // 手机发该包时的 performance.now() 纳秒
+        final long rttHalfNs;      // 单向网络延迟估计
         final float[][] slots = new float[10][4];
+        final long[] monoNs = new long[10];   // 各槽采样时刻，0 表示未知
         final long readAt = System.currentTimeMillis();
 
-        Live(int mask, long wallMs) { this.mask = mask; this.wallMs = wallMs; }
+        Live(int ver, int mask, long wallMs, long rxBootNs, long phoneNowNs, long rttHalfNs) {
+            this.ver = ver;
+            this.mask = mask;
+            this.wallMs = wallMs;
+            this.rxBootNs = rxBootNs;
+            this.phoneNowNs = phoneNowNs;
+            this.rttHalfNs = rttHalfNs;
+        }
 
         boolean fresh() { return System.currentTimeMillis() - wallMs < 1500; }
+
+        // 把某槽的采样时刻折算到板子 BOOTTIME；数据不可信时退回 "now"。
+        long ts(int idx, long now) {
+            long m = monoNs[idx];
+            if (m <= 0 || phoneNowNs <= 0 || rxBootNs <= 0) return now;
+            long age = phoneNowNs - m;
+            if (age < 0 || age > 2000000000L) return now;
+            long ets = rxBootNs - age - Math.max(0L, rttHalfNs);
+            if (ets > now) ets = now;
+            if (now - ets > 2000000000L) ets = now;
+            return ets;
+        }
 
         float[] get(int idx) {
             return ((mask >> idx) & 1) != 0 ? slots[idx] : null;
         }
 
         static Live read(String path) {
-            byte[] buf = new byte[SIZE];
-            try (FileInputStream in = new FileInputStream(path)) {
-                int n = 0, r;
-                while (n < SIZE && (r = in.read(buf, n, SIZE - n)) > 0) n += r;
-                if (n < SIZE) return null;
+            byte[] buf = new byte[SIZE_V2];
+            java.io.File f = new java.io.File(path);
+            int n = 0;
+            try (FileInputStream in = new FileInputStream(f)) {
+                int r;
+                while (n < SIZE_V2 && (r = in.read(buf, n, SIZE_V2 - n)) > 0) n += r;
             } catch (Throwable t) {
                 return null;
             }
+            if (n < SIZE_V1) return null;
             ByteBuffer b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
-            if (b.getInt(0) != MAGIC || b.getInt(4) != 1) return null;
-            Live l = new Live(b.getInt(8), b.getLong(12));
-            int off = 20;
-            for (int i = 0; i < 10; i++) {
-                for (int k = 0; k < 4; k++) l.slots[i][k] = b.getFloat(off + i * 16 + k * 4);
+            if (b.getInt(0) != MAGIC) return null;
+            int ver = b.getInt(4);
+            long mtime = f.lastModified();
+            if (ver >= 2 && n >= SIZE_V2) {
+                Live l = new Live(ver, b.getInt(8), mtime,
+                                  b.getLong(12), b.getLong(20), b.getLong(28));
+                for (int i = 0; i < 10; i++) {
+                    for (int k = 0; k < 4; k++) l.slots[i][k] = b.getFloat(36 + i * 16 + k * 4);
+                }
+                for (int i = 0; i < 10; i++) l.monoNs[i] = b.getLong(196 + i * 8);
+                return l;
             }
-            return l;
+            if (ver == 1) {
+                Live l = new Live(1, b.getInt(8), b.getLong(12), 0L, 0L, 0L);
+                for (int i = 0; i < 10; i++) {
+                    for (int k = 0; k < 4; k++) l.slots[i][k] = b.getFloat(20 + i * 16 + k * 4);
+                }
+                return l;
+            }
+            return null;
         }
     }
 
@@ -462,7 +506,12 @@ public class SensorHalJava {
             if (wp < rp || (wp - rp) >= (long)(dataLen - quantum)) return false;   // reader behind: never overwrite unread slots
             int base = dataOff + (int)(wp % dataLen);
             for (int i = 0; i < quantum; i++) queue.put(base + i, (byte) 0);
-            queue.putLong(base, ts);
+            // 手机实时值带自己的采样时刻：事件时间戳要回推到采样瞬间，
+            // 才能和相机帧（也用采集时刻）落在同一条时间轴上。
+            float[] lv = liveValue(idx);
+            Live lsnap = live;
+            long ets = (lv != null && lsnap != null) ? lsnap.ts(idx, ts) : ts;
+            queue.putLong(base, ets);
             queue.putInt(base + 8, handle);
             queue.putInt(base + 12, type);
             int off = (trace == null) ? -1 : trace.offset(idx, ts + devShiftNs);
@@ -473,10 +522,10 @@ public class SensorHalJava {
                 log(sb.toString());
                 eventSeq++;
             }
-            float[] lv = liveValue(idx);
             if (lv != null && (!liveLogged[idx] || (++liveEvents % 500) == 0)) {
                 if (!liveLogged[idx]) liveLogged[idx] = true;
-                log("live type=" + type + " v=" + lv[0] + "," + lv[1] + "," + lv[2]);
+                log("live type=" + type + " v=" + lv[0] + "," + lv[1] + "," + lv[2]
+                    + " ageMs=" + ((ts - ets) / 1000000L));
             }
             if (off >= 0 || lv != null) {
                 if (type == 5 || type == 6 || type == 8) {

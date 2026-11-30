@@ -4559,23 +4559,52 @@ def sensor_packet_order(msg, last_seq=None, last_mono=None):
     return seq, mono
 
 
-def sensor_write_live(name, on, vals):
-    """写 HAL 轮询的实时传感器文件：magic/ver/mask/wallMs + 10 槽 x 4 float。
+def boot_clock_ns():
+    """板子 CLOCK_BOOTTIME 纳秒：Android HAL 的 elapsedRealtime 就是它，
+    相机帧时间戳与传感器事件时间戳都要落在这一条时基上。"""
+    try:
+        return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        return int(time.monotonic() * 1e9)
+
+
+def sensor_write_live(name, on, vals, mono=None, rtt_ms=None, slot_mono=None):
+    """写 HAL 轮询的实时传感器文件。
+    v2 布局（276B）：magic/ver=2/mask + rxBootNs(板子 BOOTTIME) + phoneNowNs(手机单调纳秒)
+    + rttHalfNs + 10 槽 x 4 float + 10 槽采样时刻（手机单调纳秒，0=未知）。
+    多出来的时间戳让 HAL 把事件时间戳回推到手机采样瞬间，和相机帧同一条时间轴；
     mask 位为 1 的槽位用手机值，为 0 的槽位 HAL 继续回放真机 trace。"""
     mask = 0
     slots = [0.0] * 40
+    idx_by_key = {}
     for k in (on or ()):
         idx = SENSOR_KEYS.get(str(k))
         if idx is None:
             continue
         mask |= 1 << idx
+        idx_by_key[idx] = str(k)
         arr = (vals or {}).get(str(k)) or []
         for j in range(min(4, len(arr))):
             try:
                 slots[idx * 4 + j] = float(arr[j])
             except (TypeError, ValueError):
                 slots[idx * 4 + j] = 0.0
-    blob = struct.pack("<iiIq40f", SENSOR_MAGIC, 1, mask, int(time.time() * 1000), *slots)
+    rx_boot_ns = int(boot_clock_ns())
+    phone_now_ns = int(float(mono) * 1e6) if mono else 0
+    rtt_half_ns = int(float(rtt_ms) * 5e5) if rtt_ms else 0
+    per_slot = slot_mono if isinstance(slot_mono, dict) else {}
+    monos = []
+    for i in range(10):
+        m = per_slot.get(idx_by_key.get(i)) if i in idx_by_key else None
+        if m is None and i in idx_by_key:
+            m = mono
+        try:
+            monos.append(int(float(m) * 1e6) if m else 0)
+        except (TypeError, ValueError):
+            monos.append(0)
+    blob = struct.pack("<iiIqqq40f10q",
+                       SENSOR_MAGIC, 2, mask, rx_boot_ns, phone_now_ns, rtt_half_ns,
+                       *slots, *monos)
     path = sensor_live_path(name)
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
@@ -4592,14 +4621,19 @@ def sensor_live_state(name):
     path = sensor_live_path(name)
     try:
         with open(path, "rb") as f:
-            buf = f.read(180)
+            buf = f.read(276)
     except OSError as exc:
         return {"ok": False, "error": str(exc), "path": path}
     if len(buf) < 24:
         return {"ok": False, "error": "short file", "path": path}
-    magic, ver, mask, wall = struct.unpack_from("<iiIq", buf, 0)
-    age = time.time() - wall / 1000.0
-    return {"ok": magic == SENSOR_MAGIC and ver == 1, "mask": mask, "age": round(age, 2),
+    magic, ver, mask = struct.unpack_from("<iiI", buf, 0)
+    if ver >= 2:
+        rx_boot_ns = struct.unpack_from("<q", buf, 12)[0]
+        age = boot_clock_ns() / 1e9 - rx_boot_ns / 1e9
+    else:
+        wall = struct.unpack_from("<q", buf, 12)[0]
+        age = time.time() - wall / 1000.0
+    return {"ok": magic == SENSOR_MAGIC and ver in (1, 2), "mask": mask, "age": round(age, 2), "ver": ver,
             "on": [k for k, i in SENSOR_SLOTS if mask & (1 << i)], "path": path}
 
 
@@ -6478,7 +6512,28 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         jm = json.loads(data.decode("utf-8", "ignore"))
                         if jm.get("type") == "ping":
-                            send_json({"type": "pong", "chunks": chunks, "decoded": decoded_frames})
+                            # 回带 ts 让手机算 RTT；这个 RTT 用于把相机帧时间戳折算到采集时刻
+                            send_json({"type": "pong", "chunks": chunks,
+                                       "decoded": decoded_frames, "ts": jm.get("ts")})
+                        elif jm.get("type") == "clock":
+                            # 手机回传 RTT / 分片间隔：相机帧时间戳 = 写帧时刻 - (RTT/2 + 分片/2 + 解码)
+                            try:
+                                cbody = json.dumps({"node": node,
+                                                    "rtt_ms": jm.get("rtt_ms"),
+                                                    "slice_ms": jm.get("slice_ms")},
+                                                   default=None).encode()
+                                cconn = http.client.HTTPConnection(camd_host, camd_port, timeout=2)
+                                try:
+                                    cconn.request("POST", "/clock", body=cbody,
+                                                  headers={"Content-Type": "application/json",
+                                                           "Content-Length": str(len(cbody))})
+                                    cdata = json.loads(cconn.getresponse().read() or b"{}")
+                                finally:
+                                    cconn.close()
+                                if isinstance(cdata.get("cam_delay_ms"), (int, float)):
+                                    send_json({"type": "clock", "cam_delay_ms": cdata["cam_delay_ms"]})
+                            except Exception:  # noqa: BLE001
+                                pass
                     except Exception:
                         pass
                     continue
@@ -6764,7 +6819,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(vals, dict):
                     vals = {}
                 try:
-                    m = sensor_write_live(name, on, vals)
+                    m = sensor_write_live(name, on, vals, mono=mono,
+                                         rtt_ms=msg.get("rtt"), slot_mono=msg.get("m"))
                 except OSError as exc:
                     send_json({"type": "error", "error": str(exc)})
                     time.sleep(0.2)
@@ -7092,7 +7148,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(on, list) or not isinstance(vals, dict):
                 return self._json({"error": "bad payload"}, 400)
             try:
-                mask = sensor_write_live(name, [str(k) for k in on], vals)
+                mask = sensor_write_live(name, [str(k) for k in on], vals,
+                                        mono=body.get("mono"), rtt_ms=body.get("rtt"),
+                                        slot_mono=body.get("m"))
             except OSError as exc:
                 return self._json({"error": str(exc)[:120]}, 500)
             return self._json({"ok": True, "mask": mask, "n": len(on)})

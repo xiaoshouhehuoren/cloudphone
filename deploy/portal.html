@@ -664,8 +664,10 @@ function pickRecorderMime(){
 async function gum(lens){
   const fm = lens === 'front' ? 'user' : 'environment';
   const tries = [
-    {video:{facingMode:{exact:fm}, width:{ideal:960}, height:{ideal:720}, frameRate:{ideal:25}}, audio:false},
-    {video:{facingMode:{ideal:fm}, width:{ideal:960}, height:{ideal:720}, frameRate:{ideal:25}}, audio:false},
+    // 直接要 1280x960：容器侧固定按 1280x960 覆盖裁剪，低于它的画面会被上采样一次，
+    // 等于白白多一道插值（微信最后还只录 640x480）。
+    {video:{facingMode:{exact:fm}, width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30}}, audio:false},
+    {video:{facingMode:{ideal:fm}, width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30}}, audio:false},
     {video:true, audio:false}
   ];
   let lastErr = null;
@@ -674,6 +676,16 @@ async function gum(lens){
     catch(e){ lastErr = e; }
   }
   throw lastErr || new Error('getUserMedia failed');
+}
+// 分片间隔与 RTT 决定相机帧时间戳要回推多少：camd 用 write_boot - (RTT/2 + 分片/2 + 解码)
+// 反推采集时刻，HAL 再把它写成 ANDROID_SENSOR_TIMESTAMP。
+// 分片间隔与帧间隔对齐（25fps ≈ 40ms）：分片比帧短会把一帧拆成两半，
+// 分片比帧长则一个分片里挤 2~3 帧，解码后成簇到帧、画面一顿一顿。
+const CAM_SLICE_MS = 40;
+let netRttMs = 0, camDelayMs = 0;
+function sendCamClock(ws){
+  if(!ws || ws.readyState !== 1) return;
+  try{ ws.send(JSON.stringify({type:'clock', rtt_ms: netRttMs || 0, slice_ms: CAM_SLICE_MS})); }catch(_){}
 }
 function camStreamHealthy(){
   if(!camStream) return false;
@@ -697,6 +709,7 @@ function startCamKeepaliveAndWatch(){
   camPingT = setInterval(() => {
     if(camOpen && camWs && camWs.readyState === 1){
       try{ camWs.send(JSON.stringify({type:'ping', ts:Date.now()})); }catch(_){}
+      sendCamClock(camWs);
     }
   }, 15000);
   clearInterval(camWatchT);
@@ -769,6 +782,7 @@ async function recoverCam(reason, reopenStream){
 }
 function startJpegOverWs(ws){
   camMode = 'JPEG';
+  sendCamClock(ws);
   markLens();
   camPushed = 0;
   camLastChunkAt = Date.now();
@@ -809,6 +823,11 @@ function connectCamWs(lens, node, rot, picked, silent){
     if(typeof ev.data !== 'string') return;
     try{
       const m = JSON.parse(ev.data);
+      if(m.type === 'pong'){
+        if(m.ts) netRttMs = Math.max(1, Math.min(3000, Date.now() - m.ts));
+        return;
+      }
+      if(m.type === 'clock' && typeof m.cam_delay_ms === 'number'){ camDelayMs = m.cam_delay_ms; return; }
       if(m.type === 'error'){
         toast('推流错误：' + m.error, 3000);
         scheduleCamRecover('srv_err', false);
@@ -822,7 +841,9 @@ function connectCamWs(lens, node, rot, picked, silent){
         camLastDec = 0;
         if(picked){
           try{
-            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:1200000});
+            // 2.5Mbps 给 1280x960@30 留足余量：码率不足时编码器会先丢细节，
+            // 微信解码后的画面就糊成一团，人脸核验会误判。
+            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:2500000});
             camRec = rec;
             camMode = picked.tag;
             markLens();
@@ -840,8 +861,9 @@ function connectCamWs(lens, node, rot, picked, silent){
             rec.onerror = () => {
               if(camOpen && camWs === ws) scheduleCamRecover('rec_err', true);
             };
-            rec.start(100);
+            rec.start(CAM_SLICE_MS);
             startCamKeepaliveAndWatch();
+            sendCamClock(ws);
             toast((silent ? '相机已自动恢复：' : '') + (lens === 'front' ? '前置' : '后置') + ' ' + picked.tag + ' 实时推流中');
           }catch(_){
             try{ ws.onclose = null; ws.close(); }catch(__){}
@@ -1005,7 +1027,7 @@ btnCamBig.onclick = () => {
 document.getElementById('btnCamClose').onclick = closeCam;
 
 /* ==================== 4. 手机传感器同步 (WSS /ws/sensor) ==================== */
-let senOn = false, senWs = null, senT = 0, senVals = {};
+let senOn = false, senWs = null, senT = 0, senVals = {}, senMono = {};
 function eul2q(a, b, g){
   const r = Math.PI / 180, x = (b || 0) * r, y = (g || 0) * r, z = (a || 0) * r;
   const cx = Math.cos(x/2), sx = Math.sin(x/2), cy = Math.cos(y/2), sy = Math.sin(y/2), cz = Math.cos(z/2), sz = Math.sin(z/2);
@@ -1013,18 +1035,21 @@ function eul2q(a, b, g){
   const k = Math.SQRT1_2;
   return [+(qx*k - w*k).toFixed(4), +(qy*k - qz*k).toFixed(4), +(qz*k + qy*k).toFixed(4), +(w*k + qx*k).toFixed(4)];
 }
+// 每个传感器记下自己的采样时刻（performance.now），HAL 用它把事件时间戳
+// 回推到真实采样瞬间，而不是"板子收到包的那一刻"。
 function onMotion(e){
   const ag = e.accelerationIncludingGravity, a = e.acceleration, rr = e.rotationRate;
-  if(ag && ag.x != null) senVals.acc = [+ag.x.toFixed(3), +ag.y.toFixed(3), +ag.z.toFixed(3)];
-  if(ag && a && ag.x != null && a.x != null) senVals.grav = [+(ag.x - a.x).toFixed(3), +(ag.y - a.y).toFixed(3), +(ag.z - a.z).toFixed(3)];
-  if(rr && rr.alpha != null){ const r = Math.PI / 180; senVals.gyro = [+(rr.beta*r).toFixed(4), +(rr.gamma*r).toFixed(4), +(rr.alpha*r).toFixed(4)]; }
+  const mn = performance.now();
+  if(ag && ag.x != null){ senVals.acc = [+ag.x.toFixed(3), +ag.y.toFixed(3), +ag.z.toFixed(3)]; senMono.acc = mn; }
+  if(ag && a && ag.x != null && a.x != null){ senVals.grav = [+(ag.x - a.x).toFixed(3), +(ag.y - a.y).toFixed(3), +(ag.z - a.z).toFixed(3)]; senMono.grav = mn; }
+  if(rr && rr.alpha != null){ const r = Math.PI / 180; senVals.gyro = [+(rr.beta*r).toFixed(4), +(rr.gamma*r).toFixed(4), +(rr.alpha*r).toFixed(4)]; senMono.gyro = mn; }
 }
-function onOrient(e){ if(e.alpha != null) senVals.rv = eul2q(e.alpha, e.beta, e.gamma); }
+function onOrient(e){ if(e.alpha != null){ senVals.rv = eul2q(e.alpha, e.beta, e.gamma); senMono.rv = performance.now(); } }
 function stopSen(){
   senOn = false; btnSen.classList.remove('on');
   window.removeEventListener('devicemotion', onMotion);
   window.removeEventListener('deviceorientation', onOrient);
-  clearInterval(senT); senT = 0; clearTimeout(senReconnT); senReconnT = 0; senVals = {};
+  clearInterval(senT); senT = 0; clearTimeout(senReconnT); senReconnT = 0; senVals = {}; senMono = {};
   if(senWs){ try{ senWs.onclose = null; senWs.send(JSON.stringify({on:[], v:{}})); senWs.close(); }catch(_){} senWs = null; }
   post('/api/sensors/live', {name:DEV, on:[], vals:{}});
 }
@@ -1066,13 +1091,14 @@ async function startSen(silent){
     if(!keys.length) return;
     seq++;
     if(senWs && senWs.readyState === 1){
-      try{ senWs.send(JSON.stringify({on:keys, v:senVals, seq, mono:Math.round(performance.now())})); return; }catch(_){}
+      try{ senWs.send(JSON.stringify({on:keys, v:senVals, seq, mono:Math.round(performance.now()), m:senMono, rtt: netRttMs || 0})); return; }catch(_){}
     }
     if(!senWs && !document.hidden && !senReconnT) connectSenWs();
     const now = Date.now();
     if(now - senHttpAt < 300) return;
     senHttpAt = now;
-    post('/api/sensors/live', {name:DEV, on:keys, vals:senVals});
+    post('/api/sensors/live', {name:DEV, on:keys, vals:senVals,
+                               mono:Math.round(performance.now()), m:senMono, rtt:netRttMs || 0});
   }, 50);
   if(!silent) toast('已开启手机运动传感器同步');
 }

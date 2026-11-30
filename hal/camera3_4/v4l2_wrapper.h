@@ -101,6 +101,9 @@ class V4L2Wrapper {
   int IoctlLocked(unsigned long request, T data);
   // Request/release userspace buffer mode via VIDIOC_REQBUFS.
   int RequestBuffers(uint32_t num_buffers);
+  // 本帧的真实采集时刻（板子 CLOCK_BOOTTIME ns）。优先读 camd 在 /dev/shm
+  // 发布的「手机采集时刻」，其次退回内核给该 buffer 的时间戳，都没有返回 0。
+  int64_t FrameCaptureTimestamp(const timeval& buffer_ts);
 
   inline bool connected() { return device_fd_.get() >= 0; }
 

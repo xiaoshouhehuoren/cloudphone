@@ -29,6 +29,11 @@ namespace default_camera_hal {
 // with a constructor that makes a deep copy from the original struct.
 struct CaptureRequest {
   uint32_t frame_number;
+  // 该帧的真实采集时刻（板子 CLOCK_BOOTTIME ns）。由 v4l2_wrapper 在 DQBUF
+  // 出帧时写入：优先取 camd 在 /dev/shm 发布的「手机采集时刻」（与传感器事件
+  // 同一时基），更接近物理采集瞬间；取不到时为 0，回退到 settings 里的
+  // ANDROID_SENSOR_TIMESTAMP（即 request 下发时刻）。
+  int64_t sensor_timestamp = 0;
   android::CameraMetadata settings;
   std::unique_ptr<camera3_stream_buffer_t> input_buffer;
   std::vector<camera3_stream_buffer_t> output_buffers;

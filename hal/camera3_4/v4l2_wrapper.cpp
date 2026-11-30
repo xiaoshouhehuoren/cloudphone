@@ -20,11 +20,15 @@
 #include "v4l2_wrapper.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <limits>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <android-base/unique_fd.h>
@@ -698,6 +702,48 @@ int V4L2Wrapper::EnqueueRequest(
   return 0;
 }
 
+// camd 把「最近一帧的手机采集时刻」以 36B 小端结构发布到 /dev/shm：
+// magic 'G98C' | ver=2 | frame_id | cap_boot_ns | write_boot_ns | wall_ms。
+// 该时刻已经按 RTT/2 与半个分片折算到板子的 CLOCK_BOOTTIME，与传感器事件
+// 同一时基，所以直接拿来当 ANDROID_SENSOR_TIMESTAMP 比 request 下发时刻准。
+int64_t V4L2Wrapper::FrameCaptureTimestamp(const timeval& buffer_ts) {
+  const char* base = strrchr(device_path_.c_str(), '/');
+  base = base ? base + 1 : device_path_.c_str();
+  char path[128];
+  snprintf(path, sizeof(path), "/dev/shm/g98-camd-%s.bin", base);
+  int fd = TEMP_FAILURE_RETRY(open(path, O_RDONLY | O_CLOEXEC));
+  if (fd >= 0) {
+    struct __attribute__((packed)) PublishedFrame {
+      char magic[4];
+      uint32_t version;
+      uint32_t frame_id;
+      int64_t capture_ns;
+      int64_t write_ns;
+      int64_t wall_ms;
+    } blob;
+    ssize_t n = TEMP_FAILURE_RETRY(read(fd, &blob, sizeof(blob)));
+    close(fd);
+    if (n == static_cast<ssize_t>(sizeof(blob)) &&
+        memcmp(blob.magic, "G98C", 4) == 0 && blob.version >= 2 &&
+        blob.capture_ns > 0) {
+      struct timespec now;
+      clock_gettime(CLOCK_BOOTTIME, &now);
+      int64_t age_ns = (static_cast<int64_t>(now.tv_sec) * 1000000000LL +
+                        now.tv_nsec) - blob.capture_ns;
+      // 允许 50ms 的时钟抖动，超过 2s 说明发布值不是本帧（手机停推时 camd
+      // 会重发最后一帧并把采集时刻退化成写入时刻，那种情况仍然可用）。
+      if (age_ns > -50000000LL && age_ns < 2000000000LL) {
+        return blob.capture_ns;
+      }
+    }
+  }
+  if (buffer_ts.tv_sec > 0) {
+    return static_cast<int64_t>(buffer_ts.tv_sec) * 1000000000LL +
+           static_cast<int64_t>(buffer_ts.tv_usec) * 1000LL;
+  }
+  return 0;
+}
+
 int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
   if (!format_) {
     HAL_LOGV(
@@ -791,6 +837,13 @@ int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
     requeue.memory = buffer.memory;
     requeue.index = buffer.index;
     IoctlLocked(VIDIOC_QBUF, &requeue);
+  }
+
+  // 给这一帧打上真实采集时刻（与传感器同一 BOOTTIME 时基），camera.cpp 会
+  // 用它作为 ANDROID_SENSOR_TIMESTAMP 上报给 framework。
+  if (request_context->request) {
+    request_context->request->sensor_timestamp =
+        FrameCaptureTimestamp(buffer.timestamp);
   }
 
   if (request) {
