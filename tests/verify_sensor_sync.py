@@ -88,6 +88,14 @@ def main():
     acc = [1.25, -2.5, 3.75]
     gyro = [0.11, 0.22, 0.33]
     light = [512.0]
+    # HAL 只在有客户端订阅传感器时才生成事件、才把 live 值写进日志。先前这条
+    # 测试能过是因为刚好有 App 在监听；为可重复，这里自己拉一个 1.5s 的监听窗口
+    # （riskcheck 的 sens.list 会注册 acc/gyro/light 各 1.5 秒）。
+    subprocess.run(["/usr/bin/docker", "exec", NAME, "am", "force-stop", "com.g98.riskcheck"],
+                   capture_output=True)
+    subprocess.run(["/usr/bin/docker", "exec", NAME, "am", "start", "-n",
+                    "com.g98.riskcheck/.MainActivity"], capture_output=True)
+    time.sleep(1.0)
     t0 = time.time()
     # mono 用板子 BOOTTIME 减 40ms 冒充手机 performance.now()（真实门户发的是
     # 手机单调时钟，两者只差一个常量偏移，HAL 用 age=phone_now-mono 回推），
