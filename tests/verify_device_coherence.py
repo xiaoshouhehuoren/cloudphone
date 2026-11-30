@@ -11,11 +11,15 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+# 与 Redmi K50(matisse) 人格对齐后：后摄有 flash/autofocus，且声明 telephony/vibrator；
+# 只有本栈确实缺失的 external camera 与 network location 仍标记不可用。
 EXCLUDED = {
-    "android.hardware.camera.flash",
     "android.hardware.camera.external",
-    "android.hardware.camera.autofocus",
     "android.hardware.location.network",
+}
+ADDED = {
+    "android.hardware.telephony",
+    "android.hardware.vibrator",
 }
 MUST_KEEP = {
     "android.hardware.camera.any",
@@ -45,7 +49,10 @@ def check_xml(fails):
         return
     root = ET.parse(str(xml_path)).getroot()
     names = {el.get("name") for el in root.findall("unavailable-feature")}
-    print("XML:", xml_path, "excluded=", sorted(names))
+    added = {el.get("name") for el in root.findall("feature")}
+    print("XML:", xml_path, "excluded=", sorted(names), "added=", sorted(added))
+    if not ADDED.issubset(added):
+        fails.append("XML missing declared features %s" % sorted(ADDED - added))
     if names != EXCLUDED:
         fails.append("XML excluded set %s != expected %s" % (sorted(names), sorted(EXCLUDED)))
     if names & MUST_KEEP:

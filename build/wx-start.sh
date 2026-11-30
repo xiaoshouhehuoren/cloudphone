@@ -234,6 +234,54 @@ ensure_hw_aliases() {
   ' >/dev/null 2>&1 || true
 }
 
+ensure_hook_alias() {
+  # /system_ext/lib64/libsalespartner_rt.so 会出现在微信进程 maps 里，文件名直接
+  # 暴露 "salespartner" 品牌。把真实文件改名为中性的 libmtk_cam_hal_ext.so，
+  # 原路径留符号链接，framework 的 dlopen 路径不变，maps 只显示新名字。
+  docker exec "$C" /system/bin/sh -c '
+    cd /system_ext/lib64 || exit 0
+    if [ -f libsalespartner_rt.so ] && [ ! -L libsalespartner_rt.so ]; then
+      cp -f libsalespartner_rt.so libmtk_cam_hal_ext.so 2>/dev/null || exit 0
+      chmod 644 libmtk_cam_hal_ext.so
+      ln -sfn libmtk_cam_hal_ext.so libsalespartner_rt.so
+    fi
+    true
+  ' >/dev/null 2>&1 || true
+}
+
+mask_power_supply() {
+  # 容器 /sys/class/power_supply 是空的，BatteryManager 全部返回 -2147483648、
+  # health HAL 没有电池节点，App 一眼看出是虚拟机。用 bind mount 把一套静态
+  # 电池节点盖上去（和 v4l2 一样只影响本容器 mount namespace）。
+  local A=/root/artifacts/fake_power_supply
+  [ -d "$A/battery" ] || return 0
+  docker exec "$C" mkdir -p /data/local/tmp 2>/dev/null || true
+  if docker exec "$C" test -d /data/local/tmp/fake_power_supply/battery 2>/dev/null; then
+    :
+  else
+    docker cp "$A" "$C:/data/local/tmp/fake_power_supply" >/dev/null 2>&1 || return 0
+  fi
+  docker exec "$C" /system/bin/sh -c '
+    [ -d /sys/class/power_supply ] || exit 0
+    mount --bind /data/local/tmp/fake_power_supply /sys/class/power_supply 2>/dev/null
+    true
+  ' >/dev/null 2>&1 || true
+}
+
+ensure_fake_battery() {
+  # health HAL 在容器启动极早期就开始读 /sys/class/power_supply，晚于 5s 的 bind mount
+  # 赶不上它的首次扫描，BatteryService 会一直缓存 -2147483648 全零值。
+  # dumpsys battery set 直接改写 BatteryService 的对外数值（BatteryManager 立即生效），
+  # 与 sysfs 假节点互补：App 读 API 与读 sysfs 都看到一台正常充电中的手机。
+  docker exec "$C" dumpsys battery set present 1 >/dev/null 2>&1 || true
+  docker exec "$C" dumpsys battery set ac 1 >/dev/null 2>&1 || true
+  docker exec "$C" dumpsys battery set status 2 >/dev/null 2>&1 || true
+  docker exec "$C" dumpsys battery set level 87 >/dev/null 2>&1 || true
+  docker exec "$C" dumpsys battery set temp 285 >/dev/null 2>&1 || true
+  docker exec "$C" dumpsys battery set counter 3500000 >/dev/null 2>&1 || true
+  docker exec "$C" settings put global battery_saver_constants "advertise_is_enabled=0" >/dev/null 2>&1 || true
+}
+
 mask_v4l2_nodes() {
   # /sys/class/video4linux 是全局 sysfs，容器里能看到板子的 RK 硬件解码节点
   # （rkvdec/rk3568-vpu/rk3588-vepu…）。把只含 v4l2loopback 虚拟节点的目录
@@ -357,6 +405,8 @@ else
   create
 fi
 ensure_excluded_hardware
+ensure_hook_alias
+mask_power_supply
 B=""
 for i in $(seq 1 60); do
   B=$(docker exec "$C" getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
@@ -364,6 +414,7 @@ for i in $(seq 1 60); do
   sleep 3
 done
 [ "$B" = "1" ] || { echo "$C boot timeout" >&2; exit 1; }
+ensure_fake_battery
 ensure_regional_settings
 # Harden: remove root/adb helpers and ADB keyboard; keep LatinIME for login.
 docker exec "$C" sh -c 'for p in /system/xbin/su /system/bin/su /sbin/su /su/bin/su /system/sbin/su; do rm -f "$p"; done' || true
