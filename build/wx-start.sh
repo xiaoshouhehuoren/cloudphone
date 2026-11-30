@@ -3,7 +3,7 @@ set -euo pipefail
 N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
-IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v6}
+IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v10}
 # Application-facing product profile only. Keep the existing base image, display
 # settings and mt6983 HAL ABI selector unchanged for both profiles.
 PROFILE=${G98_DEVICE_PROFILE:-matisse}
@@ -54,6 +54,7 @@ create() {
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
     ro.hardware.gralloc=mt6983 ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
+    ro.product.board="$DEVICE" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
 }
