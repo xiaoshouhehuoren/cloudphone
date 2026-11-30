@@ -29,7 +29,7 @@ def instances():
 
 
 def node_size(name):
-    prop = sh("%s exec %s getprop vendor.camera.redroid.nodes" % (DOCKER, name)).stdout.strip()
+    prop = sh("%s exec %s getprop vendor.camera.mtk_cam.nodes" % (DOCKER, name)).stdout.strip()
     nodes = [n for n in prop.split(",") if n]
     if not nodes:
         return None

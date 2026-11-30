@@ -207,7 +207,7 @@ def wechat_state(name):
 
 def camera_state(name):
     st = {"nodes_prop": None, "devices": 0, "active_clients": 0}
-    rc, out, _ = dexec(name, "getprop vendor.camera.redroid.nodes")
+    rc, out, _ = dexec(name, "getprop vendor.camera.mtk_cam.nodes")
     if rc == 0:
         st["nodes_prop"] = out.strip() or None
     rc, out, _ = dexec(name, "dumpsys media.camera 2>/dev/null | awk '/Device [0-9]+ is|Active Camera Clients/{if(n<12){print;n++}}'")
@@ -295,7 +295,7 @@ def adopt_camera_for(name):
     if not bp:
         return {"ok": False, "reason": "no_camera_node_mapping"}
     sh(["chmod", "666", bp, fp], timeout=5)
-    dexec(name, f"setprop vendor.camera.redroid.nodes {bp},{fp}", timeout=10)
+    dexec(name, f"setprop vendor.camera.mtk_cam.nodes {bp},{fp}", timeout=10)
     dexec(name, f"chmod 666 {bp} {fp}", timeout=10)
     dexec(name, "am force-stop com.android.camera2", timeout=10)
     dexec(name, "setprop ctl.restart vendor.camera-provider-2-4-legacy", timeout=10)

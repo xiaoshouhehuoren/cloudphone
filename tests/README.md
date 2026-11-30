@@ -19,7 +19,7 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 
 ## 判定标准
 
-- 每台 `Number of camera devices: 2`、`vendor.camera.redroid.nodes` 与拓扑表一致
+- 每台 `Number of camera devices: 2`、`vendor.camera.mtk_cam.nodes` 与拓扑表一致
 - 注入纯红 PNG 后 1–3 秒内 state=streaming，中心像素 (253,0,0)±14
 - `CameraServiceWatchdog triggering abort` 计数为 0
 - `Device 0 is open`

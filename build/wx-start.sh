@@ -3,7 +3,7 @@ set -euo pipefail
 N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
-IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v10}
+IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v11}
 # Application-facing product profile only. Keep the existing base image, display
 # settings and mt6983 HAL ABI selector unchanged for both profiles.
 PROFILE=${G98_DEVICE_PROFILE:-matisse}
@@ -46,11 +46,15 @@ read -r S M P A < <(awk -v c="$C" '$1==c {print $2, $3, $4, $5}' "$CONF")
 [ -n "${S:-}" ] && [ -n "${A:-}" ] || { echo "no identity for $C" >&2; exit 1; }
 create() {
   mkdir -p "/srv/redroid/$C"
+  # 数据根实际在 /srv/vmdata（中性名），/srv/redroid 只是它的 bind 别名（见 /etc/fstab）。
+  # 容器 /data 用 /srv/vmdata/<name> 作挂载源，App 在 /proc/self/mountinfo 里就不会
+  # 看到带 redroid 字样的路径。
+  mkdir -p "${G98_SERVE_ROOT:-/srv/vmdata}/$C"
   # 内存上限：由 /usr/local/bin/g98-memlimit.sh 按在线容器数动态写 memory.high/max/swap.max；
   # 这里给 docker 一个宽松硬上界（5632M + 2G swap），让动态软限在 2-5 容器间平滑伸缩。
-  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "/srv/redroid/$C:/data" --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
+  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
     qemu=1 androidboot.hardware=mt6983 \
-    androidboot.redroid_width="$W" androidboot.redroid_height="$H" androidboot.redroid_dpi="$DPI" androidboot.redroid_fps="$FPS" \
+    androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
     ro.hardware.gralloc=mt6983 ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
@@ -302,12 +306,12 @@ mask_proc_identity() {
   for f in fake_version fake_cmdline fake_cpuinfo fake_initcmdline; do
     [ -f "$A/$f" ] || return 0
   done
-  docker exec "$C" mkdir -p /data/local/tmp/.g98proc >/dev/null 2>&1 || true
+  docker exec "$C" mkdir -p /data/local/tmp/.sysmeta >/dev/null 2>&1 || true
   for f in fake_version fake_cmdline fake_cpuinfo fake_initcmdline; do
-    docker cp "$A/$f" "$C:/data/local/tmp/.g98proc/$f" >/dev/null 2>&1 || true
+    docker cp "$A/$f" "$C:/data/local/tmp/.sysmeta/$f" >/dev/null 2>&1 || true
   done
   docker exec "$C" /system/bin/sh -c '
-    D=/data/local/tmp/.g98proc
+    D=/data/local/tmp/.sysmeta
     chmod 444 $D/* 2>/dev/null
     mount --bind $D/fake_version /proc/version 2>/dev/null
     mount --bind $D/fake_cmdline /proc/cmdline 2>/dev/null
@@ -342,8 +346,8 @@ configure_camera() {
   # HAL runs unprivileged and then fails with "failed to open /dev/videoXX
   # (Permission denied)", so the provider enumerates 0 cameras after a reboot.
   docker exec "$C" chmod 666 "$BN" "$FN" >/dev/null 2>&1 || true
-  # HAL 按该属性决定用哪一对节点（见 v4l2_camera_hal.cpp 的 vendor.camera.redroid.nodes）
-  docker exec "$C" setprop vendor.camera.redroid.nodes "$BN,$FN" >/dev/null 2>&1 || true
+  # HAL 按该属性决定用哪一对节点（见 v4l2_camera_hal.cpp 的 vendor.camera.mtk_cam.nodes）
+  docker exec "$C" setprop vendor.camera.mtk_cam.nodes "$BN,$FN" >/dev/null 2>&1 || true
   docker exec "$C" setprop ctl.stop vendor.camera-provider-2-7-ext >/dev/null 2>&1 || true
   # The legacy provider must be restarted once after keep_format.  A plain
   # ctl.start leaves a stale HAL and Camera2 fails preview stream setup.

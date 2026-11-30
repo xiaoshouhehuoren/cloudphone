@@ -62,14 +62,14 @@ V4L2CameraHAL::V4L2CameraHAL() : mCameras(), mCallbacks(NULL) {
     return;
   }
   // Find /dev/video* nodes. An explicit list can be given through the
-  // vendor.camera.redroid.nodes system property (comma separated). Otherwise
+  // vendor.camera.mtk_cam.nodes system property (comma separated). Otherwise
   // prefer the two loopback devices reserved for the Android camera HAL, so
   // unrelated ISP nodes (e.g. /dev/video0) don't show up as cameras.
   dirent* ent;
   std::vector<std::string> nodes;
   bool explicit_nodes = false;
   char node_prop[PROP_VALUE_MAX];
-  if (__system_property_get("vendor.camera.redroid.nodes", node_prop) > 0) {
+  if (__system_property_get("vendor.camera.mtk_cam.nodes", node_prop) > 0) {
     std::string list(node_prop);
     size_t pos = 0;
     while (pos < list.size()) {

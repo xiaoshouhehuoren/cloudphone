@@ -62,7 +62,7 @@ def restore_sources(saved):
 
 def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "wx1"
-    nodes = sh("%s exec %s getprop vendor.camera.redroid.nodes" % (DOCKER, name)).stdout.strip().split(",")
+    nodes = sh("%s exec %s getprop vendor.camera.mtk_cam.nodes" % (DOCKER, name)).stdout.strip().split(",")
     nodes = [n for n in nodes if n]
     if len(nodes) < 2:
         print("[FAIL] %s: camera nodes not found" % name)

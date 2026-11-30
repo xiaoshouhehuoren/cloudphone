@@ -8,7 +8,7 @@ for c in $(/usr/bin/docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^wx[0
   n=${c#wx}
   bp=$((20 + 2 * (n - 1)))
   fp=$((bp + 1))
-  /usr/bin/docker exec "$c" setprop vendor.camera.redroid.nodes "/dev/video$bp,/dev/video$fp" >/dev/null 2>&1 || true
+  /usr/bin/docker exec "$c" setprop vendor.camera.mtk_cam.nodes "/dev/video$bp,/dev/video$fp" >/dev/null 2>&1 || true
   # 容器内 chmod 对共享的 devtmpfs 节点不一定生效，宿主机这边做才可靠。
   chmod 666 "/dev/video$bp" "/dev/video$fp" >/dev/null 2>&1 || true
   /usr/bin/docker exec "$c" chmod 666 "/dev/video$bp" "/dev/video$fp" >/dev/null 2>&1 || true

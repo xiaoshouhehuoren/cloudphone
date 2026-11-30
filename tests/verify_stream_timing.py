@@ -104,6 +104,8 @@ def feeder(node, sample, slice_ms=60, fps=25, duration=6.0):
 
 def main():
     node = sys.argv[1] if len(sys.argv) > 1 else "/dev/video20"
+    if not node.startswith("/dev/"):
+        node = "/dev/video" + node
     # 第三个参数模拟手机端 MediaRecorder 的分片间隔（默认 60ms；门户现用 40ms）。
     slice_ms = float(sys.argv[3]) if len(sys.argv) > 3 else 60.0
     sample = pick_sample()
