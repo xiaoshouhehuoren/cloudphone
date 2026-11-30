@@ -41,13 +41,8 @@ elif [[ ! -f ./vintf_manifest.xml ]]; then
 fi
 grep -q "android.hardware.sensors" ./vintf_manifest.xml
 
-cat > workphone-force-queryable.xml <<'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<config>
-    <force-queryable package="com.salespartner.workphone.agent" />
-    <force-queryable package="com.salespartner.workphone.wechatprobe" />
-</config>
-EOF
+# 不再声明 force-queryable：Probe->Agent 回调改用 AgentCallerVerifier 的证书哈希回退
+# （G98_SIGNER_SHA256），第三方 App 看不到工作手机组件（pkg.ours 检查项要求）。
 
 # fuxi 自带的 camera.provider@2.7-external-service 在 redroid 上注册 external/0 必失败
 # （Abort message: 'Error while registering provider service: -2147483648'），init 每 5s 重启一次，
@@ -63,7 +58,7 @@ EOF
 chmod 0644 framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe-signed.apk \
   camera_v7.so g98-sensors.dex g98-sensors.rc g98_sensors_trace.bin.gz \
   media_profiles_V1_0.xml libstagefright_soft_avcenc.so vintf_manifest.xml g98-excluded-hardware.xml \
-  workphone-force-queryable.xml camera-provider-2.7-ext.rc \
+  camera-provider-2.7-ext.rc \
   redroid.common.rc hwcomposer.mt6983.so hwcomposer.redroid.so
 chmod 0755 g98-sensors.sh camera.provider-2.4-service gpu_config.sh
 
@@ -95,7 +90,6 @@ COPY hwcomposer.redroid.so /vendor/lib64/hw/hwcomposer.redroid.so
 COPY gpu_config.sh /vendor/bin/gpu_config.sh
 COPY vintf_manifest.xml /vendor/etc/vintf/manifest.xml
 COPY g98-excluded-hardware.xml /system/etc/permissions/g98-excluded-hardware.xml
-COPY workphone-force-queryable.xml /system/etc/sysconfig/workphone-force-queryable.xml
 COPY camera-provider-2.7-ext.rc /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc
 EOF
 

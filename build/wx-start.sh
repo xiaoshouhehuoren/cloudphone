@@ -402,6 +402,70 @@ harden_keepalive() {
   docker exec "$C" device_config put activity_manager max_phantom_processes 2147483647 >/dev/null 2>&1 || true
   docker exec "$C" device_config put activity_manager_native_boot max_phantom_processes 2147483647 >/dev/null 2>&1 || true
 }
+sanitize_container() {
+  # 容器内清掉 redroid 品牌残留 + 统一设备标识 + 遮蔽容器特征（幂等）。
+  # 目的：让微信/第三方 App 看到的设备指纹与 K50(matisse) 一致，且不暴露 redroid 字样。
+  docker exec "$C" sh -c '
+    set -e
+    for f in /vendor/etc/init/redroid.legacy.rc /vendor/etc/init/redroid.omx.rc \
+             /vendor/etc/init/redroid.c2.rc /vendor/etc/init/init.redroid.rc \
+             /vendor/etc/init/vncserver.rc /vendor/etc/init/uinputd.rc \
+             /vendor/bin/vncserver /vendor/bin/uinputd /vendor/bin/redroid.c2.sh; do
+      rm -f "$f" 2>/dev/null || true
+    done
+    for h in hwcomposer gralloc camera; do
+      for d in /vendor/lib64/hw /vendor/lib/hw; do
+        rm -f "$d/$h.redroid.so" 2>/dev/null || true
+      done
+    done
+    if [ -f /vendor/etc/hwdata/amdgpu.ids.redroid ] && [ ! -f /vendor/etc/hwdata/amdgpu.ids ]; then
+      mv /vendor/etc/hwdata/amdgpu.ids.redroid /vendor/etc/hwdata/amdgpu.ids 2>/dev/null || true
+    fi
+    if [ -f /vendor/bin/post-fs-data.redroid.sh ]; then mv /vendor/bin/post-fs-data.redroid.sh /vendor/bin/post-fs-data.vm.sh; fi
+    chmod 755 /vendor/bin/post-fs-data.vm.sh 2>/dev/null || true
+    if [ -f /vendor/etc/init/redroid.common.rc ]; then
+      sed -i "s#post-fs-data.redroid.sh#post-fs-data.vm.sh#g" /vendor/etc/init/redroid.common.rc || true
+      sed -i "s#redroid#rdsys#g" /vendor/etc/init/redroid.common.rc || true
+      mv /vendor/etc/init/redroid.common.rc /vendor/etc/init/vm.common.rc 2>/dev/null || true
+    fi
+    if [ -f /vendor/etc/permissions/redroid-removed-permissions.xml ]; then
+      mv /vendor/etc/permissions/redroid-removed-permissions.xml /vendor/etc/permissions/oem-removed-permissions.xml 2>/dev/null || true
+    fi
+    B=/vendor/odm_dlkm/etc/build.prop
+    if [ -f "$B" ] && ! grep -q matisse "$B" 2>/dev/null; then
+      sed -i -e "s|^ro.product.odm_dlkm.brand=.*|ro.product.odm_dlkm.brand=Redmi|" \
+             -e "s|^ro.product.odm_dlkm.device=.*|ro.product.odm_dlkm.device=matisse|" \
+             -e "s|^ro.product.odm_dlkm.manufacturer=.*|ro.product.odm_dlkm.manufacturer=Xiaomi|" \
+             -e "s|^ro.product.odm_dlkm.model=.*|ro.product.odm_dlkm.model=22011211C|" \
+             -e "s|^ro.product.odm_dlkm.name=.*|ro.product.odm_dlkm.name=matisse|" \
+             -e "s|^ro.odm_dlkm.build.fingerprint=.*|ro.odm_dlkm.build.fingerprint=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys|" "$B" 2>/dev/null || true
+    fi
+    true
+  ' || true
+
+  docker exec "$C" hostname "$C" 2>/dev/null || true
+  docker exec "$C" setprop net.hostname "$C" 2>/dev/null || true
+  docker exec "$C" sh -c '
+    setprop ro.hardware.keystore keymaster-4.1 2>/dev/null || true
+    setprop ro.boot.keymint keymint 2>/dev/null || true
+    setprop ro.hardware.tee trustonic 2>/dev/null || true
+    rm -f /.dockerenv
+    M=/data/local/tmp/.sysmeta
+    mkdir -p "$M/block" "$M/selinux"
+    [ -s "$M/boot_id" ] || cat /proc/sys/kernel/random/uuid > "$M/boot_id"
+    mount --bind "$M/boot_id" /proc/sys/kernel/random/boot_id 2>/dev/null || true
+    for n in $(ls /sys/block); do
+      case "$n" in loop*|ram*|zram*) ln -sf /sys/devices/virtual/block/$n "$M/block/$n" 2>/dev/null || true;; esac
+    done
+    mount --bind "$M/block" /sys/block 2>/dev/null || true
+    printf "1\n" > "$M/selinux/enforce"
+    [ -s "$M/selinux/policy" ] || dd if=/dev/zero of="$M/selinux/policy" bs=1024 count=8 2>/dev/null || true
+    mount --bind "$M/selinux/enforce" /sys/fs/selinux/enforce 2>/dev/null || true
+    mount --bind "$M/selinux/policy" /sys/fs/selinux/policy 2>/dev/null || true
+    true
+  ' || true
+}
+
 if docker inspect "$C" >/dev/null 2>&1; then
   if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
     docker start "$C" >/dev/null 2>&1 || { docker rm -f "$C" >/dev/null 2>&1 || true; create; }
@@ -461,6 +525,7 @@ configure_camera
 ensure_hw_aliases
 mask_proc_identity
 mask_v4l2_nodes
+sanitize_container
 start_touch
 sleep 2
 docker exec "$C" am start -n com.tencent.mm/.ui.LauncherUI >/dev/null 2>&1 || true
