@@ -486,11 +486,15 @@ public class SensorHalJava {
                     queue.put(base + 16, (byte) 5);
                     queue.putLong(base + 24, trace.stepBase + (long) trace.value(idx, off, 0));
                 } else if (type == 11) {
-                    queue.put(base + 16, (byte) 1);
+                    // ROTATION_VECTOR 必须用 EventPayload.Tag.data(10) 的 16 float 负载：
+                    // values[0..3]=四元数，values[4]=航向精度(rad)。写 Tag.vec4(1) 会让
+                    // SensorService 在 pollFmq 里 get<Tag::data>() 断言失败并 SIGABRT。
+                    queue.put(base + 16, (byte) 10);
                     putFloat(base, 24, pick(lv, 0, idx, off));
                     putFloat(base, 28, pick(lv, 1, idx, off));
                     putFloat(base, 32, pick(lv, 2, idx, off));
                     putFloat(base, 36, pick(lv, 3, idx, off));
+                    putFloat(base, 40, 0.05f);
                 } else {
                     queue.put(base + 16, (byte) 0);
                     putFloat(base, 24, pick(lv, 0, idx, off));
@@ -517,11 +521,13 @@ public class SensorHalJava {
                     queue.put(base + 16, (byte) 5);
                     queue.putLong(base + 24, stepCount);
                 } else if (type == 11) {
-                    queue.put(base + 16, (byte) 1);
+                    // 同 live 分支：ROTATION_VECTOR 走 Tag.data(10)，四元数 + 精度都在 16 float 数组里
+                    queue.put(base + 16, (byte) 10);
                     putFloat(base, 24, 0.0f);
                     putFloat(base, 28, 0.0f);
                     putFloat(base, 32, 0.0f);
                     putFloat(base, 36, 1.0f);
+                    putFloat(base, 40, 0.05f);
                 } else {
                     queue.put(base + 16, (byte) 0);
                     if (type == 1) {

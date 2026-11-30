@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible Dockerfile builder for g98/redroid-panthor-rt:13-fuxi-v4 (runs on RK3588 board).
+# Reproducible Dockerfile builder for g98/redroid-panthor-rt:13-fuxi-v6 (runs on RK3588 board).
 # Prerequisites in /root/rt_v89/:
 #   - framework_v89.jar     (Android 13 framework.jar with classes5.dex = pure RT v89 SalesPartnerHookRuntime)
 #   - rt.dex                (com.salespartner.workphone.rt.SpBridge + callback bridge)
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 WORK_DIR="${1:-/root/rt_v89}"
-TAG="${2:-g98/redroid-panthor-rt:13-fuxi-v4}"
+TAG="${2:-g98/redroid-panthor-rt:13-fuxi-v6}"
 VINTF_SRC="${3:-}"
 
 cd "$WORK_DIR"
@@ -36,9 +36,29 @@ elif [[ ! -f ./vintf_manifest.xml ]]; then
 fi
 grep -q "android.hardware.sensors" ./vintf_manifest.xml
 
+cat > workphone-force-queryable.xml <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <force-queryable package="com.salespartner.workphone.agent" />
+    <force-queryable package="com.salespartner.workphone.wechatprobe" />
+</config>
+EOF
+
+# fuxi 自带的 camera.provider@2.7-external-service 在 redroid 上注册 external/0 必失败
+# （Abort message: 'Error while registering provider service: -2147483648'），init 每 5s 重启一次，
+# 并把 cameraserver 的 device 列表污染成 12 路。镜像里直接换成 disabled 桩，彻底不启动。
+cat > camera-provider-2.7-ext.rc <<'EOF'
+# G98: fuxi 2.7 external provider 在 redroid 不可用，显式禁用（原 unit 见 .g98bak）
+service vendor.camera-provider-2-7-ext /system/bin/true
+    class late_start
+    disabled
+    oneshot
+EOF
+
 chmod 0644 framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe-signed.apk \
   camera_v7.so g98-sensors.dex g98-sensors.rc g98_sensors_trace.bin.gz \
-  media_profiles_V1_0.xml libstagefright_soft_avcenc.so vintf_manifest.xml g98-excluded-hardware.xml
+  media_profiles_V1_0.xml libstagefright_soft_avcenc.so vintf_manifest.xml g98-excluded-hardware.xml \
+  workphone-force-queryable.xml camera-provider-2.7-ext.rc
 chmod 0755 g98-sensors.sh camera.provider-2.4-service
 
 # NOTE: Redroid container image has no /bin/sh for Dockerfile RUN layers; use host chmod + pure COPY.
@@ -64,6 +84,8 @@ COPY g98-sensors.sh /vendor/bin/g98-sensors.sh
 COPY g98_sensors_trace.bin.gz /vendor/etc/g98_sensors_trace.bin.gz
 COPY vintf_manifest.xml /vendor/etc/vintf/manifest.xml
 COPY g98-excluded-hardware.xml /system/etc/permissions/g98-excluded-hardware.xml
+COPY workphone-force-queryable.xml /system/etc/sysconfig/workphone-force-queryable.xml
+COPY camera-provider-2.7-ext.rc /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc
 EOF
 
 docker build -t "$TAG" .

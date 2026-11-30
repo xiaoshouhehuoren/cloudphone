@@ -3,7 +3,7 @@ set -euo pipefail
 N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
-IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v3}
+IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v6}
 # Application-facing product profile only. Keep the existing base image, display
 # settings and mt6983 HAL ABI selector unchanged for both profiles.
 PROFILE=${G98_DEVICE_PROFILE:-fuxi}
