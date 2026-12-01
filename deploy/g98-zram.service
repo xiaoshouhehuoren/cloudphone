@@ -1,8 +1,8 @@
 [Unit]
 Description=G98 LZ4 ZRAM High-Priority Swap Setup
 DefaultDependencies=no
-After=local-fs.target
-Before=swap.target docker.service
+After=systemd-modules-load.service
+Before=swap.target local-fs.target docker.service
 
 [Service]
 Type=oneshot

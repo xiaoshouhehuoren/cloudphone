@@ -65,4 +65,6 @@ pull /vendor/etc/media_profiles_V1_0.xml
 # 262-byte fdv_*.mp4, so WeChat reports a local "Network error" without uploading.
 # The patched library converts byte-buffer NV12 to I420 before calling libavc.
 pull /vendor/lib/libstagefright_soft_avcenc.so
+# Realistic MediaTek/K50 Thermal HAL 2.0 replacing stock thermal@2.0-service.mock
+pull /vendor/bin/hw/android.hardware.thermal@2.0-service.mtk || true
 echo "done: $(ls -1 "$D" | wc -l) artifacts"

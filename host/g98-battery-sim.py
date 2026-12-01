@@ -580,7 +580,13 @@ def process_container(name, ctx, now):
 
     if was_created:
         state["created"] = True
-    save_state(name, state)
+    # Avoid hammering USB rootfs every 4-6.5s in steady plugged mode:
+    # persist immediately on creation/phase/capacity change, otherwise every 300s.
+    save_sig = (state["phase"], round(state["capacity"], 1), state["power_mode"])
+    if was_created or save_sig != ctx.get("saved_sig") or now - ctx.get("saved_at", 0.0) >= 300.0:
+        save_state(name, state)
+        ctx["saved_sig"] = save_sig
+        ctx["saved_at"] = now
 
     if ctx.get("last_level") != level:
         log("container %s level=%d%% status=%s ac=%d temp=%.1fC cap=%.1f%% seed=%d"

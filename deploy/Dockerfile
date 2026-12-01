@@ -28,6 +28,9 @@ COPY artifacts/media_profiles_V1_0.xml /vendor/etc/media_profiles_V1_0.xml
 COPY artifacts/libstagefright_soft_avcenc.so /vendor/lib/libstagefright_soft_avcenc.so
 # --- hardware feature exclusions: stop claiming flash/AF/external-cam/network-loc ---
 COPY g98-excluded-hardware.xml /system/etc/permissions/g98-excluded-hardware.xml
+# --- realistic Thermal HAL 2.0 (replaces AOSP thermal@2.0-service.mock) ---
+COPY artifacts/android.hardware.thermal@2.0-service.mtk /vendor/bin/hw/android.hardware.thermal@2.0-service.mtk
+COPY artifacts/android.hardware.thermal@2.0-service.mtk /vendor/bin/hw/android.hardware.thermal@2.0-service.mock
 # --- camera provider init overrides (per-instance nodes injected at boot)
 COPY artifacts/android.hardware.camera.provider@2.4-service.rc /vendor/etc/init/android.hardware.camera.provider@2.4-service.rc
 COPY artifacts/android.hardware.camera.provider@2.7-external-service.rc /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc

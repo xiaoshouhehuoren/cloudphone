@@ -238,6 +238,45 @@ ensure_camera_hal() {
   done
 }
 
+ensure_thermal_hal() {
+  # 替换 AOSP 默认的 android.hardware.thermal@2.0-service.mock（硬编码 "test temperature sensor" 30.8C）。
+  # 新二进制动态读取电池温度、热区、/proc/stat 与 cpufreq，上报 MediaTek/Redmi K50 温区名。
+  # 热更新阶段同时覆盖 .mtk 与 .mock 路径（使当前容器无需冷重启即可 ctl.restart 生效），
+  # 并改写 init .rc 让下次冷重启后进程名也不再出现 mock 字样。
+  local SRC=/root/artifacts/android.hardware.thermal@2.0-service.mtk
+  [ -f "$SRC" ] || SRC=/root/android.hardware.thermal@2.0-service.mtk
+  [ -f "$SRC" ] || return 0
+  local MTK=/vendor/bin/hw/android.hardware.thermal@2.0-service.mtk
+  local MOCK=/vendor/bin/hw/android.hardware.thermal@2.0-service.mock
+  local RC=/vendor/etc/init/android.hardware.thermal@2.0-service.rc
+  docker cp "$SRC" "$C:$MTK.new" >/dev/null 2>&1 || return 0
+  if docker exec "$C" /system/bin/sh -c '
+    mtk=$1; mock=$2
+    [ -f "$mtk" ] && cmp -s "$mtk.new" "$mtk" && [ -f "$mock" ] && cmp -s "$mtk.new" "$mock"
+  ' sh "$MTK" "$MOCK" >/dev/null 2>&1; then
+    docker exec "$C" rm -f "$MTK.new" >/dev/null 2>&1 || true
+    return 0
+  fi
+  docker exec "$C" setprop ctl.stop vendor.thermal-hal-2-0-mock >/dev/null 2>&1 || true
+  docker exec "$C" setprop ctl.stop vendor.thermal-hal-2-0 >/dev/null 2>&1 || true
+  sleep 1
+  docker exec "$C" /system/bin/sh -c '
+    set -e
+    mtk=$1; mock=$2; rc=$3
+    kill $(pidof android.hardware.thermal@2.0-service.mock) 2>/dev/null || true
+    kill $(pidof android.hardware.thermal@2.0-service.mtk) 2>/dev/null || true
+    chmod 755 "$mtk.new"
+    cp -f "$mtk.new" "$mock"
+    chmod 755 "$mock"
+    mv -f "$mtk.new" "$mtk"
+    if [ -f "$rc" ]; then
+      sed -i         -e "s#vendor.thermal-hal-2-0-mock#vendor.thermal-hal-2-0#g"         -e "s#android.hardware.thermal@2.0-service.mock#android.hardware.thermal@2.0-service.mtk#g"         "$rc" 2>/dev/null || true
+    fi
+  ' sh "$MTK" "$MOCK" "$RC" >/dev/null 2>&1 || true
+  docker exec "$C" setprop ctl.start vendor.thermal-hal-2-0 >/dev/null 2>&1 || true
+  docker exec "$C" setprop ctl.start vendor.thermal-hal-2-0-mock >/dev/null 2>&1 || true
+}
+
 ensure_hw_aliases() {
   # ro.hardware.{egl,vulkan}=mali / ro.hardware.gralloc=mt6983 后，hw_get_module 会去找
   # libEGL_mali.so / libGLESv2_mali.so / vulkan.mali.so / gralloc.mt6983.so；
@@ -626,6 +665,7 @@ ensure_media_profiles
 ensure_soft_avcenc
 ensure_camera_provider
 ensure_camera_hal
+ensure_thermal_hal
 configure_camera
 ensure_hw_aliases
 mask_proc_identity
