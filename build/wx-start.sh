@@ -149,6 +149,7 @@ ensure_sensors() {
     docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
     docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
     docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
+    [ -f "$A/futexwake" ] && docker cp "$A/futexwake" "$C:/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
     docker exec "$C" sh -c 'setprop ctl.stop sensors-hal-mtk 2>/dev/null; sleep 0.4; setprop ctl.start sensors-hal-mtk 2>/dev/null' >/dev/null 2>&1 || true
     return 0
   fi
@@ -157,6 +158,7 @@ ensure_sensors() {
   docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
   docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
   docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
+  [ -f "$A/futexwake" ] && docker cp "$A/futexwake" "$C:/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
   [ -f "$A/g98_sensors_trace.bin.gz" ] && docker cp "$A/g98_sensors_trace.bin.gz" "$C:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
   [ -f "$A/vintf-manifest.xml" ] && docker cp "$A/vintf-manifest.xml" "$C:/vendor/etc/vintf/manifest.xml" >/dev/null 2>&1 || true
   # 只保留 sensors 的 AIDL 声明：声明了 gnss 却没人提供 IGnss 时 servicemanager 会
@@ -459,11 +461,11 @@ sanitize_container() {
   # /sys/class/power_supply。这样即使容器被直接 docker restart（不经过本脚本），
   # healthd 也不会报 No battery devices found，避免 boot_completed 后
   # system_server 触发 sys.powerctl=shutdown,battery。
-  docker exec "$C" mkdir -p /system/etc/g98 2>/dev/null || true
-  if [ -d /root/artifacts/fake_power_supply/battery ] && ! docker exec "$C" test -d /system/etc/g98/fake_power_supply/battery 2>/dev/null; then
-    docker cp /root/artifacts/fake_power_supply "$C:/system/etc/g98/fake_power_supply" >/dev/null 2>&1 || true
+  docker exec "$C" mkdir -p /system/etc/oem 2>/dev/null || true
+  if [ -d /root/artifacts/fake_power_supply/battery ] && ! docker exec "$C" test -d /system/etc/oem/fake_power_supply/battery 2>/dev/null; then
+    docker cp /root/artifacts/fake_power_supply "$C:/system/etc/oem/fake_power_supply" >/dev/null 2>&1 || true
   fi
-  docker exec "$C" sh -c 'if [ -f /vendor/bin/post-fs-data.vm.sh ] && ! grep -q "G98 early battery seed" /vendor/bin/post-fs-data.vm.sh 2>/dev/null; then printf "\n# G98 early battery seed: healthd starts during boot and would otherwise see No battery devices found, then system_server shuts down with shutdown,battery.\nif [ -d /system/etc/g98/fake_power_supply/battery ]; then\n  mount --bind /system/etc/g98/fake_power_supply /sys/class/power_supply 2>/dev/null\nfi\n" >> /vendor/bin/post-fs-data.vm.sh; fi' 2>/dev/null || true
+  docker exec "$C" sh -c 'if [ -f /vendor/bin/post-fs-data.vm.sh ]; then sed -i "s#/system/etc/g98/fake_power_supply#/system/etc/oem/fake_power_supply#g; s#G98 early battery seed#early battery seed#g" /vendor/bin/post-fs-data.vm.sh 2>/dev/null || true; fi; if [ -f /vendor/bin/post-fs-data.vm.sh ] && ! grep -q "early battery seed" /vendor/bin/post-fs-data.vm.sh 2>/dev/null; then printf "\n# early battery seed: healthd starts during boot and would otherwise see No battery devices found, then system_server shuts down with shutdown,battery.\nif [ -d /system/etc/oem/fake_power_supply/battery ]; then\n  mount --bind /system/etc/oem/fake_power_supply /sys/class/power_supply 2>/dev/null\nfi\n" >> /vendor/bin/post-fs-data.vm.sh; fi' 2>/dev/null || true
 
   # 主机名不能用容器名（wx1/wx2 一眼露馅）。每台持久随机 android-<8hex>。
   HN="$(docker exec "$C" sh -c 'cat /data/local/tmp/.sysmeta/hostname 2>/dev/null' 2>/dev/null | tr -d '\r\n' || true)"

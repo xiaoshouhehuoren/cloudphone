@@ -23,6 +23,10 @@ for c in $(docker ps --format '{{.Names}}' | grep -E '^wx[0-9]+$'); do
     docker cp "$ART/g98_sensors_trace.bin.gz" "$c:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || echo -n "(trace cp failed) "
   fi
   docker cp "$START" "$c:/data/local/tmp/g98-sensors-start.sh" >/dev/null 2>&1 || { echo "cp start failed"; fail=1; continue; }
+  if [ -f "$ART/futexwake" ]; then
+    docker cp "$ART/futexwake" "$c:/data/local/tmp/futexwake" >/dev/null 2>&1 || echo -n "(futexwake cp failed) "
+    docker exec "$c" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
+  fi
   # 每台独立的传感器随机种子：HAL 用它决定时间伸缩、三轴旋转、四元数朝向、
   # 低频漂移、各轴偏置、光照与噪声幅度。不能用容器名（五台会共享同一条曲线），
   # 必须写 128bit 随机 hex；已有随机值就保留，保证重启后人格不变。

@@ -43,6 +43,8 @@ pull /vendor/bin/hw/android.hardware.camera.provider@2.4-service
 pull /vendor/lib64/hw/camera.mt6983.so
 pull /vendor/lib64/hw/gralloc.g98.so
 pull /vendor/etc/g98-sensors.dex
+# Native futex wake helper for the AIDL sensor FMQ; without it SensorService never reads events.
+pull /data/local/tmp/futexwake
 pull /vendor/etc/init/g98-sensors.rc
 pull /vendor/etc/init/android.hardware.camera.provider@2.4-service.rc
 pull /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc
