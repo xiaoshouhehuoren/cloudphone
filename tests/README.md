@@ -29,3 +29,15 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 
 - 相机会话跨 provider 重启后会冻结在最后 dequeue 的帧（常见是 IDLE testsrc2 的蓝条 (52,52,203)），不是注入失败；用 consumer 直接读节点可区分。
 - dashboard 的相机操作是串行的，`/api/cam/start` 可能返回 `busy:true`，验证脚本需重试。
+
+
+## 电池模拟验收
+
+| 文件 | 作用 |
+| --- | --- |
+| verify_battery_sim.py | 校验 g98-battery-sim.service 为 active、Android BatteryService 与 sysfs 电池节点一致、level 在等待窗口内发生放电/充电移动 |
+
+用法（板子宿主）：
+
+    python3 /root/tests/verify_battery_sim.py            # 默认 wx1、等待 20s
+    python3 /root/tests/verify_battery_sim.py wx1 --wait 30
