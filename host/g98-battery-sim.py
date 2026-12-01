@@ -3,7 +3,8 @@
 
 Drives the fake /sys/class/power_supply/battery nodes and the Android
 BatteryService test overrides in every running wx* container, so each VM
-shows an independent, realistic discharge / charge cycle.
+shows a model-correct battery.  The production default is a long-term
+charger (100% Full, AC online); cycle mode can be enabled for demos.
 
 Every container gets its own persistent random seed and personality:
   - initial capacity / phase
@@ -25,6 +26,8 @@ Configuration (environment or /etc/g98/battery-sim.env):
   G98_BATTERY_STATE_DIR        per-container state dir, default /var/lib/g98/battery-sim
   G98_BATTERY_STATE            legacy single-file state for wx1 migration
   G98_BATTERY_INTERVAL         scheduler tick seconds, default 1
+  G98_BATTERY_POWER_MODE       plugged (default) = always on charger, 100% Full with AC online;
+                               cycle = realistic K50 idle/usage discharge and charge cycle
   G98_BATTERY_PRESERVE_CURRENT 1 = new state starts at current sysfs capacity
 """
 
@@ -69,6 +72,9 @@ STATE_DIR = os.environ.get("G98_BATTERY_STATE_DIR", "/var/lib/g98/battery-sim")
 LEGACY_STATE = os.environ.get("G98_BATTERY_STATE", "/var/lib/g98/battery-sim.json")
 TICK = float(os.environ.get("G98_BATTERY_INTERVAL", "1"))
 PRESERVE_CURRENT = os.environ.get("G98_BATTERY_PRESERVE_CURRENT", "0") == "1"
+POWER_MODE = os.environ.get("G98_BATTERY_POWER_MODE", "plugged").strip().lower()
+if POWER_MODE not in ("plugged", "cycle"):
+    POWER_MODE = "plugged"
 
 _running = True
 
@@ -149,27 +155,97 @@ def smooth_noise(seed, salt, now, period):
     return (a * (1.0 - smooth) + b * smooth) * 2.0 - 1.0
 
 
-def make_persona(seed):
+# Physical profiles of the phones this fleet emulates.  The capacity and
+# voltage values are the real K50-family figures, not arbitrary 3.8-4.6Ah
+# values; the discharge range is a phone-like 5-15%/hour, not minutes.
+DEVICE_PROFILES = {
+    "matisse": {
+        "name": "Redmi K50 Pro",
+        "capacity_uah": 5000000,
+        "discharge_min": 0.08,
+        "discharge_max": 0.24,
+        "charge_min": 4.6,
+        "charge_max": 5.8,
+        "voltage_empty_uv": 3550000,
+        "voltage_full_uv": 4380000,
+    },
+    "rubens": {
+        "name": "Redmi K50",
+        "capacity_uah": 5500000,
+        "discharge_min": 0.07,
+        "discharge_max": 0.22,
+        "charge_min": 1.9,
+        "charge_max": 2.6,
+        "voltage_empty_uv": 3550000,
+        "voltage_full_uv": 4380000,
+    },
+    "fuxi": {
+        "name": "Xiaomi 12",
+        "capacity_uah": 4500000,
+        "discharge_min": 0.08,
+        "discharge_max": 0.25,
+        "charge_min": 2.2,
+        "charge_max": 3.0,
+        "voltage_empty_uv": 3500000,
+        "voltage_full_uv": 4380000,
+    },
+}
+DEFAULT_PROFILE = {
+    "name": "Generic 5000mAh phone",
+    "capacity_uah": 5000000,
+    "discharge_min": 0.08,
+    "discharge_max": 0.24,
+    "charge_min": 2.2,
+    "charge_max": 3.2,
+    "voltage_empty_uv": 3550000,
+    "voltage_full_uv": 4380000,
+}
+
+_PROFILE_CACHE = {}
+
+
+def device_profile(name):
+    """Return the real battery profile for the phone inside this container."""
+    cached = _PROFILE_CACHE.get(name)
+    if cached:
+        return cached
+    r = run(["docker", "exec", name, "getprop", "ro.product.device"], timeout=3)
+    dev = r.stdout.strip() if r.returncode == 0 else ""
+    profile = dict(DEVICE_PROFILES.get(dev, DEFAULT_PROFILE))
+    profile["device"] = dev or "unknown"
+    if dev:
+        _PROFILE_CACHE[name] = profile
+    return profile
+
+
+def make_persona(seed, profile):
     r = random.Random(seed)
+    discharge = round(r.uniform(profile["discharge_min"], profile["discharge_max"]), 3)
+    charge = round(r.uniform(profile["charge_min"], profile["charge_max"]), 2)
+    # mA == capacity_uAh * %/min / 100 * 60 / 1000
+    discharge_current = int(profile["capacity_uah"] * discharge / 100.0 * 60)
+    charge_current = int(profile["capacity_uah"] * charge / 100.0 * 60)
     return {
         "seed": seed,
+        "profile": profile["name"],
+        "device": profile["device"],
         "interval": round(r.uniform(4.0, 6.5), 2),
-        "discharge_per_min": round(r.uniform(2.1, 4.9), 2),
-        "charge_per_min": round(r.uniform(3.6, 7.8), 2),
-        "low": round(r.uniform(4.0, 9.0), 1),
-        "full_hold": r.randint(120, 300),
-        "discharge_current_ua": -r.randint(420000, 680000),
-        "charge_current_ua": r.randint(420000, 680000),
-        "full_charge_uah": r.randint(3800000, 4600000),
-        "voltage_empty_uv": r.randint(3540000, 3720000),
-        "voltage_full_uv": r.randint(4240000, 4390000),
-        "temp_base_discharge_c": round(r.uniform(25.8, 30.6), 2),
-        "temp_charge_offset_c": round(r.uniform(1.2, 3.4), 2),
-        "temp_full_offset_c": round(r.uniform(0.0, 1.5), 2),
-        "temp_amp_c": round(r.uniform(0.12, 0.68), 2),
-        "temp_period_s": r.randint(300, 900),
+        "discharge_per_min": discharge,
+        "charge_per_min": charge,
+        "low": round(r.uniform(8.0, 18.0), 1),
+        "full_hold": r.randint(90, 240),
+        "discharge_current_ua": -max(30000, discharge_current),
+        "charge_current_ua": max(400000, charge_current),
+        "full_charge_uah": profile["capacity_uah"],
+        "voltage_empty_uv": profile["voltage_empty_uv"],
+        "voltage_full_uv": profile["voltage_full_uv"],
+        "temp_base_discharge_c": round(r.uniform(25.8, 29.4), 2),
+        "temp_charge_offset_c": round(r.uniform(1.2, 3.0), 2),
+        "temp_full_offset_c": round(r.uniform(0.0, 0.8), 2),
+        "temp_amp_c": round(r.uniform(0.15, 0.55), 2),
+        "temp_period_s": r.randint(420, 900),
         "temp_phase": round(r.uniform(0.0, 2.0 * math.pi), 3),
-        "cycle_count": r.randint(35, 420),
+        "cycle_count": r.randint(20, 260),
         "initial_capacity": round(r.uniform(30.0, 96.0), 1),
         "initial_phase": r.choices(["discharging", "charging", "full"], weights=[0.72, 0.20, 0.08], k=1)[0],
     }
@@ -177,11 +253,12 @@ def make_persona(seed):
 
 def persona_summary(p):
     return (
-        "seed=%d interval=%.1fs discharge=%.2f%%/min charge=%.2f%%/min low=%.1f%% "
+        "profile=%s device=%s seed=%d interval=%.1fs discharge=%.3f%%/min charge=%.2f%%/min low=%.1f%% "
         "full_hold=%ds dischg_i=%duA chg_i=%duA full_uah=%d "
         "v_empty=%duV v_full=%duV temp_base=%.1fC temp_amp=%.2fC "
         "temp_period=%ds cycle=%d"
         % (
+            p.get("profile", "unknown"), p.get("device", "unknown"),
             p["seed"], p["interval"], p["discharge_per_min"], p["charge_per_min"], p["low"],
             p["full_hold"], p["discharge_current_ua"], p["charge_current_ua"],
             p["full_charge_uah"], p["voltage_empty_uv"], p["voltage_full_uv"],
@@ -219,7 +296,7 @@ def load_state(name, now):
     if not isinstance(seed, int) or seed <= 0:
         seed = secrets.randbits(63)
         log("container %s new random seed %d" % (name, seed))
-    persona = make_persona(seed)
+    persona = make_persona(seed, device_profile(name))
 
     if "capacity" in data:
         cap = max(0.0, min(100.0, float(data.get("capacity", 87))))
@@ -239,6 +316,24 @@ def load_state(name, now):
         full_since = now if phase == "full" else 0.0
         created = False
 
+    # The cloud phones live on a charger.  In plugged mode the first start after
+    # this option is enabled snaps to 100% Full, then stays there: AC online,
+    # no artificial discharge to 5% and no charging-cycle animation.
+    if POWER_MODE == "plugged":
+        if data.get("power_mode") != "plugged" or phase != "full" or abs(cap - 100.0) > 0.01:
+            cap = 100.0
+            phase = "full"
+            updated = now
+            full_since = now
+        power_mode = "plugged"
+    else:
+        if data.get("power_mode") == "plugged":
+            # Leaving the charger: begin a realistic discharge from the current level.
+            phase = "discharging"
+            full_since = 0.0
+            updated = now
+        power_mode = "cycle"
+
     return {
         "seed": seed,
         "persona": persona,
@@ -247,6 +342,7 @@ def load_state(name, now):
         "updated": updated,
         "full_since": full_since,
         "created": created,
+        "power_mode": power_mode,
     }
 
 
@@ -268,6 +364,29 @@ def advance(name, state, now):
     cap = float(state["capacity"])
     phase = state["phase"]
     seed = state["seed"]
+
+    if POWER_MODE == "plugged":
+        # Long-term charger: AC stays connected; top up if below full, then
+        # hold 100% Full indefinitely (no transition back to discharging).
+        if cap < 99.5:
+            phase = "charging"
+            load = 1.0 + 0.16 * smooth_noise(seed, "charge_slow", now, 360)
+            load = max(0.55, min(1.35, load))
+            cap += p["charge_per_min"] * load * elapsed / 60.0
+            if cap >= 100.0:
+                cap = 100.0
+                phase = "full"
+                state["full_since"] = now
+                log("container %s battery full (plugged) -> holding 100%%" % name)
+        else:
+            cap = 100.0
+            phase = "full"
+            if not state.get("full_since"):
+                state["full_since"] = now
+        state["capacity"] = cap
+        state["phase"] = phase
+        state["updated"] = now
+        return state
 
     if phase == "discharging":
         # Real usage is not constant: smooth minute-scale load variation plus
@@ -438,8 +557,8 @@ def process_container(name, ctx, now):
 def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    log("battery simulator starting: containers=%s state_dir=%s tick=%.1fs"
-        % (EXPLICIT if EXPLICIT else "auto:" + PREFIX + "*", STATE_DIR, TICK))
+    log("battery simulator starting: containers=%s state_dir=%s tick=%.1fs mode=%s"
+        % (EXPLICIT if EXPLICIT else "auto:" + PREFIX + "*", STATE_DIR, TICK, POWER_MODE))
 
     contexts = {}
     last_discovery = 0.0

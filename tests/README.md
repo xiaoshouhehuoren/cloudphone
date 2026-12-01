@@ -35,7 +35,7 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 
 | 文件 | 作用 |
 | --- | --- |
-| verify_battery_sim.py | 校验 g98-battery-sim.service 为 active、所有运行中 wx* 容器各自有独立 seed/参数、Android BatteryService 与 sysfs 电池节点一致、level 在等待窗口内移动 |
+| verify_battery_sim.py | 校验 g98-battery-sim.service 为 active、所有运行中 wx* 容器各自有独立 seed/参数、Android BatteryService 与 sysfs 电池节点一致；默认 plugged 模式校验 100% Full/AC，cycle 模式才检查 level 移动 |
 
 用法（板子宿主）：
 
