@@ -1,16 +1,13 @@
 [Unit]
-Description=G98 virtual battery simulator (discharge / charge cycle)
+Description=G98 multi-container virtual battery simulator (per-container discharge / charge cycles)
 After=docker.service
 Requires=docker.service
 
 [Service]
 Type=simple
-Environment=G98_BATTERY_CONTAINER=wx1
-Environment=G98_BATTERY_INTERVAL=5
-Environment=G98_BATTERY_DISCHARGE_PER_MIN=3.0
-Environment=G98_BATTERY_CHARGE_PER_MIN=5.0
-Environment=G98_BATTERY_LOW=5
-Environment=G98_BATTERY_FULL_HOLD=180
+Environment=G98_BATTERY_STATE_DIR=/var/lib/g98/battery-sim
+Environment=G98_BATTERY_INTERVAL=1
+Environment=G98_BATTERY_CONTAINER_PREFIX=wx
 ExecStart=/usr/bin/python3 /root/g98-battery-sim.py
 Restart=always
 RestartSec=3
