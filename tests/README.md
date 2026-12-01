@@ -41,3 +41,13 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 
     python3 /root/tests/verify_battery_sim.py                 # 自动检查全部 wx*、等待 35s
     python3 /root/tests/verify_battery_sim.py wx1 wx2 --wait 40
+
+## 多实例随机化审计
+
+| 文件 | 作用 |
+| --- | --- |
+| audit_multi_instance.py | 校验所有运行中 wx* 的序列号、android_id、boot_id、MAC、hostname、传感器 seed、电池 seed、GNSS 坐标、device_name 不重复，且相机节点/相机数量符合拓扑 |
+
+用法（板子宿主）：
+
+    python3 /root/tests/audit_multi_instance.py

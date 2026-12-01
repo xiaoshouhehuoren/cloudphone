@@ -13,6 +13,13 @@ if ! /system/bin/ps -A -o ARGS 2>/dev/null | /system/bin/grep -q '[c]om.g98.sens
 fi
 
 RUN=$(/system/bin/ps -A -o ARGS 2>/dev/null | /system/bin/grep -c '[c]om.g98.sensors.SensorHalJava' || true)
-FAKE=$(/system/bin/dumpsys sensorservice 2>/dev/null | /system/bin/grep -c 'Fake ' || true)
+FAKE=0
+# SensorService can take several seconds after boot; do not report a transient 0.
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  FAKE=$(/system/bin/dumpsys sensorservice 2>/dev/null | /system/bin/grep 'Total ' | /system/bin/head -1 | /system/bin/awk '{print $2}' || true)
+  [ -n "$FAKE" ] && [ "$FAKE" != "0" ] && break
+  sleep 1
+done
+[ -n "$FAKE" ] || FAKE=0
 TRACE=$(/system/bin/ls -l /data/local/tmp/g98_sensors_trace.bin 2>/dev/null | /system/bin/awk '{print $5}' || true)
 echo "runner=$RUN fake_sensors=$FAKE trace_bytes=${TRACE:-0}"

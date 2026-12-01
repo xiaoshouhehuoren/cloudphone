@@ -214,13 +214,21 @@ public class SensorHalJava {
         private long lastLogSeq = -1;
         private Thread writer;
         private Trace trace;
-        // 每台云手机回放同一份真机 trace，但相位与偏置按实例名做确定性随机，
-        // 这样五台的数据互不相同（加速度计曲线、罗盘朝向、光照水平都不一样）。
+        // 每台云手机以真机 trace 作骨架，但时间轴伸缩、三轴旋转、四元数朝向、
+        // 低频漂移、各轴偏置、光照系数与噪声幅度都由该实例的独立随机种子决定，
+        // 因此五台不是同一条曲线的平移，而是各自不同步态/朝向/基线。
         private static final String SEED_PATH = "/data/local/tmp/g98-sensors-seed.txt";
         private long devSeed;
         private long devShiftNs;
+        private float devWarp = 1.0f;
         private final float[][] devBias = new float[N][4];
         private float devLightScale = 1.0f;
+        private final float[] devNoiseScale = {1.0f, 1.0f, 1.0f};
+        private final float[][] devRot = new float[3][3];
+        private final float[] devQuat = {0.0f, 0.0f, 0.0f, 1.0f};
+        private final float[][] devDriftAmp = new float[N][3];
+        private final float[][] devDriftPeriod = new float[N][3];
+        private final float[][] devDriftPhase = new float[N][3];
         private long eventSeq;
         private static final String LIVE_PATH = "/data/local/tmp/g98-sensors-live.bin";
         private volatile Live live;
@@ -432,14 +440,60 @@ public class SensorHalJava {
 
         private float pick(float[] lv, int k, int idx, int off) {
             if (lv != null && k < lv.length) return lv[k];
-            float v = off >= 0 ? trace.value(idx, off, k) : 0.0f;
-            if (off >= 0) {
-                v += devBias[idx][k & 3];
-                if (idx == 6) v *= devLightScale;                        // 光照：整体系数
-                if ((idx == 6 || idx == 7 || idx == 8) && v < 0) v = 0;  // 非负量
-                v = nz(idx, v);                                          // 器件本底噪声
+            if (off < 0) return 0.0f;
+            float v;
+            if (idx == 3) {
+                v = quatComponent(off, k);                              // 旋转向量：独立朝向
+            } else if (k < 3 && trace.dims[idx] >= 3) {
+                v = rotatedComponent(idx, off, k);                       // 三轴旋转
+            } else {
+                v = trace.value(idx, off, k);
             }
+            v += devBias[idx][k & 3];
+            v += drift(idx, k);                                         // 低频独立漂移
+            if (idx == 6) v *= devLightScale;                            // 光照：整体系数
+            if ((idx == 6 || idx == 7 || idx == 8) && v < 0) v = 0;      // 非负量
+            v = nz(idx, v);                                              // 器件本底噪声
             return v;
+        }
+
+        // 3x3 随机旋转（yaw 较大、pitch/roll 较小），让各轴曲线不是同一组数。
+        private float rotatedComponent(int idx, int off, int k) {
+            float x = trace.value(idx, off, 0);
+            float y = trace.value(idx, off, 1);
+            float z = trace.value(idx, off, 2);
+            return devRot[k][0] * x + devRot[k][1] * y + devRot[k][2] * z;
+        }
+
+        // Android ROTATION_VECTOR: values[0..3] = x,y,z,w。把每台自己的固定四元数
+        // 左乘到 trace 四元数上，得到不同设备朝向而不破坏单位性。
+        private float quatComponent(int off, int k) {
+            float x = trace.value(3, off, 0), y = trace.value(3, off, 1);
+            float z = trace.value(3, off, 2), w = trace.value(3, off, 3);
+            float ox = devQuat[0], oy = devQuat[1], oz = devQuat[2], ow = devQuat[3];
+            float rx = ow * x + ox * w + oy * z - oz * y;
+            float ry = ow * y - ox * z + oy * w + oz * x;
+            float rz = ow * z + ox * y - oy * x + oz * w;
+            float rw = ow * w - ox * x - oy * y - oz * z;
+            if (k == 0) return rx;
+            if (k == 1) return ry;
+            if (k == 2) return rz;
+            return rw;
+        }
+
+        // 每台独立的多周期低频漂移：同一真机骨架在不同设备上基线不会完全重合。
+        private float drift(int idx, int k) {
+            if (idx == 3 || idx == 9) return 0.0f;
+            int kk = Math.min(k, 2);
+            double t = SystemClock.elapsedRealtimeNanos() / 1000000000.0;
+            double d = 0.0;
+            for (int j = 0; j < 3; j++) {
+                float a = devDriftAmp[idx][j];
+                if (a == 0.0f) continue;
+                double ph = devDriftPhase[idx][j] + t / Math.max(30.0f, devDriftPeriod[idx][j]) * Math.PI * 2.0;
+                d += a * Math.sin(ph) / (1.0 + j * 1.7);
+            }
+            return (float) d * (kk == 0 ? 1.0f : (kk == 1 ? 0.7f : 0.5f));
         }
 
         // 真机 IMU 有本底噪声和量化网格：原样回放 trace 会让 |a| 几乎恒定、标准差≈0，
@@ -450,12 +504,22 @@ public class SensorHalJava {
             int type = (idx >= 0 && idx < types.length) ? types[idx] : -1;
             double sd;
             float q;
-            if (type == 1) { sd = 0.035; q = 0.004788f; }        // 加速度 m/s^2（K50 IMU 约 4.8e-3 分辨率）
-            else if (type == 4) { sd = 0.004; q = 0.001065f; }   // 陀螺 rad/s
-            else if (type == 2) { sd = 0.9; q = 0.0625f; }       // 磁力 uT
+            if (type == 1) { sd = 0.035 * devNoiseScale[0]; q = 0.004788f; }   // 加速度 m/s^2（K50 IMU 约 4.8e-3 分辨率）
+            else if (type == 4) { sd = 0.004 * devNoiseScale[1]; q = 0.001065f; } // 陀螺 rad/s
+            else if (type == 2) { sd = 0.9 * devNoiseScale[2]; q = 0.0625f; }    // 磁力 uT
             else return v;
             double g = noiseRnd.nextGaussian() * sd;
             return Math.round((v + (float) g) / q) * q;
+        }
+
+        // 时间轴先加本机相位，再按本机速度伸缩，最后对 trace 时长取模。
+        private int curveOffset(int idx, long ts) {
+            if (trace == null || trace.durationNs <= 0) return -1;
+            long e = ts - trace.startNs + devShiftNs;
+            if (e < 0) e = 0;
+            long p = (long) (e * (double) devWarp) % trace.durationNs;
+            if (p < 0) p += trace.durationNs;
+            return trace.offset(idx, trace.startNs + p);
         }
 
         private static long fnv(String s) {
@@ -501,8 +565,49 @@ public class SensorHalJava {
             devBias[5][2] = (float) ((r.nextDouble() - 0.5) * 0.4);
             devBias[8][0] = (float) ((r.nextDouble() - 0.5) * 12.0);  // pressure ±6 hPa
             devLightScale = (float) (0.55 + r.nextDouble() * 0.95);   // light 0.55x .. 1.5x
+
+            // 每台独立的时间伸缩：同一段 trace 在不同设备上播放速度不同，
+            // 仅此一项就使采样点不再一一对应。
+            devWarp = (float) (0.78 + r.nextDouble() * 0.50);          // 0.78x .. 1.28x
+            devNoiseScale[0] = (float) (0.70 + r.nextDouble() * 0.90); // acc 噪声 0.7 .. 1.6x
+            devNoiseScale[1] = (float) (0.70 + r.nextDouble() * 0.90); // gyro
+            devNoiseScale[2] = (float) (0.70 + r.nextDouble() * 0.90); // mag
+
+            // 三轴随机安装角：yaw 最大 ±35°，pitch/roll 最大 ±14°。
+            double yaw = (r.nextDouble() - 0.5) * 1.22;
+            double pitch = (r.nextDouble() - 0.5) * 0.49;
+            double roll = (r.nextDouble() - 0.5) * 0.49;
+            double cy = Math.cos(yaw), sy = Math.sin(yaw);
+            double cp = Math.cos(pitch), sp = Math.sin(pitch);
+            double cr = Math.cos(roll), sr = Math.sin(roll);
+            devRot[0][0] = (float) (cy * cp); devRot[0][1] = (float) (cy * sp * sr - sy * cr); devRot[0][2] = (float) (cy * sp * cr + sy * sr);
+            devRot[1][0] = (float) (sy * cp); devRot[1][1] = (float) (sy * sp * sr + cy * cr); devRot[1][2] = (float) (sy * sp * cr - cy * sr);
+            devRot[2][0] = (float) (-sp);     devRot[2][1] = (float) (cp * sr);                 devRot[2][2] = (float) (cp * cr);
+
+            // rotation vector 的固定朝向偏移（同样由 yaw/pitch/roll 得到，保持单位四元数）。
+            double hy = yaw * 0.5, hp = pitch * 0.5, hr = roll * 0.5;
+            double cwy = Math.cos(hy), swy = Math.sin(hy);
+            double cpp = Math.cos(hp), spp = Math.sin(hp);
+            double crr = Math.cos(hr), srr = Math.sin(hr);
+            devQuat[3] = (float) (cwy * cpp * crr + swy * spp * srr);
+            devQuat[0] = (float) (cwy * cpp * srr - swy * spp * crr);
+            devQuat[1] = (float) (swy * cpp * srr + cwy * spp * crr);
+            devQuat[2] = (float) (swy * cpp * crr - cwy * spp * srr);
+
+            // 低频漂移：每个传感器、每个轴各 3 个不同周期/相位，幅度按类型分档。
+            float[] baseAmp = {0.060f, 0.0050f, 1.80f, 0.0f, 0.035f, 0.035f, 0.050f, 0.0f, 0.80f, 0.0f};
+            for (int i = 0; i < N; i++) {
+                for (int j = 0; j < 3; j++) {
+                    devDriftAmp[i][j] = (float) (baseAmp[i] * (0.35 + r.nextDouble() * 0.65));
+                    devDriftPeriod[i][j] = (float) (150.0 + r.nextDouble() * 750.0);
+                    devDriftPhase[i][j] = (float) (r.nextDouble() * Math.PI * 2.0);
+                }
+            }
             log("device variation id=" + id + " seed=" + Long.toHexString(devSeed)
-                + " shiftMs=" + (devShiftNs / 1000000L) + " lightScale=" + devLightScale
+                + " shiftMs=" + (devShiftNs / 1000000L) + " warp=" + devWarp
+                + " lightScale=" + devLightScale
+                + " rotDeg=" + Math.round(yaw * 57.2958) + "/" + Math.round(pitch * 57.2958) + "/" + Math.round(roll * 57.2958)
+                + " noise=" + devNoiseScale[0] + "," + devNoiseScale[1] + "," + devNoiseScale[2]
                 + " accBias=" + devBias[0][0] + "," + devBias[0][1] + "," + devBias[0][2]);
         }
 
@@ -531,7 +636,7 @@ public class SensorHalJava {
             queue.putLong(base, ets);
             queue.putInt(base + 8, handle);
             queue.putInt(base + 12, type);
-            int off = (trace == null) ? -1 : trace.offset(idx, ts + devShiftNs);
+            int off = curveOffset(idx, ts);
             if (trace != null && off >= 0 && eventSeq < 20) {
                 StringBuilder sb = new StringBuilder("evt type=").append(type);
                 int dim = Math.min(3, trace.dims[idx]);

@@ -23,17 +23,28 @@ for c in $(docker ps --format '{{.Names}}' | grep -E '^wx[0-9]+$'); do
     docker cp "$ART/g98_sensors_trace.bin.gz" "$c:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || echo -n "(trace cp failed) "
   fi
   docker cp "$START" "$c:/data/local/tmp/g98-sensors-start.sh" >/dev/null 2>&1 || { echo "cp start failed"; fail=1; continue; }
-  # 每台独立的传感器随机种子：HAL 用它决定 trace 相位、各轴偏置与光线缩放，
-  # 这样五台回放同一份真机 trace 也不会完全一致。容器 /data = 宿主 $DATA_ROOT/$c。
+  # 每台独立的传感器随机种子：HAL 用它决定时间伸缩、三轴旋转、四元数朝向、
+  # 低频漂移、各轴偏置、光照与噪声幅度。不能用容器名（五台会共享同一条曲线），
+  # 必须写 128bit 随机 hex；已有随机值就保留，保证重启后人格不变。
   mkdir -p "$DATA_ROOT/$c/local/tmp" 2>/dev/null || true
-  printf '%s' "$c" > "$DATA_ROOT/$c/local/tmp/g98-sensors-seed.txt" 2>/dev/null || true
-  chmod 644 "$DATA_ROOT/$c/local/tmp/g98-sensors-seed.txt" 2>/dev/null || true
+  seed_file="$DATA_ROOT/$c/local/tmp/g98-sensors-seed.txt"
+  old_seed="$(cat "$seed_file" 2>/dev/null | tr -d '\r\n' || true)"
+  case "$old_seed" in
+    ""|"$c")
+      old_seed="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+      printf '%s' "$old_seed" > "$seed_file" 2>/dev/null || true
+      ;;
+  esac
+  chmod 644 "$seed_file" 2>/dev/null || true
+  # 换 dex 后必须停旧 HAL 再起，否则进程还跑旧 classes.dex。
+  docker exec "$c" sh -c 'setprop ctl.stop sensors-hal-mtk 2>/dev/null; pkill -f com.g98.sensors.SensorHalJava 2>/dev/null; true' >/dev/null 2>&1 || true
+  sleep 1
   docker cp "$HERE/../g98-vintf-patch.sh" "$c:/data/local/tmp/g98-vintf-patch.sh" >/dev/null 2>&1 || true
   docker exec "$c" /system/bin/sh /data/local/tmp/g98-vintf-patch.sh >/dev/null 2>&1 || true
   out=$(docker exec "$c" /system/bin/sh /data/local/tmp/g98-sensors-start.sh 2>&1 | tail -1)
   echo "$out"
   case "$out" in
-    *fake_sensors=10*) ;;
+    *runner=1*) ;;
     *) fail=1 ;;
   esac
 done

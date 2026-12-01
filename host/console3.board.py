@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import http.client
 import math
+import random
 import signal
 import socket
 import ssl
@@ -4305,7 +4306,45 @@ def get_gnss_manual(name):
     return info
 
 
-def set_gnss_location(name, lat, lon, alt, manual=False, source="auto"):
+_GEO_PERSONA = {}
+_GEO_LOCK = threading.Lock()
+
+
+def geo_persona(name):
+    """每容器独立、持久（由名字确定性派生）的定位人格：几十米偏移 + 缓慢漂移。
+    真实手机同城不同机位本来就不会共用同一坐标；手动定位不经过此函数，保持精确。"""
+    with _GEO_LOCK:
+        p = _GEO_PERSONA.get(name)
+        if p is not None:
+            return p
+        h = hashlib.sha256(("g98-geo-v2|" + str(name)).encode("utf-8")).digest()
+        rnd = random.Random(int.from_bytes(h[:8], "big"))
+        p = {
+            "lat_off": (rnd.random() - 0.5) * 0.0016,   # ±0.0008° ≈ ±89m
+            "lon_off": (rnd.random() - 0.5) * 0.0016,
+            "alt_off": (rnd.random() - 0.5) * 10.0,
+            "lat_amp": 0.000015 + rnd.random() * 0.000035,
+            "lon_amp": 0.000015 + rnd.random() * 0.000035,
+            "lat_period": 240.0 + rnd.random() * 900.0,
+            "lon_period": 240.0 + rnd.random() * 900.0,
+            "lat_phase": rnd.random() * math.pi * 2,
+            "lon_phase": rnd.random() * math.pi * 2,
+        }
+        _GEO_PERSONA[name] = p
+        return p
+
+
+def apply_geo_persona(name, lat, lon, alt):
+    p = geo_persona(name)
+    t = time.time()
+    return (lat + p["lat_off"] + p["lat_amp"] * math.sin(t / p["lat_period"] * math.pi * 2 + p["lat_phase"]),
+            lon + p["lon_off"] + p["lon_amp"] * math.sin(t / p["lon_period"] * math.pi * 2 + p["lon_phase"]),
+            alt + p["alt_off"])
+
+
+def set_gnss_location(name, lat, lon, alt, manual=False, source="auto", jitter=False):
+    if jitter:
+        lat, lon, alt = apply_geo_persona(name, lat, lon, alt)
     payload = "%.7f,%.7f,%.2f" % (lat, lon, alt)
     rc, out, err = dexec(name, ["sh", "-c", "printf '%s\\n' '" + payload + "' > /data/local/tmp/g98_gnss.txt"], timeout=10)
     if rc == 0:
@@ -7274,10 +7313,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": g.get("error") or "网络定位失败",
                                    "ip": g.get("ip"), "iface": g.get("iface")})
             lat, lon = g["lat"], g["lon"]
-            rc, msg, payload = set_gnss_location(name, lat, lon, 0.0, manual=False, source="board")
+            rc, msg, payload = set_gnss_location(name, lat, lon, 0.0, manual=False, source="board", jitter=True)
+            try:
+                alat, alon, aalt = [float(x) for x in payload.split(",")[:3]]
+            except (ValueError, IndexError):
+                alat, alon, aalt = lat, lon, 0.0
             _alog("location-self %s %s rc=%s city=%s ip=%s iface=%s" % (
                 name, payload, rc, g.get("city"), g.get("ip"), g.get("iface")))
-            return self._json({"ok": rc == 0, "lat": lat, "lon": lon, "alt": 0.0,
+            return self._json({"ok": rc == 0, "lat": alat, "lon": alon, "alt": aalt,
+                               "base_lat": lat, "base_lon": lon,
                                "city": g.get("city"), "region": g.get("region"),
                                "ip": g.get("ip"), "iface": g.get("iface"),
                                "error": None if rc == 0 else (msg or "写入失败")})

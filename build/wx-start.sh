@@ -3,7 +3,7 @@ set -euo pipefail
 N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
-IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v11}
+IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v14}
 # Application-facing product profile only. Keep the existing base image, display
 # settings and mt6983 HAL ABI selector unchanged for both profiles.
 PROFILE=${G98_DEVICE_PROFILE:-matisse}
@@ -12,19 +12,19 @@ MANUFACTURER=Xiaomi
 case "$PROFILE" in
   fuxi)
     MODEL=2211133C; DEVICE=fuxi; NAME=fuxi; FLAVOR=fuxi-user
-    BRAND=Xiaomi
+    BRAND=Xiaomi; DEVICE_LABEL="Xiaomi 12"
     FP=Xiaomi/fuxi/fuxi:13/TKQ1.221114.001/V14.0.9.0.TMCCNXM:user/release-keys
     ;;
   matisse)
     # 红米 K50 Pro：Dimensity 9000 = MT6983，与 androidboot.hardware=mt6983 同源，
     # 内核/GPU/相机参数才对得上；用 K50（rubens, Dimensity 8100）会出现 SoC 与 HAL 矛盾。
     MODEL=22011211C; DEVICE=matisse; NAME=matisse; FLAVOR=matisse-user
-    BRAND=Redmi
+    BRAND=Redmi; DEVICE_LABEL="Redmi K50 Pro"
     FP=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys
     ;;
   k50)
     MODEL=22041211AC; DEVICE=rubens; NAME=rubens; FLAVOR=rubens-user
-    BRAND=Redmi
+    BRAND=Redmi; DEVICE_LABEL="Redmi K50"
     # The supplied dump identifies mihal, while the requested device profile is
     # rubens. Never invent a fingerprint or mix fragments from different dumps.
     FP=${G98_K50_FINGERPRINT:-}
@@ -42,6 +42,7 @@ case "$PROFILE" in
     exit 1
     ;;
 esac
+DEVICE_LABEL=${DEVICE_LABEL:-$MODEL}
 read -r S M P A < <(awk -v c="$C" '$1==c {print $2, $3, $4, $5}' "$CONF")
 [ -n "${S:-}" ] && [ -n "${A:-}" ] || { echo "no identity for $C" >&2; exit 1; }
 create() {
@@ -127,17 +128,28 @@ ensure_sensors() {
   local A=/root/artifacts
   local DR="${G98_DATA_ROOT:-/srv/redroid}/$C"
   [ -f "$A/g98-sensors.dex" ] || return 0
-  # 每台一个随机种子文件：HAL 读它决定 trace 相位偏移、各轴偏置与光线缩放，
-  # 避免五台回放同一份真机 trace 完全一致。缺文件时 HAL 会退回序列号/固定值。
+  # 每台一个 128bit 随机种子文件：HAL 读它决定时间伸缩、三轴旋转、四元数朝向、
+  # 低频漂移、各轴偏置、光照与噪声幅度。旧值若是容器名则升级为随机 hex；
+  # 已存在随机值就保留，保证重启后人格不变。
   mkdir -p "$DR/local/tmp" 2>/dev/null || true
-  [ -s "$DR/local/tmp/g98-sensors-seed.txt" ] || printf '%s' "$C" > "$DR/local/tmp/g98-sensors-seed.txt" 2>/dev/null || true
+  local seed_file="$DR/local/tmp/g98-sensors-seed.txt" old_seed=""
+  old_seed="$(cat "$seed_file" 2>/dev/null | tr -d '\r\n' || true)"
+  case "$old_seed" in
+    ""|"$C")
+      old_seed="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+      printf '%s' "$old_seed" > "$seed_file" 2>/dev/null || true
+      ;;
+  esac
+  chmod 644 "$seed_file" 2>/dev/null || true
   if docker exec "$C" test -f /vendor/etc/g98-sensors.dex 2>/dev/null; then
-    # 已装过的实例也刷新 init rc / 启动器（rc 里是 "on boot start" + boot_completed
-    # 幂等兜底：只用 boot_completed 会与 system_server 启动时同步等 ISensors 互相死锁）。
+    # 已装过的实例也要刷新 dex：新版本改了人格算法，不覆盖磁盘还是旧 classes.dex。
+    docker cp "$A/g98-sensors.dex" "$C:/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || true
+    [ -f "$A/g98_sensors_trace.bin.gz" ] && docker cp "$A/g98_sensors_trace.bin.gz" "$C:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
     docker cp "$A/g98-sensors.rc" "$C:/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
     docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
     docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
-    docker exec "$C" chmod 644 /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
+    docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
+    docker exec "$C" sh -c 'setprop ctl.stop sensors-hal-mtk 2>/dev/null; sleep 0.4; setprop ctl.start sensors-hal-mtk 2>/dev/null' >/dev/null 2>&1 || true
     return 0
   fi
   docker cp "$A/g98-sensors.dex" "$C:/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || return 0
@@ -453,8 +465,16 @@ sanitize_container() {
   fi
   docker exec "$C" sh -c 'if [ -f /vendor/bin/post-fs-data.vm.sh ] && ! grep -q "G98 early battery seed" /vendor/bin/post-fs-data.vm.sh 2>/dev/null; then printf "\n# G98 early battery seed: healthd starts during boot and would otherwise see No battery devices found, then system_server shuts down with shutdown,battery.\nif [ -d /system/etc/g98/fake_power_supply/battery ]; then\n  mount --bind /system/etc/g98/fake_power_supply /sys/class/power_supply 2>/dev/null\nfi\n" >> /vendor/bin/post-fs-data.vm.sh; fi' 2>/dev/null || true
 
-  docker exec "$C" hostname "$C" 2>/dev/null || true
-  docker exec "$C" setprop net.hostname "$C" 2>/dev/null || true
+  # 主机名不能用容器名（wx1/wx2 一眼露馅）。每台持久随机 android-<8hex>。
+  HN="$(docker exec "$C" sh -c 'cat /data/local/tmp/.sysmeta/hostname 2>/dev/null' 2>/dev/null | tr -d '\r\n' || true)"
+  case "$HN" in
+    ""|"$C"|localhost)
+      HN="android-$(docker exec "$C" sh -c 'od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d " \n"' 2>/dev/null)"
+      docker exec "$C" sh -c "mkdir -p /data/local/tmp/.sysmeta; printf '%s' '$HN' > /data/local/tmp/.sysmeta/hostname" >/dev/null 2>&1 || true
+      ;;
+  esac
+  docker exec "$C" hostname "$HN" 2>/dev/null || true
+  docker exec "$C" setprop net.hostname "$HN" 2>/dev/null || true
   docker exec "$C" sh -c '
     setprop ro.hardware.keystore keymaster-4.1 2>/dev/null || true
     setprop ro.boot.keymint keymint 2>/dev/null || true
@@ -521,8 +541,8 @@ docker exec "$C" settings delete global global_http_proxy_host 2>/dev/null || tr
 docker exec "$C" settings delete global global_http_proxy_port 2>/dev/null || true
 docker exec "$C" settings delete global global_http_proxy_exclusion_list 2>/dev/null || true
 docker exec "$C" settings put secure android_id "$A" 2>/dev/null || true
-docker exec "$C" settings put global device_name "WX$N" 2>/dev/null || true
-docker exec "$C" settings put secure bluetooth_name "WX$N" 2>/dev/null || true
+docker exec "$C" settings put global device_name "$DEVICE_LABEL" 2>/dev/null || true
+docker exec "$C" settings put secure bluetooth_name "$DEVICE_LABEL" 2>/dev/null || true
 docker exec "$C" settings put global adb_enabled 0 2>/dev/null || true
 docker exec "$C" am force-stop com.android.camera2 >/dev/null 2>&1 || true
 ensure_adbkeyboard
