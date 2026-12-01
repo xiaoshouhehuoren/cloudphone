@@ -443,6 +443,16 @@ sanitize_container() {
     true
   ' || true
 
+  # 早期电池种子：post-fs-data 阶段（healthd 启动前）把静态电池节点 bind 到
+  # /sys/class/power_supply。这样即使容器被直接 docker restart（不经过本脚本），
+  # healthd 也不会报 No battery devices found，避免 boot_completed 后
+  # system_server 触发 sys.powerctl=shutdown,battery。
+  docker exec "$C" mkdir -p /system/etc/g98 2>/dev/null || true
+  if [ -d /root/artifacts/fake_power_supply/battery ] && ! docker exec "$C" test -d /system/etc/g98/fake_power_supply/battery 2>/dev/null; then
+    docker cp /root/artifacts/fake_power_supply "$C:/system/etc/g98/fake_power_supply" >/dev/null 2>&1 || true
+  fi
+  docker exec "$C" sh -c 'if [ -f /vendor/bin/post-fs-data.vm.sh ] && ! grep -q "G98 early battery seed" /vendor/bin/post-fs-data.vm.sh 2>/dev/null; then printf "\n# G98 early battery seed: healthd starts during boot and would otherwise see No battery devices found, then system_server shuts down with shutdown,battery.\nif [ -d /system/etc/g98/fake_power_supply/battery ]; then\n  mount --bind /system/etc/g98/fake_power_supply /sys/class/power_supply 2>/dev/null\nfi\n" >> /vendor/bin/post-fs-data.vm.sh; fi' 2>/dev/null || true
+
   docker exec "$C" hostname "$C" 2>/dev/null || true
   docker exec "$C" setprop net.hostname "$C" 2>/dev/null || true
   docker exec "$C" sh -c '
