@@ -56,8 +56,9 @@ RETRY_MIN = float(os.environ.get("G98_CAMD_RETRY_MIN", "2"))
 RETRY_MAX = float(os.environ.get("G98_CAMD_RETRY_MAX", "15"))
 IDLE_FPS = int(os.environ.get("G98_CAMD_IDLE_FPS", "5"))
 # pipe 流队列空时多久才重发最后一帧（秒）：只为保活 v4l2loopback 节点，不是补帧；
-# 正常 25~30fps 的源 0.2s 内必有新帧。
-PIPE_KEEPALIVE = float(os.environ.get("G98_CAMD_KEEPALIVE", "0.2"))
+# 0.10s 确保短暂卡顿时仍有 >=10fps 保活，避免 Android CameraService 超时。
+PIPE_KEEPALIVE = float(os.environ.get("G98_CAMD_KEEPALIVE", "0.10"))
+PUB_DIR = os.environ.get("G98_CAMD_PUB_DIR", "/run/cam_ts")
 # 静态帧（idle/image）重复写的节拍。30fps 时 10 个 1280x960 节点要写约 550MB/s，
 # camd 自身 ~30% CPU、每台 provider ~17%；静态画面降频不影响观感，
 # 但低于 ~10fps 容易让 HAL 的 capture request 排队超过 5s(看门狗)，默认 12。
@@ -901,8 +902,15 @@ class NodeRouter:
         self.cam_rtt = 0.0           # 手机↔板子 RTT（秒，由 console3 回传）
         self.cam_slice = 0.10        # 手机 MediaRecorder 分片间隔（秒）
         self.write_log = collections.deque(maxlen=240)   # (boot, frame_id, ms)
-        self.pub_path = "/dev/shm/g98-camd-%s.bin" % os.path.basename(node)
+        os.makedirs(PUB_DIR, exist_ok=True)
+        try:
+            os.chmod(PUB_DIR, 0o755)
+        except OSError:
+            pass
+        self.pub_path = os.path.join(PUB_DIR, "%s.bin" % os.path.basename(node))
+        self.pub_legacy_path = "/dev/shm/g98-camd-%s.bin" % os.path.basename(node)
         self.pub_error = False
+        self.last_pub_cap_ns = 0
         self.slices = 0              # 收到的推流分片数（累计）
         self.write_cost_ema = 0.0    # 单帧写入内核耗时 EMA（秒）
         self.slice_bytes = 0         # 收到的推流字节数（累计）
@@ -948,22 +956,32 @@ class NodeRouter:
         return self.cam_rtt * 0.5 + self.cam_slice * 0.5 + self.dec_lat_ema
 
     def _publish_frame(self, write_boot, cap_est, frame_id):
-        """把「最近写入帧的采集时刻」发布到 /dev/shm，供 Camera HAL 给
+        """把「最近写入帧的采集时刻」发布到中性 tmpfs 目录（/run/cam_ts/<node>.bin，
+        只读 bind 进容器 /data/local/tmp/.cam_ts），供 Camera HAL 给
         ANDROID_SENSOR_TIMESTAMP 打戳（板子 BOOTTIME 时基，与传感器事件同一时钟）。
         布局 36B：magic 'G98C' | ver=2 | frame_id | cap_boot_ns | write_boot_ns | wall_ms"""
         try:
+            write_ns = int(write_boot * 1e9)
+            cap_ns = int((cap_est or write_boot) * 1e9)
+            # 防止 RTT/EMA 波动导致发布时间戳倒退，保证严格单调递增（>=1ms）。
+            if cap_ns > write_ns:
+                cap_ns = write_ns
+            if self.last_pub_cap_ns > 0 and cap_ns <= self.last_pub_cap_ns:
+                cap_ns = self.last_pub_cap_ns + 1000000
+            self.last_pub_cap_ns = cap_ns
             blob = struct.pack("<4sIIqqq",
                                b"G98C", 2, frame_id if frame_id >= 0 else 0,
-                               int((cap_est or write_boot) * 1e9),
-                               int(write_boot * 1e9),
+                               cap_ns,
+                               write_ns,
                                int(time.time() * 1000))
-            tmp = self.pub_path + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
-            try:
-                os.write(fd, blob)
-            finally:
-                os.close(fd)
-            os.replace(tmp, self.pub_path)
+            for dst in (self.pub_path, self.pub_legacy_path):
+                tmp = dst + ".tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                try:
+                    os.write(fd, blob)
+                finally:
+                    os.close(fd)
+                os.replace(tmp, dst)
         except Exception as exc:  # noqa: BLE001
             if not self.pub_error:
                 self.pub_error = True
@@ -1083,12 +1101,10 @@ class NodeRouter:
                 else:
                     frame = static or self.frame
                     frame_id = self.frame_id
-            # 源静默（推流断了/手机没推）时写线程仍旧按 30fps 重发最后一帧：
-            # 节点上永远有“新”buffer，HAL 的 capture request 不会 5s 超时，
-            # 微信这类 API1 客户端也就不会把会话判死。完全没有帧时补黑帧。
+            # 源静默判定只看 last_ts 与当前时间，不能依赖本拍是否有可写 frame；
+            # 否则 pipe 停推后每 0.1~0.2s 保活间隙 frame=None 会反复触发 silent/resumed 刷屏。
             now = time.time()
-            silent = (static is None and frame is not None and last_ts > 0
-                      and now - last_ts > HOLD_AFTER)
+            silent = (static is None and last_ts > 0 and now - last_ts > HOLD_AFTER)
             if silent and not holding:
                 with self.lock:
                     self.holding = True

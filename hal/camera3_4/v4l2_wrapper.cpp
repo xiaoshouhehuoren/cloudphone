@@ -709,9 +709,20 @@ int V4L2Wrapper::EnqueueRequest(
 int64_t V4L2Wrapper::FrameCaptureTimestamp(const timeval& buffer_ts) {
   const char* base = strrchr(device_path_.c_str(), '/');
   base = base ? base + 1 : device_path_.c_str();
+  // Prefer the neutral container-visible path (/data/local/tmp/.cam_ts/<node>.bin)
+  // before legacy /dev/shm so camera containers do not need --ipc=host or g98-named
+  // files under /dev/shm.
+  const char* kCandidates[] = {
+      "/data/local/tmp/.cam_ts/%s.bin",
+      "/dev/shm/g98-camd-%s.bin",
+  };
+  int fd = -1;
   char path[128];
-  snprintf(path, sizeof(path), "/dev/shm/g98-camd-%s.bin", base);
-  int fd = TEMP_FAILURE_RETRY(open(path, O_RDONLY | O_CLOEXEC));
+  for (const char* fmt : kCandidates) {
+    snprintf(path, sizeof(path), fmt, base);
+    fd = TEMP_FAILURE_RETRY(open(path, O_RDONLY | O_CLOEXEC));
+    if (fd >= 0) break;
+  }
   if (fd >= 0) {
     struct __attribute__((packed)) PublishedFrame {
       char magic[4];

@@ -22,7 +22,7 @@ import time
 import urllib.request
 
 CAMD = "http://127.0.0.1:8100"
-SHM = "/dev/shm/g98-camd-%s.bin"
+PUB_PATHS = ("/run/cam_ts/%s.bin", "/dev/shm/g98-camd-%s.bin")
 
 
 def http_json(path, payload=None, timeout=10):
@@ -34,10 +34,15 @@ def http_json(path, payload=None, timeout=10):
 
 
 def read_pub(node):
-    path = SHM % os.path.basename(node)
-    try:
-        blob = open(path, "rb").read()
-    except OSError:
+    base = os.path.basename(node)
+    blob = None
+    for pat in PUB_PATHS:
+        try:
+            blob = open(pat % base, "rb").read()
+            break
+        except OSError:
+            continue
+    if blob is None:
         return None
     if len(blob) < 36:
         return None
@@ -168,7 +173,7 @@ def main():
     # 发布块是「写临时文件 + rename」的原子写，收尾前要等最后一个写周期结束，
     # 否则会把正在进行的 .tmp 误判成残留。
     time.sleep(0.5)
-    leftover = [f for f in glob.glob("/dev/shm/g98-camd-*.tmp")]
+    leftover = [f for f in glob.glob("/run/cam_ts/*.tmp") + glob.glob("/dev/shm/g98-camd-*.tmp")]
     check("no_tmp_leftover", not leftover, "tmp=%d" % len(leftover))
     if fails:
         print("RESULT FAIL (%d)" % len(fails))

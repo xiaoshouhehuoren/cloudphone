@@ -664,10 +664,10 @@ function pickRecorderMime(){
 async function gum(lens){
   const fm = lens === 'front' ? 'user' : 'environment';
   const tries = [
-    // 直接要 1280x960：容器侧固定按 1280x960 覆盖裁剪，低于它的画面会被上采样一次，
-    // 等于白白多一道插值（微信最后还只录 640x480）。
-    {video:{facingMode:{exact:fm}, width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30}}, audio:false},
-    {video:{facingMode:{ideal:fm}, width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30}}, audio:false},
+    // 回归 11-29 实测过审稳态分辨率/帧率（960x720@25）：微信人脸实际只录 640x480，
+    // 1280x960@30 + 2.5Mbps 在移动公网上极易积压并触发断流降级 JPEG。
+    {video:{facingMode:{exact:fm}, width:{ideal:960}, height:{ideal:720}, frameRate:{ideal:25}}, audio:false},
+    {video:{facingMode:{ideal:fm}, width:{ideal:960}, height:{ideal:720}, frameRate:{ideal:25}}, audio:false},
     {video:true, audio:false}
   ];
   let lastErr = null;
@@ -679,9 +679,8 @@ async function gum(lens){
 }
 // 分片间隔与 RTT 决定相机帧时间戳要回推多少：camd 用 write_boot - (RTT/2 + 分片/2 + 解码)
 // 反推采集时刻，HAL 再把它写成 ANDROID_SENSOR_TIMESTAMP。
-// 分片间隔与帧间隔对齐（25fps ≈ 40ms）：分片比帧短会把一帧拆成两半，
-// 分片比帧长则一个分片里挤 2~3 帧，解码后成簇到帧、画面一顿一顿。
-const CAM_SLICE_MS = 40;
+// 60ms 分片在 25fps 下每片 1~2 帧，兼顾低延迟与封装开销（40ms 过碎易卡在公网 WSS）。
+const CAM_SLICE_MS = 60;
 let netRttMs = 0, camDelayMs = 0;
 function sendCamClock(ws){
   if(!ws || ws.readyState !== 1) return;
@@ -805,8 +804,8 @@ function startJpegOverWs(ws){
           camLastChunkAt = Date.now();
         }
       }).catch(() => {}).finally(() => { camBusy = false; });
-    }, 'image/jpeg', 0.65);
-  }, 110);
+    }, 'image/jpeg', 0.72);
+  }, 50);
   startCamKeepaliveAndWatch();
 }
 function connectCamWs(lens, node, rot, picked, silent){
@@ -841,16 +840,29 @@ function connectCamWs(lens, node, rot, picked, silent){
         camLastDec = 0;
         if(picked){
           try{
-            // 2.5Mbps 给 1280x960@30 留足余量：码率不足时编码器会先丢细节，
-            // 微信解码后的画面就糊成一团，人脸核验会误判。
-            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:2500000});
+            // 1.4Mbps 匹配 960x720@25（接近 11-29 过审的 1.2Mbps，保留足够人脸清晰度且不压爆公网 WSS）。
+            const rec = new MediaRecorder(camStream, {mimeType:picked.mime, videoBitsPerSecond:1400000});
             camRec = rec;
             camMode = picked.tag;
             markLens();
+            // 严禁静默丢弃 MediaRecorder 分片或并发乱序发送：Matroska/H264 是连续字节流，
+            // 丢掉或乱序任何分片都会导致 ffmpeg 解码崩坏（EBML/CABAC 错）并被迫降级 JPEG。
+            // 若缓冲严重拥堵（>2.5MB），走干净重连重启新流，而不是破坏当前流。
+            let sendChain = Promise.resolve();
+            let congestHits = 0;
             rec.ondataavailable = (e) => {
               if(!e.data || !e.data.size || !camOpen || camWs !== ws || ws.readyState !== 1) return;
-              if(ws.bufferedAmount > 1024 * 1024) return;
-              e.data.arrayBuffer().then(ab => {
+              if(ws.bufferedAmount > 2560 * 1024){
+                congestHits++;
+                if(congestHits >= 4){
+                  toast('网络拥堵，重连推流', 2000);
+                  scheduleCamRecover('ws_congested', false);
+                }
+                return;
+              }
+              congestHits = 0;
+              const blob = e.data;
+              sendChain = sendChain.then(() => blob.arrayBuffer()).then(ab => {
                 if(camOpen && camWs === ws && ws.readyState === 1){
                   ws.send(ab);
                   camPushed++;

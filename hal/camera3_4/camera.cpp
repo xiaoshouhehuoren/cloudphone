@@ -163,6 +163,7 @@ int Camera::initialize(const camera3_callback_ops_t *callback_ops)
     mPendingResults.clear();
     mNextResultFrame = 0;
     mResultOrderInitialized = false;
+    mLastSensorTimestamp = 0;
     // per-device specific initialization
     res = initDevice();
     if (res != 0) {
@@ -211,6 +212,7 @@ int Camera::configureStreams(camera3_stream_configuration_t *stream_config)
         mPendingResults.clear();
         mNextResultFrame = 0;
         mResultOrderInitialized = false;
+        mLastSensorTimestamp = 0;
     } else if (res != -EINVAL) {
         // Fatal error, the old configuration is invalid.
         mInFlightTracker->ClearStreamConfiguration();
@@ -500,8 +502,11 @@ void Camera::flushResultsLocked()
             // so clamp them to stay strictly increasing across frames.
             int64_t timestamp = pending.timestamp;
             if (timestamp > 0) {
+                // Keep timestamps strictly increasing with at least 1ms spacing
+                // (1,000,000 ns) so downstream microsecond consumers like
+                // MPEG4Writer never see a zero-delta timestamp on clamped frames.
                 if (timestamp <= mLastSensorTimestamp) {
-                    timestamp = mLastSensorTimestamp + 1;
+                    timestamp = mLastSensorTimestamp + 1000000LL;
                 }
                 mLastSensorTimestamp = timestamp;
                 pending.request->settings.update(
@@ -611,9 +616,10 @@ void Camera::sendResult(std::shared_ptr<CaptureRequest> request) {
     request->RestoreFrameworkOutputHandles();
     // Fill in the result struct
     // (it only needs to live until the end of the framework callback).
+    const camera_metadata_t* locked_settings = request->settings.getAndLock();
     camera3_capture_result_t result {
         request->frame_number,
-        request->settings.getAndLock(),
+        locked_settings,
         static_cast<uint32_t>(request->output_buffers.size()),
         request->output_buffers.data(),
         request->input_buffer.get(),
@@ -624,6 +630,7 @@ void Camera::sendResult(std::shared_ptr<CaptureRequest> request) {
     };
     // Make the framework callback.
     mCallbackOps->process_capture_result(mCallbackOps, &result);
+    request->settings.unlock(locked_settings);
 }
 
 void Camera::dump(int fd)

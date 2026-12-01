@@ -491,8 +491,14 @@ def values_for(state, now):
     return nodes, status, ac, temp_tenths, charge_counter
 
 
-def apply_nodes(name, nodes):
-    lines = []
+def apply_nodes(name, nodes, ac=1):
+    lines = [
+        "mkdir -p /sys/class/power_supply/ac /sys/class/power_supply/usb",
+        "printf 'Mains\\n' > /sys/class/power_supply/ac/type",
+        "printf '%d\\n' > /sys/class/power_supply/ac/online" % (1 if ac else 0),
+        "printf 'USB\\n' > /sys/class/power_supply/usb/type",
+        "printf '0\\n' > /sys/class/power_supply/usb/online",
+    ]
     for key, value in nodes.items():
         lines.append(
             "printf '%%s\\n' %s > /sys/class/power_supply/battery/%s"
@@ -506,7 +512,29 @@ def apply_nodes(name, nodes):
     return True
 
 
-def apply_dumpsys(name, status, ac, level, temp_tenths, charge_counter):
+def sync_battery_service(name, status, ac, level, temp_tenths, charge_counter):
+    # 优先通过 dumpsys battery reset 解除 mock 锁死，让 BatteryService 从真实
+    # IHealth HAL 同步 sysfs 全量字段（含动态 voltage_now），避免电压永久卡在初值。
+    # 仅在 IHealth 尚未识别到电池或 AC 状态不一致时，先重启 health HAL，再回退 set。
+    r = run(
+        ["docker", "exec", name, "sh", "-c",
+         "dumpsys battery reset >/dev/null 2>&1; dumpsys battery | grep -E 'AC powered:|level:|voltage:|status:'"],
+        timeout=15,
+    )
+    ac_str = "AC powered: %s" % ("true" if ac else "false")
+    lvl_str = "level: %d" % level
+    if r.returncode == 0 and lvl_str in (r.stdout or "") and ac_str in (r.stdout or ""):
+        return True
+    run(["docker", "exec", name, "sh", "-c",
+         "setprop ctl.restart vendor.health-default 2>/dev/null; sleep 1; dumpsys battery reset >/dev/null 2>&1"],
+        timeout=15)
+    r2 = run(
+        ["docker", "exec", name, "sh", "-c",
+         "dumpsys battery | grep -E 'AC powered:|level:|voltage:|status:'"],
+        timeout=10,
+    )
+    if r2.returncode == 0 and lvl_str in (r2.stdout or "") and ac_str in (r2.stdout or ""):
+        return True
     cmds = [
         "dumpsys battery set ac %d" % (1 if ac else 0),
         "dumpsys battery set usb 0",
@@ -519,7 +547,7 @@ def apply_dumpsys(name, status, ac, level, temp_tenths, charge_counter):
     ]
     r = run(["docker", "exec", name, "sh", "-c", "; ".join(cmds)], timeout=20)
     if r.returncode != 0:
-        log("container %s dumpsys update failed rc=%s err=%s" % (name, r.returncode, r.stderr.strip()[:200]))
+        log("container %s dumpsys fallback failed rc=%s err=%s" % (name, r.returncode, r.stderr.strip()[:200]))
         return False
     return True
 
@@ -540,14 +568,13 @@ def process_container(name, ctx, now):
     state = advance(name, state, now)
     nodes, status, ac, temp_tenths, charge_counter = values_for(state, now)
     level = int(nodes["capacity"])
-    ok = apply_nodes(name, nodes)
+    ok = apply_nodes(name, nodes, ac=ac)
 
-    # BatteryService test overrides only need updating when visible values
-    # change; reassert at least once a minute (system_server restart / manual
-    # "dumpsys battery reset").
+    # 通过 dumpsys battery reset 让 BatteryService 从 IHealth 重读最新 sysfs（含 voltage_now），
+    # 避免 dumpsys battery set 把电压永久冻结在启动初值。
     dumpsys_sig = (status, ac, level, temp_tenths // 5)
     if ok and (dumpsys_sig != ctx.get("dumpsys_sig") or now - ctx.get("dumpsys_at", 0.0) >= 60.0):
-        if apply_dumpsys(name, status, ac, level, temp_tenths, charge_counter):
+        if sync_battery_service(name, status, ac, level, temp_tenths, charge_counter):
             ctx["dumpsys_sig"] = dumpsys_sig
             ctx["dumpsys_at"] = now
 

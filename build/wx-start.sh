@@ -50,10 +50,11 @@ create() {
   # 数据根实际在 /srv/vmdata（中性名），/srv/redroid 只是它的 bind 别名（见 /etc/fstab）。
   # 容器 /data 用 /srv/vmdata/<name> 作挂载源，App 在 /proc/self/mountinfo 里就不会
   # 看到带 redroid 字样的路径。
-  mkdir -p "${G98_SERVE_ROOT:-/srv/vmdata}/$C"
+  mkdir -p "${G98_SERVE_ROOT:-/srv/vmdata}/$C" /run/cam_ts
+  chmod 755 /run/cam_ts 2>/dev/null || true
   # 内存上限：由 /usr/local/bin/g98-memlimit.sh 按在线容器数动态写 memory.high/max/swap.max；
   # 这里给 docker 一个宽松硬上界（5632M + 2G swap），让动态软限在 2-5 容器间平滑伸缩。
-  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
+  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
     qemu=1 androidboot.hardware=mt6983 \
     androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
@@ -282,22 +283,41 @@ mask_power_supply() {
   fi
   docker exec "$C" /system/bin/sh -c '
     [ -d /sys/class/power_supply ] || exit 0
-    mount --bind /data/local/tmp/fake_power_supply /sys/class/power_supply 2>/dev/null
+    mkdir -p /data/local/tmp/fake_power_supply/ac /data/local/tmp/fake_power_supply/usb
+    [ -f /data/local/tmp/fake_power_supply/ac/type ] || printf "Mains
+" > /data/local/tmp/fake_power_supply/ac/type
+    [ -f /data/local/tmp/fake_power_supply/ac/online ] || printf "1
+" > /data/local/tmp/fake_power_supply/ac/online
+    [ -f /data/local/tmp/fake_power_supply/usb/type ] || printf "USB
+" > /data/local/tmp/fake_power_supply/usb/type
+    [ -f /data/local/tmp/fake_power_supply/usb/online ] || printf "0
+" > /data/local/tmp/fake_power_supply/usb/online
+    # 若 post-fs-data 已经挂载了 /sys/class/power_supply，不要再叠加第二层 bind mount。
+    if ! grep -q " /sys/class/power_supply " /proc/self/mountinfo 2>/dev/null; then
+      mount --bind /data/local/tmp/fake_power_supply /sys/class/power_supply 2>/dev/null
+    else
+      mkdir -p /sys/class/power_supply/ac /sys/class/power_supply/usb
+      [ -f /sys/class/power_supply/ac/type ] || printf "Mains
+" > /sys/class/power_supply/ac/type
+      [ -f /sys/class/power_supply/ac/online ] || printf "1
+" > /sys/class/power_supply/ac/online
+      [ -f /sys/class/power_supply/usb/type ] || printf "USB
+" > /sys/class/power_supply/usb/type
+      [ -f /sys/class/power_supply/usb/online ] || printf "0
+" > /sys/class/power_supply/usb/online
+    fi
     true
   ' >/dev/null 2>&1 || true
 }
 
 ensure_fake_battery() {
-  # health HAL 在容器启动极早期就开始读 /sys/class/power_supply，晚于 5s 的 bind mount
-  # 赶不上它的首次扫描，BatteryService 会一直缓存 -2147483648 全零值。
-  # dumpsys battery set 直接改写 BatteryService 的对外数值（BatteryManager 立即生效），
-  # 与 sysfs 假节点互补：App 读 API 与读 sysfs 都看到一台正常充电中的手机。
-  docker exec "$C" dumpsys battery set present 1 >/dev/null 2>&1 || true
-  docker exec "$C" dumpsys battery set ac 1 >/dev/null 2>&1 || true
-  docker exec "$C" dumpsys battery set status 2 >/dev/null 2>&1 || true
-  docker exec "$C" dumpsys battery set level 87 >/dev/null 2>&1 || true
-  docker exec "$C" dumpsys battery set temp 285 >/dev/null 2>&1 || true
-  docker exec "$C" dumpsys battery set counter 3500000 >/dev/null 2>&1 || true
+  # 重启 health HAL 使其重扫带 ac/usb/battery 的 /sys/class/power_supply，再 reset
+  # 解除任何旧 mock，让 BatteryService 直接同步真实 sysfs（含动态 voltage_now）。
+  docker exec "$C" sh -c '
+    setprop ctl.restart vendor.health-default 2>/dev/null || true
+    sleep 1
+    dumpsys battery reset >/dev/null 2>&1 || true
+  ' >/dev/null 2>&1 || true
   docker exec "$C" settings put global battery_saver_constants "advertise_is_enabled=0" >/dev/null 2>&1 || true
 }
 
@@ -491,11 +511,64 @@ sanitize_container() {
     done
     mount --bind "$M/block" /sys/block 2>/dev/null || true
     printf "1\n" > "$M/selinux/enforce"
-    [ -s "$M/selinux/policy" ] || dd if=/dev/zero of="$M/selinux/policy" bs=1024 count=8 2>/dev/null || true
-    mount --bind "$M/selinux/enforce" /sys/fs/selinux/enforce 2>/dev/null || true
-    mount --bind "$M/selinux/policy" /sys/fs/selinux/policy 2>/dev/null || true
+    if ! grep -q " /sys/fs/selinux/enforce " /proc/self/mountinfo 2>/dev/null; then
+      mount --bind "$M/selinux/enforce" /sys/fs/selinux/enforce 2>/dev/null || true
+    fi
+    # 若旧版曾把 8KB 全零假文件盖在 /sys/fs/selinux/policy 上，卸载它以露出宿主机加载的真实 SELinux 二进制策略（含 f97cff8c 魔数）。
+    if grep -q " /sys/fs/selinux/policy " /proc/self/mountinfo 2>/dev/null; then
+      umount /sys/fs/selinux/policy 2>/dev/null || true
+    fi
+    rm -f "$M/selinux/policy" 2>/dev/null || true
+
+    # 遮蔽设备树 model / compatible，避免暴露 "BDY G98" / "rockchip,rk3588"
+    mkdir -p "$M/dt"
+    printf "Xiaomi Redmi K50 Pro\0" > "$M/dt/model"
+    printf "xiaomi,matisse\0mediatek,mt6983\0" > "$M/dt/compatible"
+    chmod 444 "$M/dt/model" "$M/dt/compatible"
+    if [ -e /sys/firmware/devicetree/base/model ] && ! grep -q " /sys/firmware/devicetree/base/model " /proc/self/mountinfo 2>/dev/null; then
+      mount --bind "$M/dt/model" /sys/firmware/devicetree/base/model 2>/dev/null || true
+    fi
+    if [ -e /sys/firmware/devicetree/base/compatible ] && ! grep -q " /sys/firmware/devicetree/base/compatible " /proc/self/mountinfo 2>/dev/null; then
+      mount --bind "$M/dt/compatible" /sys/firmware/devicetree/base/compatible 2>/dev/null || true
+    fi
+
+    # 清理桌面/Mesa panfrost Vulkan ICD 描述（Android 走 /vendor/lib64/hw/vulkan.mali.so），
+    # 同时清理旧版残留 /system/etc/g98 与意外 core dump。
+    rm -f /vendor/etc/vulkan/icd.d/panfrost_icd.armv8.json 2>/dev/null || true
+    rm -rf /system/etc/g98 2>/dev/null || true
+    rm -f /core.* 2>/dev/null || true
     true
   ' || true
+
+  # 透传宿主机 /run/cam_ts（只读）到容器 /data/local/tmp/.cam_ts，供 Camera HAL 读取 camd 发布的真实采集时间戳。
+  # 新建容器已在 docker run 中挂载；已存在的旧容器通过 open_tree + setns + move_mount 热挂，无需重建容器。
+  mkdir -p /run/cam_ts && chmod 755 /run/cam_ts 2>/dev/null || true
+  if ! docker exec "$C" sh -c 'grep -q " /data/local/tmp/.cam_ts " /proc/self/mountinfo' 2>/dev/null; then
+    local PID
+    PID=$(docker inspect -f '{{.State.Pid}}' "$C" 2>/dev/null || true)
+    if [ -n "$PID" ] && [ "$PID" != "0" ]; then
+      docker exec "$C" sh -c 'mkdir -p /data/local/tmp/.cam_ts && chmod 755 /data/local/tmp/.cam_ts' 2>/dev/null || true
+      python3 - "$PID" <<'PY' >/dev/null 2>&1 || true
+import ctypes, os, sys
+pid = sys.argv[1]
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+tree_fd = libc.syscall(428, -100, b"/run/cam_ts", 1 | 0o2000000)
+if tree_fd < 0:
+    sys.exit(1)
+ns_fd = os.open(f"/proc/{pid}/ns/mnt", os.O_RDONLY)
+try:
+    if libc.setns(ns_fd, 0x00020000) != 0:
+        sys.exit(1)
+    libc.umount2(b"/data/local/tmp/.cam_ts", 2)
+    if libc.syscall(429, tree_fd, b"", -100, b"/data/local/tmp/.cam_ts", 0x4) != 0:
+        sys.exit(1)
+    libc.mount(None, b"/data/local/tmp/.cam_ts", None, 4096 | 32 | 1, None)
+finally:
+    os.close(ns_fd)
+    os.close(tree_fd)
+PY
+    fi
+  fi
 }
 
 if docker inspect "$C" >/dev/null 2>&1; then
