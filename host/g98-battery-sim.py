@@ -240,8 +240,8 @@ def make_persona(seed, profile):
         "voltage_empty_uv": profile["voltage_empty_uv"],
         "voltage_full_uv": profile["voltage_full_uv"],
         "temp_base_discharge_c": round(r.uniform(25.8, 29.4), 2),
-        "temp_charge_offset_c": round(r.uniform(1.2, 3.0), 2),
-        "temp_full_offset_c": round(r.uniform(0.0, 0.8), 2),
+        "temp_charge_offset_c": round(r.uniform(4.8, 6.8), 2),
+        "temp_full_offset_c": round(r.uniform(3.2, 4.6), 2),
         "temp_amp_c": round(r.uniform(0.15, 0.55), 2),
         "temp_period_s": r.randint(420, 900),
         "temp_phase": round(r.uniform(0.0, 2.0 * math.pi), 3),
@@ -446,6 +446,13 @@ def values_for(state, now):
         ac = 0
         current_now = p["discharge_current_ua"]
         base_temp = p["temp_base_discharge_c"]
+
+    # A phone on a charger runs warmer than one on battery.  Keep the
+    # long-term-plugged display above ambient: charging ~31-36C, full ~30-34C.
+    if phase == "charging":
+        base_temp = max(base_temp, 32.0)
+    elif phase == "full":
+        base_temp = max(base_temp, 31.0)
 
     # Per-container temperature curve plus random slow drift.
     temp_c = (
