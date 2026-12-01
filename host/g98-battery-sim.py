@@ -257,6 +257,7 @@ def main():
         % (CONTAINER, INTERVAL, DISCHARGE_PER_MIN, CHARGE_PER_MIN))
     last_level = None
     last_dumpsys_sig = None
+    last_dumpsys_at = 0.0
     while _running:
         now = time.time()
         state = load_state(now)
@@ -274,9 +275,12 @@ def main():
         # sysfs is refreshed every tick; BatteryService test overrides only need
         # to change when the visible level/status/temperature bucket changes.
         dumpsys_sig = (status, ac, level, temp_tenths // 5)
-        if ok and dumpsys_sig != last_dumpsys_sig:
+        # Reassert at least once a minute: Android resets test overrides when
+        # system_server restarts, and a user can run "dumpsys battery reset".
+        if ok and (dumpsys_sig != last_dumpsys_sig or now - last_dumpsys_at >= 60.0):
             if apply_dumpsys(status, ac, level, temp_tenths, charge_counter):
                 last_dumpsys_sig = dumpsys_sig
+                last_dumpsys_at = now
         save_state(state)
 
         if last_level != level:
