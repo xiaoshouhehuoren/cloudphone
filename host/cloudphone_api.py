@@ -185,23 +185,74 @@ def container_info(name):
     return j
 
 
+# 微信登录界面（出现这些 Activity 表示停在登录/注册流程，一定未登录）
+WECHAT_LOGIN_UI_TOKENS = (
+    "LoginPasswordUI", "LoginUI", "LoginSmsUI", "LoginByMobileUI",
+    "LoginSelectAccountUI", "LoginIndepPass", "AccountAuthenticatingUI",
+    "RegByMobile", "RegSetInfoUI", "RegByMobileSetPwdUI",
+)
+
+
 def wechat_state(name):
-    st = {"package": WECHAT_PKG, "version": None, "logged_in": False, "top_activity": None, "processes": []}
+    """微信真实登录状态。
+
+    历史实现只看 auth_info_key_prefs.xml 是否存在，这个文件在登出/掉线后仍会留在
+    磁盘上（_auth_key 被清空），导致“手机没登录但状态显示已登录”。现在改为同时判定：
+      1) 微信进程是否在跑；
+      2) auth_info_key_prefs.xml 里的 _auth_key 是否非空（登录凭据实际存在）；
+      3) 前台 Activity 是否仍是登录/注册界面。
+    """
+    st = {
+        "package": WECHAT_PKG,
+        "version": None,
+        "logged_in": False,
+        "state": "unknown",
+        "top_activity": None,
+        "auth_key_present": False,
+        "processes": [],
+    }
     rc, out, _ = dexec(name, "dumpsys package %s | grep -m1 versionName" % WECHAT_PKG)
     if rc == 0 and "=" in out:
         st["version"] = out.strip().split("=", 1)[1]
-    rc, out, _ = dexec(
-        name,
-        "test -f /data/data/%s/shared_prefs/auth_info_key_prefs.xml && echo yes || echo no" % WECHAT_PKG,
+
+    # 登录凭据：文件存在不代表登录，必须 _auth_key 非空
+    rc, prefs, _ = dexec(
+        name, "cat /data/data/%s/shared_prefs/auth_info_key_prefs.xml 2>/dev/null" % WECHAT_PKG
     )
-    st["logged_in"] = out.strip() == "yes"
+    has_file = rc == 0 and "<map" in (prefs or "")
+    m = re.search(r'<string name="_auth_key">([^<]*)</string>', prefs or "")
+    auth_key = (m.group(1).strip() if m else "")
+    st["auth_key_present"] = bool(auth_key)
+    if not has_file:
+        st["auth_key_present"] = False
+
     rc, out, _ = dexec(name, "dumpsys activity activities | grep -m1 topResumedActivity")
     if rc == 0 and out.strip():
-        m = re.search(r"ActivityRecord\{\S+ u0 ([\w./$]+)", out) or re.search(r"u0 ([\w./$]+)", out)
-        st["top_activity"] = m.group(1) if m else out.strip()[:120]
+        mm = re.search(r"ActivityRecord\{\S+ u0 ([\w./$]+)", out) or re.search(r"u0 ([\w./$]+)", out)
+        st["top_activity"] = mm.group(1) if mm else out.strip()[:120]
+
     rc, out, _ = dexec(name, "ps -A -o NAME 2>/dev/null || ps -A")
     if rc == 0:
         st["processes"] = sorted({l.strip().split()[-1] for l in out.splitlines() if WECHAT_PKG in l})
+
+    running = bool(st["processes"])
+    login_ui = bool(st["top_activity"]) and any(
+        tok in st["top_activity"] for tok in WECHAT_LOGIN_UI_TOKENS
+    )
+    st["login_ui"] = login_ui
+
+    if not running:
+        st["logged_in"] = False
+        st["state"] = "not_running"
+    elif login_ui:
+        st["logged_in"] = False
+        st["state"] = "login_ui"
+    elif st["auth_key_present"]:
+        st["logged_in"] = True
+        st["state"] = "logged_in"
+    else:
+        st["logged_in"] = False
+        st["state"] = "logged_out"
     return st
 
 
