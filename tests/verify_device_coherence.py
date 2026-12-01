@@ -11,7 +11,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-# 与 Redmi K50(matisse) 人格对齐后：后摄有 flash/autofocus，且声明 telephony/vibrator；
+# 与 Redmi K50(rubens) 人格对齐后：后摄有 flash/autofocus，且声明 telephony/vibrator；
 # 只有本栈确实缺失的 external camera 与 network location 仍标记不可用。
 EXCLUDED = {
     "android.hardware.camera.external",
@@ -77,17 +77,13 @@ def check_wx_start(fails):
         r = sh(["bash", "-n", str(script)])
         if r.returncode != 0:
             fails.append("bash -n wx-start.sh failed: " + r.stderr.strip())
-        # k50 without fingerprint must fail closed before touching docker
+        # rubens/k50 with malformed G98_K50_FINGERPRINT must fail closed before touching docker
         env = os.environ.copy()
-        env["G98_DEVICE_PROFILE"] = "k50"
-        env.pop("G98_K50_FINGERPRINT", None)
-        r2 = sh(["bash", str(script), "9"], env=env)
-        if r2.returncode == 0 or "G98_K50_FINGERPRINT" not in r2.stderr:
-            fails.append("k50 without G98_K50_FINGERPRINT did not fail closed: rc=%s err=%s" % (r2.returncode, r2.stderr.strip()))
+        env["G98_DEVICE_PROFILE"] = "rubens"
         env["G98_K50_FINGERPRINT"] = "bad/fingerprint"
         r3 = sh(["bash", str(script), "9"], env=env)
         if r3.returncode == 0 or "invalid G98_K50_FINGERPRINT" not in r3.stderr:
-            fails.append("k50 with malformed fingerprint did not fail closed")
+            fails.append("rubens with malformed fingerprint did not fail closed: rc=%s err=%s" % (r3.returncode, r3.stderr.strip()))
         env["G98_DEVICE_PROFILE"] = "unknown"
         r4 = sh(["bash", str(script), "9"], env=env)
         if r4.returncode == 0:

@@ -249,9 +249,9 @@ public class SensorHalJava {
         };
         private final String[] vendors = {
             "TDK-Invensense", "TDK-Invensense", "MEMSIC",
-            "Qualcomm", "Qualcomm", "Qualcomm",
+            "MTK", "MTK", "MTK",
             "ams AG", "Sensortek",
-            "Bosch", "Qualcomm"
+            "Bosch", "MTK"
         };
         // OnePlus 9 / sensor-lab catalog values (icm4x6xx, mmc56x3x, tcs3701, stk33502)
         private final float[] maxRanges = {156.906f, 34.907f, 3000.029f, 1.0f, 156.910f, 156.910f, 1.0f, 5.0f, 1100.0f, 4294967296.0f};

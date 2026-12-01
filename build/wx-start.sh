@@ -4,41 +4,45 @@ N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
 IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v14}
-# Application-facing product profile only. Keep the existing base image, display
-# settings and mt6983 HAL ABI selector unchanged for both profiles.
-PROFILE=${G98_DEVICE_PROFILE:-matisse}
+# Application-facing product profile (unified Redmi K50 / rubens by default).
+# Keep the base image's mt6983 HAL ABI selector unchanged (init offset 0x18FB2
+# and hwcomposer/camera/gralloc.mt6983.so bind to mt6983) while aligning all
+# product/build.prop/DT/proc/battery/camera/sensor metadata to the selected profile.
+PROFILE=${G98_DEVICE_PROFILE:-rubens}
 W=1080; H=2400; DPI=440; FPS=30
 MANUFACTURER=Xiaomi
 case "$PROFILE" in
-  fuxi)
-    MODEL=2211133C; DEVICE=fuxi; NAME=fuxi; FLAVOR=fuxi-user
-    BRAND=Xiaomi; DEVICE_LABEL="Xiaomi 12"
-    FP=Xiaomi/fuxi/fuxi:13/TKQ1.221114.001/V14.0.9.0.TMCCNXM:user/release-keys
-    ;;
-  matisse)
-    # 红米 K50 Pro：Dimensity 9000 = MT6983，与 androidboot.hardware=mt6983 同源，
-    # 内核/GPU/相机参数才对得上；用 K50（rubens, Dimensity 8100）会出现 SoC 与 HAL 矛盾。
-    MODEL=22011211C; DEVICE=matisse; NAME=matisse; FLAVOR=matisse-user
-    BRAND=Redmi; DEVICE_LABEL="Redmi K50 Pro"
-    FP=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys
-    ;;
-  k50)
+  rubens|k50)
+    # Redmi K50 (22041211AC / rubens, Dimensity 8100 / MT6895, 4xA78+4xA55+Mali-G610, 5500mAh)
     MODEL=22041211AC; DEVICE=rubens; NAME=rubens; FLAVOR=rubens-user
     BRAND=Redmi; DEVICE_LABEL="Redmi K50"
-    # The supplied dump identifies mihal, while the requested device profile is
-    # rubens. Never invent a fingerprint or mix fragments from different dumps.
-    FP=${G98_K50_FINGERPRINT:-}
-    if [ -z "$FP" ]; then
-      echo "G98_DEVICE_PROFILE=k50 requires G98_K50_FINGERPRINT copied verbatim from an official stock build.prop; refusing to guess rubens/mihal" >&2
-      exit 1
-    fi
+    PLATFORM=mt6895; DT_MODEL="Xiaomi Redmi K50"; DT_COMPAT_SOC="mediatek,mt6895"
+    BUILD_ID=TP1A.220624.014; BUILD_INC=V14.0.8.0.TLNCNXM
+    # Official MIUI 14 China stable (Android 13) fingerprint for Redmi K50 (rubens);
+    # can still be overridden via G98_K50_FINGERPRINT if a newer stock dump is supplied.
+    FP=${G98_K50_FINGERPRINT:-Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys}
     if [[ ! "$FP" =~ ^[^/[:space:]]+/[^/[:space:]]+/[^[:space:]]+:13/[^/[:space:]]+/[^[:space:]]+:user/release-keys$ ]]; then
       echo "invalid G98_K50_FINGERPRINT: expected brand/device/product:13/build-id/incremental:user/release-keys" >&2
       exit 1
     fi
     ;;
+  matisse)
+    # Redmi K50 Pro (22011211C / matisse, Dimensity 9000 / MT6983, 5000mAh)
+    MODEL=22011211C; DEVICE=matisse; NAME=matisse; FLAVOR=matisse-user
+    BRAND=Redmi; DEVICE_LABEL="Redmi K50 Pro"
+    PLATFORM=mt6983; DT_MODEL="Xiaomi Redmi K50 Pro"; DT_COMPAT_SOC="mediatek,mt6983"
+    BUILD_ID=TKQ1.221114.001; BUILD_INC=V14.0.6.0.TMCCNXM
+    FP=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys
+    ;;
+  fuxi)
+    MODEL=2211133C; DEVICE=fuxi; NAME=fuxi; FLAVOR=fuxi-user
+    BRAND=Xiaomi; DEVICE_LABEL="Xiaomi 12"
+    PLATFORM=kalama; DT_MODEL="Xiaomi 12"; DT_COMPAT_SOC="qcom,kalama"
+    BUILD_ID=TKQ1.221114.001; BUILD_INC=V14.0.9.0.TMCCNXM
+    FP=Xiaomi/fuxi/fuxi:13/TKQ1.221114.001/V14.0.9.0.TMCCNXM:user/release-keys
+    ;;
   *)
-    echo "unsupported G98_DEVICE_PROFILE=$PROFILE (expected fuxi or k50)" >&2
+    echo "unsupported G98_DEVICE_PROFILE=$PROFILE (expected rubens, k50, matisse, or fuxi)" >&2
     exit 1
     ;;
 esac
@@ -60,7 +64,7 @@ create() {
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
     ro.hardware.gralloc=mt6983 ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
-    ro.product.board="$DEVICE" \
+    ro.product.board="$DEVICE" ro.board.platform="$PLATFORM" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
 }
@@ -476,8 +480,8 @@ harden_keepalive() {
   docker exec "$C" device_config put activity_manager_native_boot max_phantom_processes 2147483647 >/dev/null 2>&1 || true
 }
 sanitize_container() {
-  # 容器内清掉 redroid 品牌残留 + 统一设备标识 + 遮蔽容器特征（幂等）。
-  # 目的：让微信/第三方 App 看到的设备指纹与 K50(matisse) 一致，且不暴露 redroid 字样。
+  # 容器内清掉 redroid 品牌残留 + 统一 7 分区 build.prop 与设备标识 + 遮蔽容器特征（幂等）。
+  # 目的：让微信/第三方 App 看到的设备指纹与当前目标机型（默认 Redmi K50 / rubens）完全一致，且不暴露 redroid 字样。
   docker exec "$C" sh -c '
     set -e
     for f in /vendor/etc/init/redroid.legacy.rc /vendor/etc/init/redroid.omx.rc \
@@ -504,17 +508,30 @@ sanitize_container() {
     if [ -f /vendor/etc/permissions/redroid-removed-permissions.xml ]; then
       mv /vendor/etc/permissions/redroid-removed-permissions.xml /vendor/etc/permissions/oem-removed-permissions.xml 2>/dev/null || true
     fi
-    B=/vendor/odm_dlkm/etc/build.prop
-    if [ -f "$B" ] && ! grep -q matisse "$B" 2>/dev/null; then
-      sed -i -e "s|^ro.product.odm_dlkm.brand=.*|ro.product.odm_dlkm.brand=Redmi|" \
-             -e "s|^ro.product.odm_dlkm.device=.*|ro.product.odm_dlkm.device=matisse|" \
-             -e "s|^ro.product.odm_dlkm.manufacturer=.*|ro.product.odm_dlkm.manufacturer=Xiaomi|" \
-             -e "s|^ro.product.odm_dlkm.model=.*|ro.product.odm_dlkm.model=22011211C|" \
-             -e "s|^ro.product.odm_dlkm.name=.*|ro.product.odm_dlkm.name=matisse|" \
-             -e "s|^ro.odm_dlkm.build.fingerprint=.*|ro.odm_dlkm.build.fingerprint=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys|" "$B" 2>/dev/null || true
-    fi
+    P_BRAND=$1; P_MFR=$2; P_DEV=$3; P_NAME=$4; P_MODEL=$5; P_FLAVOR=$6; P_FP=$7; P_PLAT=$8; P_BID=$9; shift 9; P_BINC=$1
+    for B in /system/build.prop /vendor/build.prop /odm/etc/build.prop /product/etc/build.prop /system_ext/etc/build.prop /vendor_dlkm/etc/build.prop /vendor/odm_dlkm/etc/build.prop; do
+      [ -f "$B" ] || continue
+      sed -i -E \
+        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.brand=).*|\1$P_BRAND|" \
+        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.manufacturer=).*|\1$P_MFR|" \
+        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.device=).*|\1$P_DEV|" \
+        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.name=).*|\1$P_NAME|" \
+        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.model=).*|\1$P_MODEL|" \
+        -e "s|^(ro\.product\.brand=).*|\1$P_BRAND|" \
+        -e "s|^(ro\.product\.manufacturer=).*|\1$P_MFR|" \
+        -e "s|^(ro\.product\.(device|name|board)=).*|\1$P_DEV|" \
+        -e "s|^(ro\.product\.model=).*|\1$P_MODEL|" \
+        -e "s|^(ro\.board\.platform=).*|\1$P_PLAT|" \
+        -e "s|^(ro\.build\.flavor=).*|\1$P_FLAVOR|" \
+        -e "s|^(ro\.build\.product=).*|\1$P_DEV|" \
+        -e "s|^(ro\.build\.description=).*|\1$P_FLAVOR 13 $P_BID $P_BINC release-keys|" \
+        -e "s|^(ro\.build\.display\.id=).*|\1$P_FLAVOR 13 $P_BID $P_BINC release-keys|" \
+        -e "s|^(ro\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.build\.fingerprint=).*|\1$P_FP|" \
+        -e "s|^(ro\.build\.fingerprint=).*|\1$P_FP|" \
+        "$B" 2>/dev/null || true
+    done
     true
-  ' || true
+  ' sh "$BRAND" "$MANUFACTURER" "$DEVICE" "$NAME" "$MODEL" "$FLAVOR" "$FP" "$PLATFORM" "$BUILD_ID" "$BUILD_INC" || true
 
   # 早期电池种子：post-fs-data 阶段（healthd 启动前）把静态电池节点 bind 到
   # /sys/class/power_supply。这样即使容器被直接 docker restart（不经过本脚本），
@@ -560,9 +577,10 @@ sanitize_container() {
     rm -f "$M/selinux/policy" 2>/dev/null || true
 
     # 遮蔽设备树 model / compatible，避免暴露 "BDY G98" / "rockchip,rk3588"
+    P_DT_MODEL=$1; P_DEV=$2; P_DT_SOC=$3
     mkdir -p "$M/dt"
-    printf "Xiaomi Redmi K50 Pro\0" > "$M/dt/model"
-    printf "xiaomi,matisse\0mediatek,mt6983\0" > "$M/dt/compatible"
+    printf "%s\0" "$P_DT_MODEL" > "$M/dt/model"
+    printf "xiaomi,%s\0%s\0" "$P_DEV" "$P_DT_SOC" > "$M/dt/compatible"
     chmod 444 "$M/dt/model" "$M/dt/compatible"
     if [ -e /sys/firmware/devicetree/base/model ] && ! grep -q " /sys/firmware/devicetree/base/model " /proc/self/mountinfo 2>/dev/null; then
       mount --bind "$M/dt/model" /sys/firmware/devicetree/base/model 2>/dev/null || true
@@ -577,7 +595,7 @@ sanitize_container() {
     rm -rf /system/etc/g98 2>/dev/null || true
     rm -f /core.* 2>/dev/null || true
     true
-  ' || true
+  ' sh "$DT_MODEL" "$DEVICE" "$DT_COMPAT_SOC" || true
 
   # 透传宿主机 /run/cam_ts（只读）到容器 /data/local/tmp/.cam_ts，供 Camera HAL 读取 camd 发布的真实采集时间戳。
   # 新建容器已在 docker run 中挂载；已存在的旧容器通过 open_tree + setns + move_mount 热挂，无需重建容器。

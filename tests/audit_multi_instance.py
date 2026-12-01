@@ -96,8 +96,10 @@ def main():
             bad.append("%s cameras=%s want 2" % (r["name"], r["cameras"]))
         if re.fullmatch(r"WX[0-9]+", r["device_name"] or ""):
             bad.append("%s device_name leaks %r" % (r["name"], r["device_name"]))
-        if r["model"] != "22011211C" or r["device"] != "matisse":
-            bad.append("%s profile %s/%s" % (r["name"], r["model"], r["device"]))
+        want_model = os.environ.get("G98_EXPECT_MODEL", "22041211AC")
+        want_device = os.environ.get("G98_EXPECT_DEVICE", "rubens")
+        if r["model"] != want_model or r["device"] != want_device:
+            bad.append("%s profile %s/%s want %s/%s" % (r["name"], r["model"], r["device"], want_model, want_device))
     print(json.dumps(rows, ensure_ascii=False, indent=2))
     if bad:
         print("RESULT FAIL")

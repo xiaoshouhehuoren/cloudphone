@@ -181,7 +181,7 @@ struct SensorSpec {
     float vr;
 };
 
-// MediaTek MT6983 / Redmi K50 Pro (matisse) thermal zone naming convention
+// MediaTek MT6895 / Redmi K50 (rubens) thermal zone naming convention
 static const SensorSpec kSensorSpecs[] = {
     {TemperatureType::SKIN,       "quiet_therm",      39.0f, 42.0f, 45.0f, 48.0f, 52.0f, 56.0f, 45.0f},
     {TemperatureType::BATTERY,    "battery",          40.0f, 43.0f, 46.0f, 50.0f, 55.0f, 60.0f, 46.0f},

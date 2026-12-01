@@ -13,8 +13,8 @@ sim = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sim)
 
 now = time.time()
-profile = dict(sim.DEVICE_PROFILES["matisse"])
-profile["device"] = "matisse"
+profile = dict(sim.DEVICE_PROFILES["rubens"])
+profile["device"] = "rubens"
 persona = sim.make_persona(123456789, profile)
 failures = []
 
