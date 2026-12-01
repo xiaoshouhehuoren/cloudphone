@@ -130,6 +130,9 @@ class Camera {
         std::map<uint32_t, PendingResult> mPendingResults;
         uint32_t mNextResultFrame;
         bool mResultOrderInitialized;
+        // Last sensor timestamp sent to the framework; result timestamps must
+        // be strictly increasing or Camera3Stream marks buffers as errored.
+        int64_t mLastSensorTimestamp = 0;
 
         // Identifier used by framework to distinguish cameras
         const int mId;

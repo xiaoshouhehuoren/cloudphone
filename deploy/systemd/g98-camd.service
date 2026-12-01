@@ -11,6 +11,10 @@ Environment=G98_CAMD_FPS=30
 # The HAL enqueues requests at the preview rate, so an under-fed node makes the
 # camera service miss its 5s watchdog. Keep idle at full rate.
 Environment=G98_CAMD_IDLE_FPS=30
+# Static/idle nodes must also write at the same rate the HAL requests; the 12fps
+# default makes a 73ms gap between shutter and sensor timestamps and trips
+# Camera3Device's "sensor timestamp does not match shutter timestamp".
+Environment=G98_CAMD_STATIC_FPS=30
 ExecStartPre=/bin/bash /root/g98-camd-prep.sh
 ExecStart=/usr/bin/python3 /root/g98-camd.py
 # Adopting means restarting the provider inside every container, which can take

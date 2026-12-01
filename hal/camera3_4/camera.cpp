@@ -466,6 +466,15 @@ void Camera::completeRequest(std::shared_ptr<CaptureRequest> request, int err)
 void Camera::queueResult(std::shared_ptr<CaptureRequest> request, int err,
                          int64_t timestamp)
 {
+    // CameraService validates that the result metadata's ANDROID_SENSOR_TIMESTAMP
+    // equals the shutter notification's timestamp. The metadata was filled at
+    // request submission time, so replace it with the real capture time we are
+    // about to notify as the shutter; otherwise every callback frame trips
+    // "sensor timestamp ... doesn't match shutter timestamp".
+    if (err == 0 && timestamp > 0) {
+        int64_t sensor_timestamp = timestamp;
+        request->settings.update(ANDROID_SENSOR_TIMESTAMP, &sensor_timestamp, 1);
+    }
     if (!mResultOrderInitialized) {
         mNextResultFrame = request->frame_number;
         mResultOrderInitialized = true;
@@ -485,7 +494,20 @@ void Camera::flushResultsLocked()
         if (pending.err) {
             completeRequestWithError(pending.request);
         } else {
-            notifyShutter(pending.request->frame_number, pending.timestamp);
+            // The capture time published by camd can briefly go backwards when
+            // a V4L2 buffer is dequeued late. CameraService rejects
+            // non-increasing result timestamps (Camera3Stream::returnBuffer),
+            // so clamp them to stay strictly increasing across frames.
+            int64_t timestamp = pending.timestamp;
+            if (timestamp > 0) {
+                if (timestamp <= mLastSensorTimestamp) {
+                    timestamp = mLastSensorTimestamp + 1;
+                }
+                mLastSensorTimestamp = timestamp;
+                pending.request->settings.update(
+                        ANDROID_SENSOR_TIMESTAMP, &timestamp, 1);
+            }
+            notifyShutter(pending.request->frame_number, timestamp);
             sendResult(pending.request);
         }
         ++mNextResultFrame;
