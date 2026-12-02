@@ -511,23 +511,28 @@ sanitize_container() {
     P_BRAND=$1; P_MFR=$2; P_DEV=$3; P_NAME=$4; P_MODEL=$5; P_FLAVOR=$6; P_FP=$7; P_PLAT=$8; P_BID=$9; shift 9; P_BINC=$1
     for B in /system/build.prop /vendor/build.prop /odm/etc/build.prop /product/etc/build.prop /system_ext/etc/build.prop /vendor_dlkm/etc/build.prop /vendor/odm_dlkm/etc/build.prop; do
       [ -f "$B" ] || continue
+      # Use # delimiter (not pipe) because toybox sed treats pipe inside ERE alternation as delimiter termination.
       sed -i -E \
-        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.brand=).*|\1$P_BRAND|" \
-        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.manufacturer=).*|\1$P_MFR|" \
-        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.device=).*|\1$P_DEV|" \
-        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.name=).*|\1$P_NAME|" \
-        -e "s|^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.model=).*|\1$P_MODEL|" \
-        -e "s|^(ro\.product\.brand=).*|\1$P_BRAND|" \
-        -e "s|^(ro\.product\.manufacturer=).*|\1$P_MFR|" \
-        -e "s|^(ro\.product\.(device|name|board)=).*|\1$P_DEV|" \
-        -e "s|^(ro\.product\.model=).*|\1$P_MODEL|" \
-        -e "s|^(ro\.board\.platform=).*|\1$P_PLAT|" \
-        -e "s|^(ro\.build\.flavor=).*|\1$P_FLAVOR|" \
-        -e "s|^(ro\.build\.product=).*|\1$P_DEV|" \
-        -e "s|^(ro\.build\.description=).*|\1$P_FLAVOR 13 $P_BID $P_BINC release-keys|" \
-        -e "s|^(ro\.build\.display\.id=).*|\1$P_FLAVOR 13 $P_BID $P_BINC release-keys|" \
-        -e "s|^(ro\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.build\.fingerprint=).*|\1$P_FP|" \
-        -e "s|^(ro\.build\.fingerprint=).*|\1$P_FP|" \
+        -e "s#^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.brand=).*#\1$P_BRAND#" \
+        -e "s#^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.manufacturer=).*#\1$P_MFR#" \
+        -e "s#^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.device=).*#\1$P_DEV#" \
+        -e "s#^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.name=).*#\1$P_NAME#" \
+        -e "s#^(ro\.product\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.model=).*#\1$P_MODEL#" \
+        -e "s#^(ro\.product\.brand=).*#\1$P_BRAND#" \
+        -e "s#^(ro\.product\.manufacturer=).*#\1$P_MFR#" \
+        -e "s#^(ro\.product\.(device|name|board)=).*#\1$P_DEV#" \
+        -e "s#^(ro\.product\.model=).*#\1$P_MODEL#" \
+        -e "s#^(ro\.board\.platform=).*#\1$P_PLAT#" \
+        -e "s#^(ro\.build\.flavor=).*#\1$P_FLAVOR#" \
+        -e "s#^(ro\.build\.product=).*#\1$P_DEV#" \
+        -e "s#^(ro\.build\.description=).*#\1$P_FLAVOR 13 $P_BID $P_BINC release-keys#" \
+        -e "s#^(ro\.build\.display\.id=).*#\1$P_FLAVOR 13 $P_BID $P_BINC release-keys#" \
+        -e "s#^(ro\.build\.id=).*#\1$P_BID#" \
+        -e "s#^(ro\.build\.version\.incremental=).*#\1$P_BINC#" \
+        -e "s#^(ro\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.build\.id=).*#\1$P_BID#" \
+        -e "s#^(ro\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.build\.version\.incremental=).*#\1$P_BINC#" \
+        -e "s#^(ro\.(system|vendor|odm|product|system_ext|vendor_dlkm|odm_dlkm)\.build\.fingerprint=).*#\1$P_FP#" \
+        -e "s#^(ro\.build\.fingerprint=).*#\1$P_FP#" \
         "$B" 2>/dev/null || true
     done
     true
@@ -575,6 +580,8 @@ sanitize_container() {
       umount /sys/fs/selinux/policy 2>/dev/null || true
     fi
     rm -f "$M/selinux/policy" 2>/dev/null || true
+    # Trigger selinuxfs policy read once so kernel updates inode i_size (646633B) instead of reporting 0 to stat()/File.length()
+    head -c 4 /sys/fs/selinux/policy >/dev/null 2>&1 || true
 
     # 遮蔽设备树 model / compatible，避免暴露 "BDY G98" / "rockchip,rk3588"
     P_DT_MODEL=$1; P_DEV=$2; P_DT_SOC=$3
