@@ -71,6 +71,9 @@ for c in "${CONTAINERS[@]}"; do
     cur=$(cat "$p/memory.current" 2>/dev/null || echo 0)
     swcur=$(cat "$p/memory.swap.current" 2>/dev/null || echo 0)
     echo "g98-memlimit: $c (N=$N) soft=${HIGH}M hard=${MAX}M swap=${SWAP}M now=$((cur/1024/1024))M sw=$((swcur/1024/1024))M ok=$ok"
+    if [ -x /usr/local/bin/g98-tcp-keepalive ]; then
+        /usr/local/bin/g98-tcp-keepalive "$p" 30 15 4 >/dev/null 2>&1 || true
+    fi
     applied=$((applied+ok))
 done
 echo "g98-memlimit: applied=$applied total_ram=${MEM_TOTAL_MB}M running=$N"

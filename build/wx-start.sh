@@ -171,6 +171,7 @@ ensure_sensors() {
   docker exec "$C" sh -c "if [ -f /vendor/etc/vintf/manifest.xml ] && grep -q android.hardware.gnss /vendor/etc/vintf/manifest.xml; then grep -v android.hardware.gnss /vendor/etc/vintf/manifest.xml > /data/local/tmp/m.xml && cat /data/local/tmp/m.xml > /vendor/etc/vintf/manifest.xml; fi" >/dev/null 2>&1 || true
   echo "$C: sensor stack installed, restarting to load it" >> /var/log/g98-wx-start.log
   docker restart "$C" >/dev/null 2>&1 || true
+  attach_tcp_keepalive
   local i
   for i in $(seq 1 90); do
     [ "$(docker exec "$C" getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
@@ -598,11 +599,49 @@ sanitize_container() {
 
     # 清理桌面/Mesa panfrost Vulkan ICD 描述（Android 走 /vendor/lib64/hw/vulkan.mali.so），
     # 同时清理旧版残留 /system/etc/g98 与意外 core dump。
+    # 若 /sys/class/power_supply 仍 bind 在旧 /system/etc/g98/fake_power_supply 上，
+    # 必须先切到 /system/etc/oem/fake_power_supply 再删 /system/etc/g98，否则 mount 变 //deleted 导致电池归 0 关机。
     rm -f /vendor/etc/vulkan/icd.d/panfrost_icd.armv8.json 2>/dev/null || true
+    if grep -q "/system/etc/g98/fake_power_supply" /proc/self/mountinfo 2>/dev/null && [ -d /system/etc/oem/fake_power_supply/battery ]; then
+      mount --bind /system/etc/oem/fake_power_supply /sys/class/power_supply 2>/dev/null || true
+    fi
     rm -rf /system/etc/g98 2>/dev/null || true
     rm -f /core.* 2>/dev/null || true
     true
   ' sh "$DT_MODEL" "$DEVICE" "$DT_COMPAT_SOC" || true
+
+  # 把全部系统级伪装（boot_id、DT、proc、selinux/enforce、/sys/block、/.dockerenv、hostname、video4linux）
+  # 同步写入 /vendor/bin/post-fs-data.vm.sh，确保下次重启/docker restart 时在 Zygote 和微信启动之前就已生效，
+  # 彻底消除 BOOT_COMPLETED 后微信裸奔 18 秒读到宿主机 boot_id / BDY G98 触发 AccountExpiredUI 的竞态。
+  docker exec "$C" /system/bin/sh -c '
+    P=/vendor/bin/post-fs-data.vm.sh
+    [ -f "$P" ] || exit 0
+    if grep -q "early identity seed" "$P" 2>/dev/null; then
+      exit 0
+    fi
+    cat <<'"'"'EOF'"'"' >> "$P"
+
+# early identity seed: bind-mount persistent device identity before Zygote/apps start
+M=/data/local/tmp/.sysmeta
+rm -f /.dockerenv 2>/dev/null
+if [ -s "$M/hostname" ]; then
+  HN=$(cat "$M/hostname" 2>/dev/null)
+  [ -n "$HN" ] && hostname "$HN" 2>/dev/null
+  [ -n "$HN" ] && setprop net.hostname "$HN" 2>/dev/null
+fi
+[ -s "$M/boot_id" ] && mount --bind "$M/boot_id" /proc/sys/kernel/random/boot_id 2>/dev/null
+[ -f "$M/fake_version" ] && mount --bind "$M/fake_version" /proc/version 2>/dev/null
+[ -f "$M/fake_cmdline" ] && mount --bind "$M/fake_cmdline" /proc/cmdline 2>/dev/null
+[ -f "$M/fake_cpuinfo" ] && mount --bind "$M/fake_cpuinfo" /proc/cpuinfo 2>/dev/null
+[ -f "$M/fake_initcmdline" ] && mount --bind "$M/fake_initcmdline" /proc/1/cmdline 2>/dev/null
+[ -d "$M/block" ] && mount --bind "$M/block" /sys/block 2>/dev/null
+[ -f "$M/selinux/enforce" ] && mount --bind "$M/selinux/enforce" /sys/fs/selinux/enforce 2>/dev/null
+head -c 4 /sys/fs/selinux/policy >/dev/null 2>&1 || true
+[ -f "$M/dt/model" ] && [ -e /sys/firmware/devicetree/base/model ] && mount --bind "$M/dt/model" /sys/firmware/devicetree/base/model 2>/dev/null
+[ -f "$M/dt/compatible" ] && [ -e /sys/firmware/devicetree/base/compatible ] && mount --bind "$M/dt/compatible" /sys/firmware/devicetree/base/compatible 2>/dev/null
+[ -d /sys/devices/virtual/video4linux ] && mount --bind /sys/devices/virtual/video4linux /sys/class/video4linux 2>/dev/null
+EOF
+  ' >/dev/null 2>&1 || true
 
   # 透传宿主机 /run/cam_ts（只读）到容器 /data/local/tmp/.cam_ts，供 Camera HAL 读取 camd 发布的真实采集时间戳。
   # 新建容器已在 docker run 中挂载；已存在的旧容器通过 open_tree + setns + move_mount 热挂，无需重建容器。
@@ -635,6 +674,29 @@ PY
   fi
 }
 
+attach_tcp_keepalive() {
+  # 通过宿主机 cgroup/sock_ops BPF 对容器全部出站 TCP 自动开启 SO_KEEPALIVE (idle=30s, intvl=15s, cnt=4)，
+  # 同时下调容器 netns tcp_keepalive_* sysctl，避免上游 NAT/CGNAT 在 <210s 回收映射导致微信 Mars 长连周期断线。
+  local CID CG PID
+  CID=$(docker inspect -f '{{.Id}}' "$C" 2>/dev/null || true)
+  PID=$(docker inspect -f '{{.State.Pid}}' "$C" 2>/dev/null || true)
+  if [ -n "$PID" ] && [ "$PID" != "0" ]; then
+    nsenter -t "$PID" -n sh -c '
+      echo 30 > /proc/sys/net/ipv4/tcp_keepalive_time 2>/dev/null || true
+      echo 15 > /proc/sys/net/ipv4/tcp_keepalive_intvl 2>/dev/null || true
+      echo 4  > /proc/sys/net/ipv4/tcp_keepalive_probes 2>/dev/null || true
+    ' >/dev/null 2>&1 || true
+  fi
+  if [ -x /usr/local/bin/g98-tcp-keepalive ] && [ -n "$CID" ]; then
+    for CG in "/sys/fs/cgroup/system.slice/docker-$CID.scope" "/sys/fs/cgroup/docker/$CID"; do
+      if [ -d "$CG" ]; then
+        /usr/local/bin/g98-tcp-keepalive "$CG" 30 15 4 >/dev/null 2>&1 || true
+        break
+      fi
+    done
+  fi
+}
+
 if docker inspect "$C" >/dev/null 2>&1; then
   if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
     docker start "$C" >/dev/null 2>&1 || { docker rm -f "$C" >/dev/null 2>&1 || true; create; }
@@ -642,6 +704,7 @@ if docker inspect "$C" >/dev/null 2>&1; then
 else
   create
 fi
+attach_tcp_keepalive
 ensure_excluded_hardware
 ensure_hook_alias
 mask_power_supply
