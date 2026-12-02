@@ -180,6 +180,9 @@ int V4L2Wrapper::StreamOff() {
     buffer.active = false;
     buffer.request.reset();
   }
+  for (auto& mapped : mapped_buffers_) {
+    mapped.queued = false;
+  }
   HAL_LOGV("Stream turned off.");
   return 0;
 }
@@ -563,8 +566,12 @@ int V4L2Wrapper::SetFormat(const StreamFormat& desired_format,
   // Keep track of our new format.
   format_.reset(new StreamFormat(new_format));
 
-  // Format changed, request new buffers (4 slots prevent pipeline stalls on
-  // 30fps preview+callback dual-stream clients like WeChat FaceFlashUI).
+  // Format changed, request new buffers. With v4l2loopback max_buffers=2,
+  // REQBUFS returns 2 slots (keeping kernel ring latency <=1 frame). Request 4
+  // on standard V4L2 drivers; report at least 4 request tracking slots to
+  // CameraService so dual-stream preview+callback clients (WeChat FaceFlashUI)
+  // do not stall waiting on stream->max_buffers, while V4L2Wrapper matches
+  // dequeued frames to pending requests in strict FIFO order.
   int res = RequestBuffers(4);
   if (res) {
     HAL_LOGE("Requesting buffers for new format failed.");
@@ -610,7 +617,11 @@ int V4L2Wrapper::RequestBuffers(uint32_t num_requested) {
     HAL_LOGE("REQBUFS claims it can't handle any buffers.");
     return -ENODEV;
   }
-  buffers_.resize(req_buffers.count);
+  // Keep at least 4 request tracking slots so Camera3 dual-stream clients
+  // (preview + YUV callback) never stall on max_buffers even when v4l2loopback
+  // is loaded with low-latency max_buffers=2. Kernel MMAP buffers stay sized
+  // strictly to req_buffers.count.
+  buffers_.resize(std::max<uint32_t>(req_buffers.count, 4));
   mapped_buffers_.resize(req_buffers.count);
   for (uint32_t i = 0; i < req_buffers.count; ++i) {
     v4l2_buffer query;
@@ -630,6 +641,7 @@ int V4L2Wrapper::RequestBuffers(uint32_t num_requested) {
     }
     mapped_buffers_[i].start = start;
     mapped_buffers_[i].length = query.length;
+    mapped_buffers_[i].queued = false;
   }
   return 0;
 }
@@ -661,42 +673,52 @@ int V4L2Wrapper::EnqueueRequest(
     return -ENODEV;
   }
 
-  // Set up a v4l2 buffer struct.
-  v4l2_buffer device_buffer;
-  memset(&device_buffer, 0, sizeof(device_buffer));
-  device_buffer.type = format_->type();
-  device_buffer.memory = V4L2_MEMORY_MMAP;
-  device_buffer.index = index;
-
-  // Use QUERYBUF to ensure our buffer/device is in good shape,
-  // and fill out remaining fields.
-  if (IoctlLocked(VIDIOC_QUERYBUF, &device_buffer) < 0) {
-    HAL_LOGE("QUERYBUF fails: %s", strerror(errno));
+  if (mapped_buffers_.empty()) {
+    HAL_LOGE("Cannot enqueue buffer: no mapped kernel buffers.");
     std::lock_guard<std::mutex> guard(buffer_queue_lock_);
     buffers_[index].active = false;
     return -ENODEV;
   }
 
   // Populate request context while the slot is already marked active, BEFORE
-  // handing the buffer to the kernel via VIDIOC_QBUF.
+  // priming any unqueued kernel ring buffers via VIDIOC_QBUF.
+  std::vector<uint32_t> to_queue;
   {
     std::lock_guard<std::mutex> guard(buffer_queue_lock_);
+    size_t buf_len = mapped_buffers_[0].length;
     RequestContext* request_context = &buffers_[index];
-    request_context->camera_buffer->SetDataSize(device_buffer.length);
+    request_context->camera_buffer->SetDataSize(buf_len);
     request_context->camera_buffer->Reset();
     request_context->camera_buffer->SetFourcc(format_->v4l2_pixel_format());
     request_context->camera_buffer->SetWidth(format_->width());
     request_context->camera_buffer->SetHeight(format_->height());
     request_context->request = request;
+    for (uint32_t k = 0; k < mapped_buffers_.size(); ++k) {
+      if (!mapped_buffers_[k].queued) {
+        mapped_buffers_[k].queued = true;
+        to_queue.push_back(k);
+      }
+    }
   }
 
-  // Pass the buffer to the camera.
-  if (IoctlLocked(VIDIOC_QBUF, &device_buffer) < 0) {
-    HAL_LOGE("QBUF fails: %s", strerror(errno));
-    std::lock_guard<std::mutex> guard(buffer_queue_lock_);
-    buffers_[index].request.reset();
-    buffers_[index].active = false;
-    return -ENODEV;
+  // Ensure every kernel MMAP buffer is queued in the driver ring. DequeueRequest
+  // always re-queues each dequeued buffer immediately, so in steady state this
+  // loop is empty and never double-queues a buffer.
+  for (uint32_t k : to_queue) {
+    v4l2_buffer device_buffer;
+    memset(&device_buffer, 0, sizeof(device_buffer));
+    device_buffer.type = format_->type();
+    device_buffer.memory = V4L2_MEMORY_MMAP;
+    device_buffer.index = k;
+    if (IoctlLocked(VIDIOC_QUERYBUF, &device_buffer) < 0 ||
+        IoctlLocked(VIDIOC_QBUF, &device_buffer) < 0) {
+      HAL_LOGE("QBUF(%u) fails: %s", k, strerror(errno));
+      std::lock_guard<std::mutex> guard(buffer_queue_lock_);
+      mapped_buffers_[k].queued = false;
+      buffers_[index].request.reset();
+      buffers_[index].active = false;
+      return -ENODEV;
+    }
   }
 
   return 0;
@@ -798,41 +820,46 @@ int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
   }
 
   std::lock_guard<std::mutex> guard(buffer_queue_lock_);
-  if (buffer.index >= buffers_.size()) {
+  if (buffer.index >= mapped_buffers_.size()) {
     HAL_LOGE("DQBUF returned invalid buffer index %u (have %zu).", buffer.index,
-             buffers_.size());
+             mapped_buffers_.size());
     return -EAGAIN;
   }
-  RequestContext* request_context = &buffers_[buffer.index];
-  bool mismatched_index = false;
-  if (!request_context->request) {
-    // v4l2loopback cycles through all allocated ring buffers (0..max_buffers-1)
-    // as the producer writes frames, regardless of which slot EnqueueRequest
-    // picked. Pair this freshly arrived frame with an active pending request
-    // instead of dropping half the stream.
-    for (auto& ctx : buffers_) {
-      if (ctx.active && ctx.request) {
+  mapped_buffers_[buffer.index].queued = false;
+
+  // Always pair the freshly dequeued kernel frame with the oldest pending
+  // request (smallest frame_number) in strict FIFO order.
+  // Previously indexing buffers_[buffer.index] first let v4l2loopback's
+  // free-running ring assign newer frames to smaller frame_numbers and older
+  // frames to larger frame_numbers; Camera::flushResultsLocked() then emitted
+  // them in frame_number order, causing backward frame jumps (ping-pong) and
+  // artificial wait-on-max_buffers stalls.
+  RequestContext* request_context = nullptr;
+  for (auto& ctx : buffers_) {
+    if (ctx.active && ctx.request) {
+      if (!request_context ||
+          ctx.request->frame_number < request_context->request->frame_number) {
         request_context = &ctx;
-        mismatched_index = true;
-        break;
       }
     }
   }
-  if (!request_context->request) {
+  if (!request_context) {
     HAL_LOGW("Dequeued buffer %u has no pending request.", buffer.index);
     v4l2_buffer requeue;
     memset(&requeue, 0, sizeof(requeue));
     requeue.type = buffer.type;
     requeue.memory = buffer.memory;
     requeue.index = buffer.index;
-    IoctlLocked(VIDIOC_QBUF, &requeue);
+    if (IoctlLocked(VIDIOC_QBUF, &requeue) == 0) {
+      mapped_buffers_[buffer.index].queued = true;
+    }
     usleep(2000);
     return -EAGAIN;
   }
 
-  // Copy the frame out of the kernel-mapped buffer into our staging buffer.
-  if (buffer.index < mapped_buffers_.size() &&
-      mapped_buffers_[buffer.index].start != nullptr) {
+  // Copy the frame out of the kernel-mapped buffer into our staging buffer,
+  // then immediately return the kernel buffer to the driver ring.
+  if (mapped_buffers_[buffer.index].start != nullptr) {
     size_t copy_size =
         std::min<size_t>(buffer.length, mapped_buffers_[buffer.index].length);
     if (request_context->camera_buffer->GetDataSize() < copy_size) {
@@ -841,13 +868,15 @@ int V4L2Wrapper::DequeueRequest(std::shared_ptr<CaptureRequest>* request) {
     memcpy(request_context->camera_buffer->GetData(),
            mapped_buffers_[buffer.index].start, copy_size);
   }
-  if (mismatched_index) {
+  {
     v4l2_buffer requeue;
     memset(&requeue, 0, sizeof(requeue));
     requeue.type = buffer.type;
     requeue.memory = buffer.memory;
     requeue.index = buffer.index;
-    IoctlLocked(VIDIOC_QBUF, &requeue);
+    if (IoctlLocked(VIDIOC_QBUF, &requeue) == 0) {
+      mapped_buffers_[buffer.index].queued = true;
+    }
   }
 
   // 给这一帧打上真实采集时刻（与传感器同一 BOOTTIME 时基），camera.cpp 会

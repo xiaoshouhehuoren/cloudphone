@@ -12,18 +12,24 @@ H="${G98_CAMD_H:-960}"
 #    the old 10..15 layout silently gives us no per-instance nodes, so check the
 #    configured video_nr list instead of just "is the module loaded".
 want=20,21,22,23,24,25,26,27,28,29,30,31
+want_bufs="${G98_V4L2_MAX_BUFFERS:-2}"
+want_labels="mtk-cam0,mtk-cam1,mtk-cam2,mtk-cam3,mtk-cam4,mtk-cam5,mtk-cam6,mtk-cam7,mtk-cam8,mtk-cam9,mtk-cam10,mtk-cam11"
 have=$(cat /sys/module/v4l2loopback/parameters/video_nr 2>/dev/null | head -c 120)
+have_bufs=$(cat /sys/module/v4l2loopback/parameters/max_buffers 2>/dev/null | tr -d '[:space:]')
+need_reload=0
 case "$have" in
   $want*) ;;
-  *)
-    if lsmod | grep -q '^v4l2loopback'; then
-      /sbin/rmmod v4l2loopback 2>/dev/null || true
-      sleep 0.5
-    fi
-    /sbin/modprobe v4l2loopback devices=12 video_nr=$want exclusive_caps=1 max_buffers=8 2>/dev/null || true
-    sleep 1
-    ;;
+  *) need_reload=1 ;;
 esac
+[ "$have_bufs" = "$want_bufs" ] || need_reload=1
+if [ "$need_reload" = "1" ]; then
+  if lsmod | grep -q '^v4l2loopback'; then
+    /sbin/rmmod v4l2loopback 2>/dev/null || true
+    sleep 0.5
+  fi
+  /sbin/modprobe v4l2loopback devices=12 video_nr=$want exclusive_caps=1 max_buffers=$want_bufs card_label=$want_labels 2>/dev/null || true
+  sleep 1
+fi
 
 # 2. Repair /dev nodes.  If a writer ever ran while the module was unloaded it
 #    created regular files at these paths; devtmpfs then cannot replace them and

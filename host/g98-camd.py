@@ -67,7 +67,7 @@ STATIC_FPS = int(os.environ.get("G98_CAMD_STATIC_FPS", "12"))
 # 每轮只取「最新一帧」再按 30fps 重复写，等于把 3 帧压成 1 帧：真正换画面只有约
 # 10 帧/秒，观感顿、拖影、跟手慢。改成小队列按时源节拍排空后，画面更新率=源帧率、
 # 帧间隔恒定（板子实测：33.5ms±3.3ms/重复 66.7% → 40.0ms±0.1ms/重复 0%）。
-PIPE_QUEUE = int(os.environ.get("G98_CAMD_PIPE_QUEUE", "3"))
+PIPE_QUEUE = int(os.environ.get("G98_CAMD_PIPE_QUEUE", "1"))
 # 源帧间隔 EMA 的夹取范围（秒），10~60fps，防止异常抖动把排空节拍带飞。
 PERIOD_MIN = 1.0 / 60.0
 PERIOD_MAX = 1.0 / 10.0
@@ -788,8 +788,9 @@ class PipeDecoder(threading.Thread):
         # avformat_find_stream_info, discarding the very first keyframe (SPS/PPS + IDR)
         # that MediaRecorder emits once at t=0, causing 0 decoded frames forever.
         cmd = [FFMPEG, "-hide_banner", "-loglevel", "warning",
-               "-probesize", "131072", "-analyzeduration", "200000",
-               "-flags", "low_delay",
+               "-probesize", "16384", "-analyzeduration", "0",
+               "-fflags", "+flush_packets", "-flags", "low_delay",
+               "-threads", "1",
                "-f", self.fmt, "-i", "-", "-vf", vf,
                "-fps_mode", "vfr", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -889,8 +890,8 @@ class NodeRouter:
         # ---- 平滑排空与帧时间戳（P0/P1）----
         # frame_id 每解码出一帧 +1，写线程用它统计重复帧（同一 id 连写=重复）。
         self.frame_id = 0
-        # pipe 源的有界帧队列：(frame, frame_id, 入队BOOTTIME) 三元组。
-        self.pipe_q = collections.deque(maxlen=max(2, PIPE_QUEUE))
+        # pipe 源的有界帧队列：(frame, frame_id, 入队BOOTTIME) 三元组；默认仅保留最新 1 帧避免人脸炫彩时序积压。
+        self.pipe_q = collections.deque(maxlen=max(1, PIPE_QUEUE))
         self.period_ema = 0.0        # 源帧间隔 EMA（秒，快，用于延迟估计）
         self.period_slow = 0.0       # 源帧间隔慢 EMA（秒，用于排空节拍，抗簇抖动）
         self.src_times = collections.deque(maxlen=61)  # 最近 61 帧的到达时刻（BOOTTIME 秒）
@@ -1080,7 +1081,7 @@ class NodeRouter:
                     # 队列积压到 3 帧说明已落后源 ~120ms，再逐帧排队只会让延迟
                     # 继续滚大：直接合并到最新一帧（丢掉中间的旧帧），保持画面
                     # 实时。源 25fps 与排空节拍同速时正常不会触发。
-                    while len(self.pipe_q) > 2:
+                    while len(self.pipe_q) > max(1, PIPE_QUEUE):
                         self.pipe_q.popleft()
                     if self.pipe_q:
                         frame, frame_id, enq = self.pipe_q.popleft()

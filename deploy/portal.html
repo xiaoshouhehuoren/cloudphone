@@ -347,17 +347,19 @@ function startWssScreen(){
         if(scrv.buffered && scrv.buffered.length){
           const end = scrv.buffered.end(scrv.buffered.length - 1);
           const lag = end - scrv.currentTime;
-          if(lag > 0.25){
-            scrv.currentTime = Math.max(0, end - 0.06);
-          }else if(lag > 0.12){
-            scrv.playbackRate = 1.12;
+          // 低延迟追帧：人脸炫彩反光对下屏时延敏感，缓冲超过 80ms 立即跳追到最新 20ms 内
+          if(lag > 0.08){
+            scrv.currentTime = Math.max(0, end - 0.02);
+            if(scrv.playbackRate !== 1.0) scrv.playbackRate = 1.0;
+          }else if(lag > 0.045){
+            scrv.playbackRate = 1.15;
           }else if(scrv.playbackRate !== 1.0){
             scrv.playbackRate = 1.0;
           }
         }
         if(scrv.paused && gotInit) scrv.play().catch(() => {});
       }catch(_){}
-    }, 200);
+    }, 80);
   });
 }
 
@@ -679,8 +681,8 @@ async function gum(lens){
 }
 // 分片间隔与 RTT 决定相机帧时间戳要回推多少：camd 用 write_boot - (RTT/2 + 分片/2 + 解码)
 // 反推采集时刻，HAL 再把它写成 ANDROID_SENSOR_TIMESTAMP。
-// 60ms 分片在 25fps 下每片 1~2 帧，兼顾低延迟与封装开销（40ms 过碎易卡在公网 WSS）。
-const CAM_SLICE_MS = 60;
+// 40ms 分片在 25fps 下对齐单帧间隔（1帧/片），压低炫彩反光往返时延（1.4Mbps 下单片 ~7KB）。
+const CAM_SLICE_MS = 40;
 let netRttMs = 0, camDelayMs = 0;
 function sendCamClock(ws){
   if(!ws || ws.readyState !== 1) return;

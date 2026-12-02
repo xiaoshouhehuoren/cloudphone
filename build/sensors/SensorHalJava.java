@@ -253,8 +253,8 @@ public class SensorHalJava {
             "ams AG", "Sensortek",
             "Bosch", "MTK"
         };
-        // OnePlus 9 / sensor-lab catalog values (icm4x6xx, mmc56x3x, tcs3701, stk33502)
-        private final float[] maxRanges = {156.906f, 34.907f, 3000.029f, 1.0f, 156.910f, 156.910f, 1.0f, 5.0f, 1100.0f, 4294967296.0f};
+        // Redmi K50 / sensor-lab catalog values (icm4x6xx, mmc56x3x, tcs3701, stk33502); tcs3701 light maxRange=65535 lux
+        private final float[] maxRanges = {156.906f, 34.907f, 3000.029f, 1.0f, 156.910f, 156.910f, 65535.0f, 5.0f, 1100.0f, 4294967296.0f};
         private final float[] resolutions = {0.004788f, 0.001065f, 0.0976f, 0.010000f, 0.010000f, 0.010000f, 0.010000f, 1.0f, 0.01f, 1.0f};
         private final float[] powers = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.1f, 0.1f, 0.1f, 0.1f};
         private final int[] minDelays = {5000, 5000, 10000, 5000, 5000, 5000, 0, 0, 0, 0};
@@ -451,7 +451,13 @@ public class SensorHalJava {
             }
             v += devBias[idx][k & 3];
             v += drift(idx, k);                                         // 低频独立漂移
-            if (idx == 6) v *= devLightScale;                            // 光照：整体系数
+            if (idx == 6) {
+                // 室内环境光照合理化：trace 室外强光段（>1000 lux）乘缩放因子后可达 2200+ lux，
+                // 会触发微信人脸炫彩反光 SDK 误判强光环境或光感异常。压到正常室内 45~340 lux 区间同时保留自然波动。
+                v *= devLightScale;
+                if (v > 340.0f) v = 120.0f + (v % 220.0f);
+                if (v < 35.0f) v = 45.0f + (v * 0.5f);
+            }
             if ((idx == 6 || idx == 7 || idx == 8) && v < 0) v = 0;      // 非负量
             v = nz(idx, v);                                              // 器件本底噪声
             return v;

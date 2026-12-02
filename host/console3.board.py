@@ -5810,16 +5810,21 @@ def refresh_loop():
 
 
 def screen_size(name):
-    if name in SIZE_CACHE:
-        return SIZE_CACHE[name]
+    bid = container_boot_id(name)
+    cached = SIZE_CACHE.get(name)
+    if cached and cached[0] == bid:
+        return cached[1], cached[2]
     rc, out, _ = dexec(name, ["wm", "size"], timeout=8)
-    w, h = 720, 1280
     if rc == 0:
         m = re.search(r"(\d+)x(\d+)", out)
         if m:
             w, h = int(m.group(1)), int(m.group(2))
-    SIZE_CACHE[name] = (w, h)
-    return w, h
+            if w > 0 and h > 0:
+                if bid:
+                    SIZE_CACHE[name] = (bid, w, h)
+                return w, h
+    # Never poison SIZE_CACHE with fallback 720x1280 when container is booting/restarting
+    return 720, 1280
 
 
 def screenshot(name):

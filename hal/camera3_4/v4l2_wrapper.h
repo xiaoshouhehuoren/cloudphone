@@ -155,6 +155,7 @@ class V4L2Wrapper {
   struct MappedBuffer {
     void* start = nullptr;
     size_t length = 0;
+    bool queued = false;
   };
   std::vector<MappedBuffer> mapped_buffers_;
 
