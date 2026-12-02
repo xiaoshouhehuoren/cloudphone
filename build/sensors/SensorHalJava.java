@@ -439,7 +439,14 @@ public class SensorHalJava {
         }
 
         private float pick(float[] lv, int k, int idx, int off) {
-            if (lv != null && k < lv.length) return lv[k];
+            if (lv != null && k < lv.length) {
+                float v = lv[k];
+                if ((idx == 6 || idx == 7 || idx == 8) && v < 0) v = 0;
+                // 门户 /ws/sensor 推送频率 (~16Hz) 低于 App 采样率 (~45-50Hz)，
+                // 若原样返回会导致连续多帧完全相等（uniq~25% 被判合成传感器）。
+                // 对 IMU 通道同样叠加真机量级的微弱底噪并按器件分辨率量化，姿态与均值不变、唯一率 ~100%。
+                return nz(idx, v);
+            }
             if (off < 0) return 0.0f;
             float v;
             if (idx == 3) {

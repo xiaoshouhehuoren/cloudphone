@@ -491,19 +491,29 @@ def values_for(state, now):
     return nodes, status, ac, temp_tenths, charge_counter
 
 
+def _atomic_write_cmd(path, value):
+    # 原子替换：先写同目录隐藏临时文件再 mv -f，避免 '>' 截断成 0 字节时被 Android healthd
+    # 读到空 capacity 并解析为电量 0% 触发 system_server 'shutdown,battery' 强制关机（Exit 130）。
+    d, base = path.rsplit("/", 1)
+    tmp = "%s/.%s.tmp" % (d, base)
+    return "printf '%%s\\n' %s > %s && mv -f %s %s" % (
+        shlex.quote(str(value)),
+        shlex.quote(tmp),
+        shlex.quote(tmp),
+        shlex.quote(path),
+    )
+
+
 def apply_nodes(name, nodes, ac=1):
     lines = [
-        "mkdir -p /sys/class/power_supply/ac /sys/class/power_supply/usb",
-        "printf 'Mains\\n' > /sys/class/power_supply/ac/type",
-        "printf '%d\\n' > /sys/class/power_supply/ac/online" % (1 if ac else 0),
-        "printf 'USB\\n' > /sys/class/power_supply/usb/type",
-        "printf '0\\n' > /sys/class/power_supply/usb/online",
+        "mkdir -p /sys/class/power_supply/ac /sys/class/power_supply/usb /sys/class/power_supply/battery",
+        _atomic_write_cmd("/sys/class/power_supply/ac/type", "Mains"),
+        _atomic_write_cmd("/sys/class/power_supply/ac/online", 1 if ac else 0),
+        _atomic_write_cmd("/sys/class/power_supply/usb/type", "USB"),
+        _atomic_write_cmd("/sys/class/power_supply/usb/online", 0),
     ]
     for key, value in nodes.items():
-        lines.append(
-            "printf '%%s\\n' %s > /sys/class/power_supply/battery/%s"
-            % (shlex.quote(str(value)), key)
-        )
+        lines.append(_atomic_write_cmd("/sys/class/power_supply/battery/%s" % key, value))
     script = "\n".join(lines) + "\n"
     r = run(["docker", "exec", "-i", name, "sh", "-s"], input_text=script, timeout=12)
     if r.returncode != 0:
