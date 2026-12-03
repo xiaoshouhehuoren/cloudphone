@@ -66,6 +66,7 @@ create() {
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
     ro.product.board="$DEVICE" ro.board.platform="$PLATFORM" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
+    androidboot.redroid_net_ndns=2 androidboot.redroid_net_dns1=223.5.5.5 androidboot.redroid_net_dns2=119.29.29.29 \
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
 }
 ensure_excluded_hardware() {
@@ -110,6 +111,18 @@ ensure_regional_settings() {
   [ "$CURRENT" = "$WANT_LOCALE" ] || docker exec "$C" setprop persist.sys.locale "$WANT_LOCALE"
   CURRENT=$(docker exec "$C" settings get global system_locales 2>/dev/null | tr -d '\r' || true)
   [ "$CURRENT" = "$WANT_LOCALE" ] || docker exec "$C" settings put global system_locales "$WANT_LOCALE"
+  # 国内 Captive Portal 204 探测地址（替换被墙的 connectivitycheck.gstatic.com，确保 NET_CAPABILITY_VALIDATED）
+  local WANT_CP_HTTPS="https://connect.rom.miui.com/generate_204"
+  local WANT_CP_HTTP="http://connect.rom.miui.com/generate_204"
+  local WANT_CP_FB="http://connectivitycheck.platform.hicloud.com/generate_204"
+  CURRENT=$(docker exec "$C" settings get global captive_portal_https_url 2>/dev/null | tr -d '\r' || true)
+  if [ "$CURRENT" != "$WANT_CP_HTTPS" ]; then
+    docker exec "$C" settings put global captive_portal_https_url "$WANT_CP_HTTPS" >/dev/null 2>&1 || true
+    docker exec "$C" settings put global captive_portal_http_url "$WANT_CP_HTTP" >/dev/null 2>&1 || true
+    docker exec "$C" settings put global captive_portal_fallback_url "$WANT_CP_FB" >/dev/null 2>&1 || true
+    docker exec "$C" settings put global captive_portal_other_fallback_urls "$WANT_CP_FB,http://wifi.vivo.com.cn/generate_204" >/dev/null 2>&1 || true
+    docker exec "$C" sh -c 'ip link set eth0 down; sleep 1; ip link set eth0 up' >/dev/null 2>&1 || true
+  fi
 }
 
 ensure_adbkeyboard() {
@@ -640,6 +653,31 @@ head -c 4 /sys/fs/selinux/policy >/dev/null 2>&1 || true
 [ -f "$M/dt/model" ] && [ -e /sys/firmware/devicetree/base/model ] && mount --bind "$M/dt/model" /sys/firmware/devicetree/base/model 2>/dev/null
 [ -f "$M/dt/compatible" ] && [ -e /sys/firmware/devicetree/base/compatible ] && mount --bind "$M/dt/compatible" /sys/firmware/devicetree/base/compatible 2>/dev/null
 [ -d /sys/devices/virtual/video4linux ] && mount --bind /sys/devices/virtual/video4linux /sys/class/video4linux 2>/dev/null
+EOF
+  ' >/dev/null 2>&1 || true
+
+  # 同步写入国内 DNS 种子（对已存在的老容器，ipconfigstore 默认写 8.8.8.8，在 post-fs-data 阶段改写为 223.5.5.5 + 119.29.29.29）
+  docker exec "$C" /system/bin/sh -c '
+    P=/vendor/bin/post-fs-data.vm.sh
+    [ -f "$P" ] || exit 0
+    if grep -q "domestic dns seed" "$P" 2>/dev/null; then
+      exit 0
+    fi
+    cat <<'"'"'EOF'"'"' >> "$P"
+
+# domestic dns seed: replace ipconfigstore default 8.8.8.8 with 223.5.5.5 + 119.29.29.29
+F=/data/misc/ethernet/ipconfig.txt
+if [ -f "$F" ] && grep -q "8.8.8.8" "$F" 2>/dev/null; then
+  SZ=$(wc -c < "$F" 2>/dev/null | tr -d " \r\n")
+  if [ -n "$SZ" ] && [ "$SZ" -gt 40 ]; then
+    PRE=$((SZ - 29))
+    {
+      dd if="$F" bs=1 count="$PRE" 2>/dev/null
+      printf "\000\003dns\000\011223.5.5.5\000\003dns\000\014119.29.29.29\000\002id\000\004eth0\000\003eos"
+    } > "$F.new" && chown system:system "$F.new" && chmod 600 "$F.new" && mv -f "$F.new" "$F"
+    rm -f /data/misc/apexdata/com.android.tethering/misc/ethernet/ipconfig.txt 2>/dev/null
+  fi
+fi
 EOF
   ' >/dev/null 2>&1 || true
 
