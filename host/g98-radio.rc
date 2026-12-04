@@ -1,0 +1,34 @@
+# g98-radio.rc -- virtual SIM/RIL wiring for G98 containers (injected by wx-start.sh).
+#
+# /vendor is a writable but non-persistent layer in the container (the image is
+# not modified), so this file and the binaries it starts must be re-injected on
+# every container start.
+#
+#   * vendor.rild.libpath / vendor.rild.libargs make the stock rild load
+#     libreference-ril.so and act as a TCP AT client on 127.0.0.1:9106.
+#     The quoted argument is REQUIRED: unquoted "-p 9106" is split into two
+#     argv entries and reference-ril then reports "RIL_Init argc = 4".
+#   * g98-vmodem must listen in the SAME network namespace as rild, hence an
+#     init service here rather than a host/nsenter daemon.
+#   * it lives in /vendor/bin because /data/local/tmp is mounted noexec in the
+#     redroid container ("can't execute: Permission denied"), and it is started
+#     before rild so that reference-ril's first connect() succeeds instead of
+#     burning its 10 s retry loop.
+#   * ro.radio.noril is dropped from /vendor/build.prop by wx-start.sh at the
+#     same time, otherwise RadioConfigService never binds the HAL.
+#   * the AT trace log MUST live where the radio uid can create it; /vendor is
+#     root-owned, so /data/local/tmp is chmod'ed below and the binary is given
+#     the path as argv[2].
+
+on early-init
+    setprop vendor.rild.libpath /vendor/lib64/libreference-ril.so
+    setprop vendor.rild.libargs "-p 9106"
+
+on post-fs-data
+    chmod 0777 /data/local/tmp
+
+service g98-vmodem /vendor/bin/g98-vmodem 9106 /data/local/tmp/vmodem.log
+    class core
+    user radio
+    group radio inet
+    oneshot

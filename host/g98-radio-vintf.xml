@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- radio HIDL HAL declaration for the virtual-SIM environment.
+     Only declare the versions this libril actually registers: /vendor/lib64/libril.so
+     calls registerAsService() for android.hardware.radio@1.1::IRadio (V1_1 derives
+     from V1_0, so 1.0 comes for free). Declaring a higher minor version makes RILJ
+     poll a service nobody serves and wait forever.
+     Do NOT repeat the same major version in <version> tags: libvintf rejects the
+     whole manifest with "Duplicated major version" and then no HAL registers at all. -->
+<manifest version="1.0" type="device">
+    <hal format="hidl">
+        <name>android.hardware.radio</name>
+        <transport>hwbinder</transport>
+        <version>1.1</version>
+        <interface>
+            <name>IRadio</name>
+            <instance>slot1</instance>
+        </interface>
+        <interface>
+            <name>ISap</name>
+            <instance>slot1</instance>
+        </interface>
+    </hal>
+</manifest>

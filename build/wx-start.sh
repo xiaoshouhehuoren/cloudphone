@@ -185,6 +185,9 @@ ensure_sensors() {
   # 每秒重试，system_server 卡在启动，boot_completed 永远为空。
   docker exec "$C" sh -c "if [ -f /vendor/etc/vintf/manifest.xml ] && grep -q android.hardware.gnss /vendor/etc/vintf/manifest.xml; then grep -v android.hardware.gnss /vendor/etc/vintf/manifest.xml > /data/local/tmp/m.xml && cat /data/local/tmp/m.xml > /vendor/etc/vintf/manifest.xml; fi" >/dev/null 2>&1 || true
   echo "$C: sensor stack installed, restarting to load it" >> /var/log/g98-wx-start.log
+  # 重启会连带销毁容器 netns 里的 hwsim 射频（hwsim 射频数是 modprobe 时定死的，丢了补不回来），
+  # 所以先把 phy 搬回宿主 netns，起来后由 ensure_wifi_stack 重新注入。
+  [ -x /root/g98-wifi-detach.sh ] && /root/g98-wifi-detach.sh "$C" >/dev/null 2>&1 || true
   docker restart "$C" >/dev/null 2>&1 || true
   attach_tcp_keepalive
   local i

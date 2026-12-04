@@ -28,26 +28,95 @@ if [ -n "$ETH_MAC" ]; then
   fi
 fi
 
-# 2) 若容器内尚无 wlan0：若还没有任何 wlan* 则移入 hwsim$N，再把容器内 wlan* 重命名为 wlan0 并设置 MAC
-if ! nsenter -t "$PID" -n ip link show wlan0 >/dev/null 2>&1; then
-  CUR_IF=$(nsenter -t "$PID" -n ip -o link show 2>/dev/null | awk -F': ' '$2 ~ /^wlan[0-9]+$/ {print $2; exit}')
-  if [ -z "$CUR_IF" ]; then
-    PHY=$(ls "/sys/devices/virtual/mac80211_hwsim/hwsim${N}/ieee80211" 2>/dev/null | head -n1 || true)
-    if [ -z "$PHY" ]; then
-      echo "g98-wifi-attach: $C hwsim${N} phy not in host netns" >&2
-      exit 1
-    fi
-    iw phy "$PHY" set netns "$PID"
-    sleep 0.2
-    CUR_IF=$(nsenter -t "$PID" -n ip -o link show 2>/dev/null | awk -F': ' '$2 ~ /^wlan[0-9]+$/ {print $2; exit}')
-  fi
-  if [ -n "$CUR_IF" ] && [ "$CUR_IF" != "wlan0" ]; then
-    nsenter -t "$PID" -n ip link set "$CUR_IF" down 2>/dev/null || true
-    nsenter -t "$PID" -n ip link set "$CUR_IF" name wlan0
-  fi
-  nsenter -t "$PID" -n ip link set wlan0 down 2>/dev/null || true
-  nsenter -t "$PID" -n ip link set wlan0 address "$W_MAC" 2>/dev/null || true
+# 2) 让容器里恰好有一张无线网卡，且名为 wlan0
+#
+# 背景（踩过的坑，改动这段前务必读）：
+#  · mac80211 的射频单位是 phy，不是 netdev —— 单独把某个 wlanN 搬 netns 会被内核拒绝
+#    （"Invalid argument"），所以 detach/attach 必须整 phy 搬，而搬 phy 会把它名下所有
+#    netdev 一起带走。因此"谁拥有哪颗 phy"必须唯一，一旦串号，两个容器就会互相抢。
+#  · 跨 netns 移动后 netdev 名字保持不变，所以 detach 会先把它改名成 g98park<N>，
+#    attach 再按这个名字认领自己那份；绝不能"随便挑一个空闲射频"，否则会领错。
+#  · iw 在容器里解析不了已被 pin 走的 phy 名字（容器 /sys 是宿主 sysfs 视图），
+#    但 "iw dev <if> info" 里的 wiphy 序号是可靠的，所以一律按序号操作。
+
+PARK="g98park$N"
+
+ct_ifaces() {  # 容器内的无线接口名列表
+  # 注意：iw dev 的输出里 "Interface" 前面有制表符（phy#N 段缩进），不能锚定 /^Interface/，
+  # 否则永远匹配不到，脚本会误判"容器里一个无线接口都没有"，反复去宿主领新射频。
+  nsenter -t "$PID" -n iw dev 2>/dev/null | awk '/^[ \t]*Interface / {print $2}'
+}
+ct_wiphy() {   # $1=接口名 -> wiphy 序号
+  nsenter -t "$PID" -n iw dev "$1" info 2>/dev/null | awk '/^[ \t]*wiphy/ {print $2; exit}'
+}
+host_phy_idx() {  # $1=宿主接口名 -> wiphy 序号
+  readlink -f "/sys/class/net/$1/phy80211" 2>/dev/null | sed 's#.*/phy##'
+}
+host_phy_ifaces() {  # $1=wiphy 序号 -> 该 phy 名下的宿主接口名
+  local f
+  for f in /sys/class/net/*; do
+    [ -n "$1" ] || return 0
+    [ "$(host_phy_idx "$(basename "$f")")" = "$1" ] && basename "$f"
+  done
+}
+
+# 2a) 先认自己那份：g98park$N / hwsim$N，其次才是已有的 wlan0
+WANT=""
+for i in $(ct_ifaces); do
+  case "$i" in "$PARK"|"hwsim$N") WANT="$i" ;; esac
+done
+if [ -z "$WANT" ]; then
+  ct_ifaces | grep -qx wlan0 && WANT=wlan0
 fi
+
+# 2b) 容器里其它射频（别的容器串进来的、历史遗留的）一律还回宿主，避免重复占用
+for i in $(ct_ifaces); do
+  [ "$i" = "$WANT" ] && continue
+  p=$(ct_wiphy "$i")
+  [ -n "$p" ] || continue
+  nsenter -t "$PID" -n ip link set "$i" down 2>/dev/null || true
+  nsenter -t "$PID" -n /root/g98-netns phy "$p" 1 >/dev/null 2>&1 || true
+done
+
+# 2c) 容器里一颗都没有：从宿主领一台（优先自己 parked 的那颗）
+if [ -z "$WANT" ]; then
+  PHYIDX=""
+  for cand in "$PARK" "hwsim$N"; do
+    p=$(host_phy_idx "$cand")
+    if [ -n "$p" ]; then PHYIDX="$p"; WANT="$cand"; break; fi
+  done
+  if [ -z "$PHYIDX" ]; then
+    for p in /sys/class/ieee80211/phy*; do
+      idx=${p##*phy}
+      ifs=$(host_phy_ifaces "$idx")
+      [ "$(echo "$ifs" | wc -w)" = "1" ] || continue
+      iw dev "$ifs" info 2>/dev/null | grep -q "type AP" && continue
+      PHYIDX="$idx"
+      WANT="$ifs"
+      break
+    done
+  fi
+  if [ -z "$PHYIDX" ]; then
+    echo "g98-wifi-attach: $C no spare hwsim phy left in host netns (all radios pinned)" >&2
+    exit 1
+  fi
+  if ! /root/g98-netns phy "$PHYIDX" "$PID" >/dev/null 2>&1; then
+    iw phy "phy$PHYIDX" set netns "$PID" || {
+      echo "g98-wifi-attach: $C cannot move phy$PHYIDX into container" >&2
+      exit 1
+    }
+  fi
+  sleep 0.3
+  WANT=$(ct_ifaces | head -n1)
+fi
+
+if [ -n "$WANT" ] && [ "$WANT" != "wlan0" ]; then
+  nsenter -t "$PID" -n ip link set "$WANT" down 2>/dev/null || true
+  nsenter -t "$PID" -n ip link set "$WANT" name wlan0 2>/dev/null || true
+fi
+nsenter -t "$PID" -n ip link set wlan0 down 2>/dev/null || true
+nsenter -t "$PID" -n ip link set wlan0 address "$W_MAC" 2>/dev/null || true
+
 
 # 3) 遮蔽 /sys/module/mac80211_hwsim（不让 App 枚举到 hwsim 模块目录）
 docker exec "$C" sh -c '

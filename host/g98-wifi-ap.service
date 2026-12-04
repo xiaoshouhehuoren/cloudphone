@@ -1,12 +1,12 @@
 [Unit]
-Description=G98 Virtual 5GHz Wi-Fi AP (mac80211_hwsim + hostapd + dnsmasq)
+Description=G98 Virtual Wi-Fi AP + neighbor hotspots (mac80211_hwsim + hostapd + dnsmasq)
 After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 ExecStart=/root/g98-wifi-ap.sh
-ExecStopPost=/bin/sh -c 'pkill -f "dnsmasq.*g98-wifi" 2>/dev/null || true'
+ExecStopPost=/bin/sh -c 'pkill -f "hostapd.*nb_" 2>/dev/null || true; pkill -f "g98-wifi-drift" 2>/dev/null || true; pkill -f "dnsmasq.*g98-wifi" 2>/dev/null || true'
 Restart=always
 RestartSec=3
 
