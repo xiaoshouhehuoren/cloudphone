@@ -111,7 +111,8 @@ if [ -z "$WANT" ]; then
     for f in /sys/class/net/*; do
       cand=$(basename "$f")
       case "$cand" in
-        g98h*|g98ct*|g98park*|wlan0|wlan1|wlan7|wlan8|wlan9|wlan10|wlan11|wlan12) continue ;;
+        # wlan1 是空余射频（hwsim1 不承载 BSS），允许作为孤儿被认领；wlan0 仍保留给主口。
+        g98h*|g98ct*|g98park*|wlan0|wlan7|wlan8|wlan9|wlan10|wlan11|wlan12) continue ;;
       esac
       [ "$(cat "/sys/class/net/$cand/type" 2>/dev/null)" = "1" ] || continue   # 1 = ARPHRD_ETHER（含无线）
       [ -e "/sys/class/net/$cand/phy80211" ] || continue

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run persona egress audit every 6 hours
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+Persistent=true
+Unit=g98-persona-audit.service
+
+[Install]
+WantedBy=timers.target

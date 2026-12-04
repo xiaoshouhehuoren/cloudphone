@@ -1,0 +1,11 @@
+[Unit]
+Description=G98 persona egress audit (alert on drift, never rotate)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /root/persona.py audit --all --alert-cmd '/usr/bin/logger -t persona-drift EGRESS DRIFT: persona/egress mismatch, inspect /var/log/persona-audit.log'
+# 审计只读：绝不重建人格。漂移是告警，不是自动化动作。
+Nice=10

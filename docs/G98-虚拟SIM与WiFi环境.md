@@ -309,3 +309,90 @@ docker start wx1 && /root/g98-wifi-attach.sh wx1
 | wx5 | 10.88.0.165 | LOADED | 46002 | MERCURY_5G_dc16 | -42 | 6 | 89860097839929567433 | 0 |
 
 五台 `verdict=未发现明显风险`、`score=0`，87 项 = OK 62 / INFO 22 / PASS 3，RISK 0。
+
+## 5. 一键生成/轮换身份：persona
+
+`/root/persona.py` 把「身份」从脚本里的随机数改成**由出口派生的持久人格**。设计前提：
+
+- **IP 是装机输入，不是运行时输入。** 出口不变 → 人格不变，`apply` 是幂等 no-op（<1s，不动容器）。
+- **出口漂移只告警，绝不自动换人格。** 一次网络抖动不该变成一次身份变更（`audit` 只读，systemd timer 每 6h 跑）。
+- **持久代理下 `--pin` 是主流做法**：装机时人工核对一次地理与运营商并写死，之后不再依赖免费 IP 库。
+- 主身份放容器外 `/srv/vmdata/<C>/persona.json`；容器可见的只有渲染产物 `modem.prop` 与 `g98-wifi.prop`。
+- 全局清单 `/srv/vmdata/persona-registry.json` 保证五台 ICCID/IMSI/IMEI/号码/SSID/BSSID/GPS 不撞车。
+
+### 5.1 命令
+
+```bash
+# 体检一台代理（买之前筛 IP：hosting/代理标注/两库冲突）
+persona.py inspect-proxy socks5://user:pass@host:1080
+
+# 看每台容器当前的真实出口（direct 走 netns 内按 IP 直连；proxy 走宿主 --proxy）
+persona.py probe --all [--json]
+
+# 首次接管：派生 + 渲染 + 落盘 + 生效（--dry-run 只看不写）
+persona.py adopt wx1 --proxy socks5://...:1080 --pin CN/Zhejiang/Hangzhou/ChinaMobile
+persona.py adopt wx1 --dry-run          # 离线预览会变成什么
+
+# 日常：与人格对齐（出口没变就是 no-op；重启后必须跑这一条）
+persona.py apply --all
+
+# 换代理 = 换人格（唯一会重建身份的操作，24h 冷却）
+persona.py rotate wx1 --proxy socks5://new:1080 --reason 'switched to Ningbo Telecom'
+
+# 长期监控：出口是否还和人格对得上（只告警）
+persona.py audit --all --alert-cmd '/usr/bin/logger -t persona-drift ...'
+persona.py show wx1 / export --out f.json / import f.json
+persona.py registry / verify --all [--with-riskcheck]
+```
+
+退出码：`0` 正常 / `2` 探测失败 / `3` 一致性或唯一性失败 / `4` 代理不可达 / `5` 机房 IP 被拒 / `6` rotate 冷却 / `7` 出口漂移（人格仍生效） / `8` 人格与出口城市不符。
+
+### 5.2 派生规则（IP 只提供约束，具体值在约束内随机后写死）
+
+| 出口属性 | 约束住什么 |
+| --- | --- |
+| country | MCC、运营商体系、locale、时区、机型市场 |
+| isp/asn | 运营商 → MNC（移动 46000/02/07/08、联通 46001/06/09、电信 46003/05/11、广电 46015），**以代理线路运营商为准，不看免费库 ASN** |
+| region+city | MSISDN 号段、LAC/CI、GPS（城市内 ±0.05°）、时区 |
+| mobile / hosting / proxy | hosting 是准入闸门（默认拒绝）；mobile 只影响蜂窝画像 |
+| 家宽 ISP | SSID 品牌风格（移动 CMCC-5G-xxxx、电信 ChinaNet-xxxx、联通 ChinaUnicom-xxxx）与邻居品牌分布 |
+
+种子：`seed = HMAC(/srv/vmdata/.persona-secret, container | egress_fp | generation)`，
+`egress_fp = sha256(cc|region|city|asn|is_mobile)[:16]`。**不含 IP 本身** —— 出口 IP 是供应商内部实现，可能维护而变；城市/运营商才是不变量。
+
+一致性硬校验（`verify` 会断言）：ICCID 的 issuer 段 == mccmnc、IMSI 前 5 位 == mccmnc、MSISDN 前缀属于该运营商、时区 == 城市时区、GPS 落在城市框内、5GHz 信道必须是 hwsim 支持的 149/157/161。
+
+### 5.3 生效顺序（跳步会留下半截状态）
+
+1. 写渲染产物 `modem.prop` / `g98-wifi.prop`（宿主侧，容器 bind mount 直接可见）
+2. `setprop persist.vendor.radio.iccid`（persist 落 /data，重启后仍在）
+3. Wi-Fi：`g98-wifi-home.sh <C>` 只重建这一台的家宽 BSS（几秒断网），不碰邻居和别的机器
+4. SIM：**必须整容器重启**。`atmodemd` 在 boot 时读 `modem.prop`，而 `libreference-ril` 只在
+   `RIL_Init` 时连一次 9106 —— 单独 `ctl.restart atmodemd` 会让 rild 握着死连接，
+   症状是 `gsm.sim.state` 卡在 `NOT_READY` 或掉成 `CARD_NOT_PRESENT`。
+
+### 5.4 巡检
+
+`g98-persona-audit.service` + `.timer`（`OnBootSec=15min`，`OnUnitActiveSec=6h`，`Persistent=true`）每 6 小时跑一次
+`persona.py audit --all --alert-cmd ...`，结果追加到 `/var/log/persona-audit.log`。**只告警，不重建。**
+
+### 5.5 已知限制
+
+- direct 模式下五台共享同一个出口 IP（板子 CGNAT），persona 只能让设备/号码/小区/SSID 互不相同，
+  降低「同一人批量设备」的判定强度；要彻底分开必须每台一条独立代理出口。
+- 免费 IP 库对住宅代理识别不准（`hosting=true` 准确，`proxy` 字段对住宅代理常为 false）；
+  两库冲突时 `probe` 标 `conflicts`，`--strict` 下拒绝落地。
+- `--pin` 与免费库归因可能矛盾，此时以 `--pin` 为准（这是持久代理下的正确做法）。
+
+### 5.6 运维注记（实际部署踩到的三点）
+
+1. **modem.prop 有两份路径**：旧版 `atmodem.rc` 的 argv[3] 是 `/data/local/tmp/modem.prop`，新版是 `/data/vendor/radio/modem.prop`。
+   `persona.py` 两个路径都写（`modem_targets()`），否则会出现「persona 说 46007、`gsm.operator.numeric` 还是 46008」这种假不一致。
+   根治办法是用 `cloudphone/host/atmodem.rc` 统一覆盖 `/vendor/etc/init/atmodem.rc`（docker cp + chmod 644 + 重启容器），然后删掉旧路径文件。
+2. **`gsm.sim.operator.numeric` / `gsm.operator.numeric` 来自调制解调器读的 IMSI，不是 `persist.vendor.radio.iccid`。**
+   所以改人格后必须让 `atmodemd` 真正重启（整容器 restart），并确认 `ps -A -o ARGS | grep atmodemd` 的 argv 指向新的 prop 路径。
+3. **容器重启后的第一次 `g98-wifi-attach.sh` 有时只把射频搬进容器就返回**（boot 未完成的分支），表现为 `ip=none`、`Wifi is disabled`。
+   再执行一次即可（第二次会 `svc wifi enable` + `cmd wifi connect-network`）。批量脚本里应对 `dumpsys connectivity` 做重试，而不是只看退出码。
+4. `g98-wifi-attach.sh` 的孤儿射频兜底已允许认领 `wlan1`（`wlan0` 仍保留给主口），因为 `docker rm -f` 重建容器后旧 `g98ct<N>` 会随 netns 消失，只剩 wlan1 这类空余口。
+
+
