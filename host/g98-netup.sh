@@ -84,19 +84,23 @@ if [ "$MODE" = "proxy" ] && [ "$PRIMARY" != "-" ]; then
   ipt4 -t nat -A G98_EGRESS_NAT -m mark --mark "$MARK" -j RETURN
   ipt4 -t nat -A G98_EGRESS_NAT -d 127.0.0.0/8 -j RETURN
   ipt4 -t nat -A G98_EGRESS_NAT -d 172.17.0.0/16 -j RETURN
+  ipt4 -t nat -A G98_EGRESS_NAT -d 10.88.0.0/24 -j RETURN
   ipt4 -t nat -A G98_EGRESS_NAT -d 169.254.0.0/16 -j RETURN
   ipt4 -t nat -A G98_EGRESS_NAT -d 224.0.0.0/4 -j RETURN
   ipt4 -t nat -A G98_EGRESS_NAT -p tcp -j REDIRECT --to-ports "$TCP_PORT"
   ipt4 -t nat -I OUTPUT 1 -j G98_EGRESS_NAT
 
-  # 3c) FILTER（fail-closed 阻断直连）：只放行带 MARK 的代理进程、lo、docker0 bridge 与本地代理端口
+  # 3c) FILTER（fail-closed 阻断直连）：只放行带 MARK 的代理进程、lo、docker0/虚拟Wi-Fi局域网、DHCP 与本地代理端口
   #     所有未标记的外网 UDP(含 QUIC/STUN/外泄 DNS)、ICMP、TCP 直连与 IPv6 全部 REJECT
   ipt4 -N G98_EGRESS_OUT
   ipt4 -A G98_EGRESS_OUT -o lo -j RETURN
   ipt4 -A G98_EGRESS_OUT -m mark --mark "$MARK" -j RETURN
   ipt4 -A G98_EGRESS_OUT -d 127.0.0.0/8 -j RETURN
   ipt4 -A G98_EGRESS_OUT -d 172.17.0.0/16 -j RETURN
+  ipt4 -A G98_EGRESS_OUT -d 10.88.0.0/24 -j RETURN
+  ipt4 -A G98_EGRESS_OUT -p udp --sport 68 --dport 67 -j RETURN
   ipt4 -A G98_EGRESS_OUT -p udp --dport 53 -d 8.8.8.8 -j RETURN
+  ipt4 -A G98_EGRESS_OUT -p udp --dport 53 -d 223.5.5.5 -j REJECT --reject-with icmp-admin-prohibited
   ipt4 -A G98_EGRESS_OUT -j REJECT --reject-with icmp-admin-prohibited
   ipt4 -I OUTPUT 1 -j G98_EGRESS_OUT
 

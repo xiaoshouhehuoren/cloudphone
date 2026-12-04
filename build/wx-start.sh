@@ -121,7 +121,9 @@ ensure_regional_settings() {
     docker exec "$C" settings put global captive_portal_http_url "$WANT_CP_HTTP" >/dev/null 2>&1 || true
     docker exec "$C" settings put global captive_portal_fallback_url "$WANT_CP_FB" >/dev/null 2>&1 || true
     docker exec "$C" settings put global captive_portal_other_fallback_urls "$WANT_CP_FB,http://wifi.vivo.com.cn/generate_204" >/dev/null 2>&1 || true
-    docker exec "$C" sh -c 'ip link set eth0 down; sleep 1; ip link set eth0 up' >/dev/null 2>&1 || true
+    if ! docker exec "$C" ip link show wlan0 >/dev/null 2>&1; then
+      docker exec "$C" sh -c 'ip link set eth0 down; sleep 1; ip link set eth0 up' >/dev/null 2>&1 || true
+    fi
   fi
 }
 
@@ -618,6 +620,10 @@ sanitize_container() {
     if grep -q "/system/etc/g98/fake_power_supply" /proc/self/mountinfo 2>/dev/null && [ -d /system/etc/oem/fake_power_supply/battery ]; then
       mount --bind /system/etc/oem/fake_power_supply /sys/class/power_supply 2>/dev/null || true
     fi
+    mkdir -p "$M/empty_hwsim"
+    if [ -d /sys/module/mac80211_hwsim ] && ! grep -q " /sys/module/mac80211_hwsim " /proc/self/mountinfo 2>/dev/null; then
+      mount --bind "$M/empty_hwsim" /sys/module/mac80211_hwsim 2>/dev/null || true
+    fi
     rm -rf /system/etc/g98 2>/dev/null || true
     rm -f /core.* 2>/dev/null || true
     true
@@ -653,7 +659,16 @@ head -c 4 /sys/fs/selinux/policy >/dev/null 2>&1 || true
 [ -f "$M/dt/model" ] && [ -e /sys/firmware/devicetree/base/model ] && mount --bind "$M/dt/model" /sys/firmware/devicetree/base/model 2>/dev/null
 [ -f "$M/dt/compatible" ] && [ -e /sys/firmware/devicetree/base/compatible ] && mount --bind "$M/dt/compatible" /sys/firmware/devicetree/base/compatible 2>/dev/null
 [ -d /sys/devices/virtual/video4linux ] && mount --bind /sys/devices/virtual/video4linux /sys/class/video4linux 2>/dev/null
+[ -d "$M/empty_hwsim" ] && [ -d /sys/module/mac80211_hwsim ] && mount --bind "$M/empty_hwsim" /sys/module/mac80211_hwsim 2>/dev/null
 EOF
+  ' >/dev/null 2>&1 || true
+  # 已写入旧版 early identity seed 的容器增量补一条 mac80211_hwsim 遮蔽
+  docker exec "$C" /system/bin/sh -c '
+    P=/vendor/bin/post-fs-data.vm.sh
+    [ -f "$P" ] || exit 0
+    if ! grep -q "empty_hwsim" "$P" 2>/dev/null; then
+      printf "\n[ -d /data/local/tmp/.sysmeta/empty_hwsim ] && [ -d /sys/module/mac80211_hwsim ] && mount --bind /data/local/tmp/.sysmeta/empty_hwsim /sys/module/mac80211_hwsim 2>/dev/null\n" >> "$P"
+    fi
   ' >/dev/null 2>&1 || true
 
   # 同步写入国内 DNS 种子（对已存在的老容器，ipconfigstore 默认写 8.8.8.8，在 post-fs-data 阶段改写为 223.5.5.5 + 119.29.29.29）
@@ -709,6 +724,54 @@ finally:
     os.close(tree_fd)
 PY
     fi
+  fi
+}
+
+ensure_wifi_stack() {
+  # 部署 AOSP 33 原生 AIDL wpa_supplicant + libwifi-hal.so + 传递依赖库（均归档在 /root/artifacts/wifi-aosp33/）
+  # 幂等：文件存在且尺寸匹配时零拷贝，仅首次接入时写入 /vendor。
+  local SRC=/root/artifacts/wifi-aosp33
+  [ -d "$SRC" ] || return 0
+  [ -f "$SRC/wpa_supplicant" ] || return 0
+  local NEED=0
+  if ! docker exec "$C" test -x /vendor/bin/hw/wpa_supplicant 2>/dev/null; then
+    NEED=1
+  elif ! docker exec "$C" test -f /vendor/etc/init/wpa_supplicant.rc 2>/dev/null; then
+    NEED=1
+  elif ! docker exec "$C" test -f /vendor/etc/vintf/manifest/android.hardware.wifi.supplicant.xml 2>/dev/null; then
+    NEED=1
+  fi
+  if [ "$NEED" = "1" ]; then
+    docker exec "$C" mkdir -p /vendor/bin/hw /vendor/etc/wifi /vendor/etc/vintf/manifest /vendor/etc/init /vendor/lib64 2>/dev/null || true
+    docker cp "$SRC/wpa_supplicant" "$C:/vendor/bin/hw/wpa_supplicant" >/dev/null
+    docker cp "$SRC/libwifi-hal.so" "$C:/vendor/lib64/libwifi-hal.so" >/dev/null
+    docker cp "$SRC/wpa_supplicant.conf" "$C:/vendor/etc/wifi/wpa_supplicant.conf" >/dev/null
+    docker cp "$SRC/android.hardware.wifi.supplicant.xml" "$C:/vendor/etc/vintf/manifest/android.hardware.wifi.supplicant.xml" >/dev/null
+    for so in libkeystore-wifi-hidl.so libkeystore-engine-wifi-hidl.so android.system.wifi.keystore@1.0.so android.system.keystore2-V1-ndk.so android.hardware.security.keymint-V1-ndk.so; do
+      [ -f "$SRC/$so" ] && docker cp "$SRC/$so" "$C:/vendor/lib64/$so" >/dev/null
+    done
+    docker exec "$C" sh -c '
+      chmod 755 /vendor/bin/hw/wpa_supplicant
+      chmod 644 /vendor/lib64/libwifi-hal.so /vendor/etc/wifi/wpa_supplicant.conf /vendor/etc/vintf/manifest/android.hardware.wifi.supplicant.xml
+      chmod 644 /vendor/lib64/libkeystore-wifi-hidl.so /vendor/lib64/libkeystore-engine-wifi-hidl.so /vendor/lib64/android.system.wifi.keystore@1.0.so /vendor/lib64/android.system.keystore2-V1-ndk.so /vendor/lib64/android.hardware.security.keymint-V1-ndk.so 2>/dev/null || true
+      cat > /vendor/etc/init/wpa_supplicant.rc <<EOF
+service wpa_supplicant /vendor/bin/hw/wpa_supplicant -Dnl80211 -iwlan0 -c/vendor/etc/wifi/wpa_supplicant.conf -g@android:wpa_wlan0
+    interface aidl android.hardware.wifi.supplicant.ISupplicant/default
+    socket wpa_wlan0 dgram 660 wifi wifi
+    group system wifi inet
+    oneshot
+    disabled
+EOF
+      chmod 644 /vendor/etc/init/wpa_supplicant.rc
+      mkdir -p /data/vendor/wifi/wpa/sockets
+      chown -R wifi:wifi /data/vendor/wifi 2>/dev/null || true
+      chmod 770 /data/vendor/wifi /data/vendor/wifi/wpa /data/vendor/wifi/wpa/sockets 2>/dev/null || true
+    ' >/dev/null 2>&1 || true
+    # 重启 wifi HAL 以便载入新的 libwifi-hal.so（非 stub）
+    docker exec "$C" setprop ctl.restart vendor.wifi_hal_legacy >/dev/null 2>&1 || true
+  fi
+  if [ -x /root/g98-wifi-attach.sh ] && systemctl is-active --quiet g98-wifi-ap 2>/dev/null; then
+    /root/g98-wifi-attach.sh "$C" || true
   fi
 }
 
@@ -775,7 +838,9 @@ fi
 harden_keepalive
 mute_noisy_logs
 # Direct egress: no Android global proxy until an upstream proxy service is provided.
-docker exec "$C" ip route replace default via 172.17.0.1 dev eth0 2>/dev/null || true
+if ! docker exec "$C" sh -c 'dumpsys connectivity 2>/dev/null | grep -q "Transports: WIFI.*VALIDATED"' 2>/dev/null; then
+  docker exec "$C" ip route replace default via 172.17.0.1 dev eth0 2>/dev/null || true
+fi
 docker exec "$C" settings put global http_proxy :0 2>/dev/null || true
 docker exec "$C" settings delete global global_http_proxy_host 2>/dev/null || true
 docker exec "$C" settings delete global global_http_proxy_port 2>/dev/null || true
@@ -797,6 +862,7 @@ ensure_hw_aliases
 mask_proc_identity
 mask_v4l2_nodes
 sanitize_container
+ensure_wifi_stack
 start_touch
 sleep 2
 docker exec "$C" am start -n com.tencent.mm/.ui.LauncherUI >/dev/null 2>&1 || true
