@@ -9,7 +9,7 @@
 # 正常路径应该永远用不到它：容器重启前调 g98-wifi-detach.sh 就够了。
 set -u
 [ -x /root/g98-netns ] || gcc -O2 -Wall -o /root/g98-netns /root/g98-netns.c 2>/dev/null || true
-RADIOS=${1:-${G98_WIFI_RADIOS:-13}}
+RADIOS=${1:-${G98_WIFI_RADIOS:-18}}
 echo "g98-wifi-rebuild: reloading mac80211_hwsim radios=$RADIOS"
 pkill -x hostapd 2>/dev/null || true
 pkill -f "g98-wifi-drift" 2>/dev/null || true
@@ -24,6 +24,8 @@ for n in 1 2 3 4 5 6; do
   C="wx$n"
   docker inspect "$C" >/dev/null 2>&1 || continue
   [ "$(docker inspect -f '{{.State.Running}}' "$C")" = "true" ] || continue
-  /root/g98-wifi-attach.sh "$C" >/dev/null 2>&1 || echo "g98-wifi-rebuild: $C attach failed" >&2
+  # attach 在"还没连上/还没 validated"时会返回非 0，这是正常的（Wi-Fi 关联需要时间），
+  # 所以这里只记录不中断；真正的判定放在 g98-wifi-attach.sh 自己打印的 validated= 上。
+  /root/g98-wifi-attach.sh "$C" 2>&1 | sed "s/^/  /" || true
 done
 echo "g98-wifi-rebuild: done"

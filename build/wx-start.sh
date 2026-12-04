@@ -778,6 +778,24 @@ EOF
   fi
 }
 
+ensure_virtual_identity() {
+  # 每台容器独有的 SIM 身份 + Wi-Fi 人格（见 docs/G98-虚拟SIM与WiFi环境.md 第 3 节）：
+  #   /data/local/tmp/g98-sim.prop   -> g98-vmodem 读（ICCID/IMSI/IMEI/MSISDN）
+  #   /data/local/tmp/g98-wifi.prop  -> 家宽 AP 与连接用（SSID/PSK/BSSID/信道/RSSI/邻居位）
+  #   persist.vendor.g98.iccid       -> framework 的 smali 补丁读（否则 ICCID 回退到默认常量，
+  #                                     五台又变成同一张卡）
+  # 三个脚本都幂等：文件/属性已存在就复用，所以同机身份稳定、跨机不同。
+  [ -x /root/g98-sim-identity.sh ]  && /root/g98-sim-identity.sh  "$C" >/dev/null 2>&1 || true
+  [ -x /root/g98-wifi-identity.sh ] && /root/g98-wifi-identity.sh "$C" >/dev/null 2>&1 || true
+  local IC
+  IC=$(docker exec "$C" sed -n "s/^iccid=//p" /data/local/tmp/g98-sim.prop 2>/dev/null | tr -d "\r" | head -n1)
+  if [ -n "${IC:-}" ]; then
+    if [ "$(docker exec "$C" getprop persist.vendor.g98.iccid 2>/dev/null | tr -d "\r")" != "$IC" ]; then
+      docker exec "$C" setprop persist.vendor.g98.iccid "$IC" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
 attach_tcp_keepalive() {
   # 通过宿主机 cgroup/sock_ops BPF 对容器全部出站 TCP 自动开启 SO_KEEPALIVE (idle=30s, intvl=15s, cnt=4)，
   # 同时下调容器 netns tcp_keepalive_* sysctl，避免上游 NAT/CGNAT 在 <210s 回收映射导致微信 Mars 长连周期断线。
@@ -865,6 +883,7 @@ ensure_hw_aliases
 mask_proc_identity
 mask_v4l2_nodes
 sanitize_container
+ensure_virtual_identity
 ensure_wifi_stack
 start_touch
 sleep 2

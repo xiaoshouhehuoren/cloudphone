@@ -34,7 +34,12 @@ if [ -z "${PHY:-}" ]; then
   exit 1
 fi
 
+# 命名规则（三处必须一致，改一处要同步 g98-wifi-attach.sh / g98-wifi-rebuild.sh）：
+#   容器 N 的射频在宿主侧叫 g98ct<N>，在容器里叫 wlan0。
+# 之所以不用 wlan<N>：宿主自己还占着 wlan0..wlan17（hwsim 默认名），会撞名；
+# 之所以不用 "随便挑空闲射频"，因为那会把家宽 AP 池（g98h*）抢走。
 PARK="g98park$N"
+OWN="g98ct$N"
 nsenter -t "$PID" -n ip link set "$IF" down 2>/dev/null || true
 [ "$IF" = "$PARK" ] || nsenter -t "$PID" -n ip link set "$IF" name "$PARK" 2>/dev/null || true
 
@@ -47,11 +52,10 @@ if ! nsenter -t "$PID" -n /root/g98-netns phy "$PHY" 1; then
 fi
 sleep 0.3
 
-# 宿主侧：netdev 名跟着 phy 一起回来了（叫 g98park<N>）。若 hwsim<N> 名字空着就改回去，
-# 让 attach 直接认领；否则留在 g98park<N>，attach 会按"空闲 managed 射频"兜底找到它。
+# 宿主侧：netdev 名跟着 phy 一起回来了（叫 g98park<N>），统一改成 g98ct<N>，
+# 这样 attach 能确定性地认领自己那颗，不会误拿家宽 AP 池的射频。
 if ip link show "$PARK" >/dev/null 2>&1; then
-  if ! ip link show "hwsim$N" >/dev/null 2>&1; then
-    ip link set "$PARK" name "hwsim$N" 2>/dev/null || true
-  fi
+  ip link set "$PARK" down 2>/dev/null || true
+  ip link set "$PARK" name "$OWN" 2>/dev/null || true
 fi
 echo "g98-wifi-detach: $C wiphy=$PHY parked in host netns"

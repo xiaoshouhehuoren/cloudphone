@@ -9,9 +9,12 @@
 #   5. /system/framework/telephony-common.jar 换成带 iccid + SlotPortMapping 兜底的版本
 #      （本机 libril 只注册 HIDL radio@1.1，1.1 的 CardStatus 没有 iccid 字段，不打补丁
 #        会导致 SubscriptionInfoUpdater "handleSimLoaded: IccID null"、defaultSubId=-1）
-#   6. docker restart 后校验 gsm.sim.state / gsm.operator.numeric / isub
+#   6. 每台容器自己的 SIM 身份文件 /data/local/tmp/g98-sim.prop（见 g98-sim-identity.sh）
+#      并把它里面的 ICCID setprop 到 persist.vendor.g98.iccid，供 vm 补丁的 jar 读取
+#   7. docker restart 后校验 gsm.sim.state / gsm.operator.numeric / isub / iccid
 #
-# 幂等：全部文件比对后再写，已就绪的容器重复调用只会重启一次。
+# 幂等：全部文件比对后再写，已就绪的容器重复调用只会重启一次；身份文件只在缺失时生成，
+# 所以同一台机器的 ICCID/IMSI/IMEI 在多次 provision、多次重启之间保持不变。
 set -u
 C=${1:?usage: g98-ril-provision.sh <wx1..wx6>}
 N=${C#wx}
@@ -30,6 +33,19 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
   docker start "$C" >/dev/null
 fi
 NEED_RESTART=0
+
+# 0) 每台机器自己的 SIM 身份（ICCID/IMSI/IMEI/MSISDN）。必须在容器运行时可写：
+#    /data 是每台容器独立的 bind mount，写入后随 /data 持久化。
+if [ -x /root/g98-sim-identity.sh ]; then
+  /root/g98-sim-identity.sh "$C" >/dev/null 2>&1 || echo "g98-ril-provision: $C identity generation failed" >&2
+fi
+ICCID=$(docker exec "$C" sed -n 's/^iccid=//p' /data/local/tmp/g98-sim.prop 2>/dev/null | tr -d '\r' | head -n1)
+if [ -n "${ICCID:-}" ]; then
+  CUR=$(docker exec "$C" getprop persist.vendor.g98.iccid 2>/dev/null | tr -d '\r')
+  if [ "$CUR" != "$ICCID" ]; then
+    docker exec "$C" setprop persist.vendor.g98.iccid "$ICCID" >/dev/null 2>&1 || true
+  fi
+fi
 
 # 1) vmodem 二进制
 if ! docker exec "$C" cmp -s /vendor/bin/g98-vmodem "$VMODEM_SRC" 2>/dev/null; then
@@ -66,7 +82,7 @@ if ! docker exec "$C" cmp -s /system/framework/telephony-common.jar "$JAR_SRC" 2
 fi
 
 if [ "$NEED_RESTART" = "0" ]; then
-  echo "g98-ril-provision: $C already provisioned"
+  echo "g98-ril-provision: $C already provisioned (iccid=$ICCID)"
   exit 0
 fi
 
@@ -88,7 +104,7 @@ docker cp "$VINTF_SRC" "$C:/vendor/etc/vintf/manifest/android.hardware.radio.xml
 docker exec "$C" chmod 644 /vendor/etc/vintf/manifest/android.hardware.radio.xml >/dev/null
 docker cp "$JAR_SRC" "$C:/system/framework/telephony-common.jar" >/dev/null
 docker exec "$C" chmod 644 /system/framework/telephony-common.jar >/dev/null
-# 重启前必须把 hwsim 射频搬回宿主 netns：容器 netns 一销毁，里面的 phy 也跟着没了，
+# 重启前必须把 hwsim 射频搬回宿主 netns：容器 netns 一销毁，里面的 phy 也跟着没，
 # 而 hwsim 的射频数是 modprobe 时定死的，没了就分不出来（只能整模块重载、踢掉所有容器）。
 if [ -x /root/g98-wifi-detach.sh ]; then
   /root/g98-wifi-detach.sh "$C" >/dev/null 2>&1 || true
@@ -99,9 +115,20 @@ for _i in $(seq 1 60); do
   sleep 3
 done
 
-# 5b) 容器重启会把 wlan0 一起带走（phy 已 pin 在旧 netns 里），必须重新 attach
+# 5b) 容器重启会把 wlan0 一起带走（phy 已 pin 在旧 netns 里），必须重新 attach。
+#     刚 boot_completed 时 Wi-Fi 框架还没就绪（attach 会打印 validated=NO 并返回非 0），
+#     所以这里要重试几轮，直到 cmd wifi status 里出现 connected。
 if [ -x /root/g98-wifi-attach.sh ]; then
-  /root/g98-wifi-attach.sh "$C" >/dev/null 2>&1 || echo "g98-ril-provision: $C wifi re-attach failed" >&2
+  WOK=0
+  for _i in $(seq 1 5); do
+    /root/g98-wifi-attach.sh "$C" >/dev/null 2>&1 || true
+    if docker exec "$C" sh -c 'cmd wifi status 2>/dev/null | grep -q "Wifi is connected"' 2>/dev/null; then
+      WOK=1
+      break
+    fi
+    sleep 10
+  done
+  [ "$WOK" = "1" ] || echo "g98-ril-provision: $C wifi re-attach failed after 5 tries" >&2
 fi
 
 # 6) 校验（telephony 侧要等 SIMRecords 读完，约 20-60s）
@@ -110,4 +137,4 @@ for _i in $(seq 1 20); do
   [ "$ST" = "LOADED" ] && break
   sleep 5
 done
-echo "$C sim.state=$ST operator=$(docker exec "$C" getprop gsm.operator.numeric 2>/dev/null | tr -d '\r') type=$(docker exec "$C" getprop gsm.network.type 2>/dev/null | tr -d '\r') sub=$(docker exec "$C" dumpsys isub 2>/dev/null | grep -m1 'defaultSubId=' | tr -d ' \r')"
+echo "$C sim.state=$ST operator=$(docker exec "$C" getprop gsm.operator.numeric 2>/dev/null | tr -d '\r') type=$(docker exec "$C" getprop gsm.network.type 2>/dev/null | tr -d '\r') iccid=$(docker exec "$C" getprop persist.vendor.g98.iccid 2>/dev/null | tr -d '\r') sub=$(docker exec "$C" dumpsys isub 2>/dev/null | grep -m1 'defaultSubId=' | tr -d ' \r')"

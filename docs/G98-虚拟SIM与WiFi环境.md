@@ -88,15 +88,17 @@ docker exec wx3 dumpsys telephony.registry | grep mVoiceRegState
 
 ### 2.1 拓扑
 
-宿主 13 个 hwsim 射频（`modprobe mac80211_hwsim radios=13 channels=2`）：
+宿主 18 个 hwsim 射频（`modprobe mac80211_hwsim radios=18 channels=2`）：
 
-| 射频 | 用途 | SSID / 频段 |
+| 射频 | 用途 | 说明 |
 | --- | --- | --- |
-| hwsim0 | 主 AP（容器都连这个） | TP-LINK_5G_A8F2 / ch149 VHT80 |
-| hwsim1..hwsim6 | 容器 wx1..wx6 的 wlan0 | — |
-| hwsim7..hwsim12 | 邻居 AP | CMCC-5G-A21 / ChinaNet-8F2c / Xiaomi_AX6000_5G / TP-LINK_2.4G_9C31 / HUAWEI-3A2F / MERCURY_5G_2C |
+| hwsim0 | 备用网口 wlan0 | 不再承载 BSS |
+| hwsim1..hwsim6 | 容器 wx1..wx6 的 wlan0 | 整 phy 搬进容器 netns |
+| hwsim7..hwsim12 | 邻居 AP（wlan7..wlan12） | 只发 beacon、无 DHCP，各自一个 group 位 |
+| hwsim13..hwsim17 | 每台容器**自己的家宽 AP** | g98h1..g98h5，全部桥到 br0 |
 
-容器内扫描应稳定看到 **7 个 AP**（主 AP + 6 邻居），RSSI 由 `g98-wifi-drift.sh` 每 40~90s 抖 ±2dB。
+**每台容器连接的 SSID、BSSID、信道、RSSI、以及能扫到的邻居集合都不一样**（详见第 3 节）。
+不再有"五台连同一个 TP-LINK_5G_A8F2、RSSI 全 -39"这种集群特征。
 
 ### 2.2 射频归属：phy 是搬运单位，不是 netdev
 
@@ -147,5 +149,105 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 - `ip link set hwsim5 name wlan0` 曾把主 AP 占位口抢走导致主 AP 失联，改名之前必须确认 hwsim0 别名。
 - `iw phy <phy> interface add` 偶发 `Too many open files in system (-23)`，重试即可。
 - hwsim 只有 ch149 段能起 AP（ch36/ch44 报 `Unable to setup interface`）；2.4GHz 用 `hw_mode=g channel=1/6/11` 正常。
-- hwsim 没有 RSSI 参数（`/sys/kernel/debug/ieee80211/phyXX/hwsim/rx_rssi` 写入报 Invalid argument），
-  距离感只能靠 `iw dev <if> set txpower fixed N` 标定，下限 -50dBm。
+- **hwsim 的 `rx_rssi` 其实可写**，只是格式特殊：debugfs 属性是 `%lld`，内核 `hwsim_fops_rx_rssi_write`
+  用 `(int)val` 解读并拒收 >=0 或 <-100 的值，所以**必须写 u64 补码十进制**：
+  `echo 18446744073709551574 > /sys/kernel/debug/ieee80211/phyNN/hwsim/rx_rssi` = -42；写 `-42` 会 EINVAL。
+  这条早期"不可写"的结论是错的，别再照抄。
+- RSSI 是**发送方 phy** 算的：`rx_status.signal = data->rx_rssi + vif->bss_conf.txpower`。
+  所以改接收方（容器自己的 phy）无效，必须调 AP 侧的 `rx_rssi` / 该 BSS 的 txpower。
+- `mac80211_hwsim` 只有 ch149 段能起 5GHz AP；5GHz 要 VHT80 必须给 `ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]`
+  与 `wmm_enabled=1`，否则 hostapd 报 `80/80+80 MHz: no second channel offset` + `Could not set channel`。
+## 3. 每台机器的随机性（身份 + 射频观感）
+
+> 动机：五台容器的 SIM 身份逐字节相同、Wi-Fi 观感完全相同（同一 SSID、同一组邻居、同一 RSSI），
+> 对云端风控来说就是"五台手机是同一个人的批量设备"。真实世界里每台手机的 SIM、IMEI、
+> 家里的路由器、能扫到的邻居都不一样。
+
+### 3.1 两个"人格文件"（每台容器各一份，随 /data 持久）
+
+| 文件（容器内） | 宿主侧真实路径 | 生成脚本 |
+| --- | --- | --- |
+| `/data/local/tmp/g98-sim.prop` | `/srv/vmdata/<wx>/local/tmp/g98-sim.prop` | `g98-sim-identity.sh` |
+| `/data/local/tmp/g98-wifi.prop` | `/srv/vmdata/<wx>/local/tmp/g98-wifi.prop` | `g98-wifi-identity.sh` |
+
+sim.prop 字段：`iccid / imsi / imei / msisdn / mccmnc / oplong / opshort / spn`；
+wifi.prop 字段：`brand / ssid / psk / bssid / band / channel / width / txpower / rssi / neighbors`。
+
+`/data` 是**每台容器独占的 bind mount**，所以：同机重启不变（人格稳定，不会被判成"换卡/搬家"），
+跨机必然不同（不会被聚类）。脚本都是"文件存在就复用"，重复 provision 不会洗掉身份。
+
+### 3.2 SIM 身份怎么变成"真卡"
+
+`g98-vmodem` 启动时从 `argv[3]` 读 `g98-sim.prop`，并**现算**卡里的 EF 文件（不是硬编码）：
+
+| 项目 | 处理 |
+| --- | --- |
+| EF_ICCID (2FE2) | ICCID 做 BCD-swap（`8986...` → `9868...`） |
+| EF_IMSI (6F07) | 1 字节长度前缀 + BCD |
+| EF_SPN (6F46) | ASCII + `0x01` 补位 |
+| EF_MSISDN (6F40) | `%02X91` + BCD |
+| `AT+CGSN` / `AT+CIMI` | 回各自的 IMEI / IMSI 裸数字 |
+
+ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的 CardStatus 没有 iccid 字段，
+所以 smali 补丁 v2 把硬编码常量换成了 `SystemProperties.get("persist.vendor.g98.iccid", ...)`，
+由 `g98-ril-provision.sh` 运行时 `setprop` 成该机器自己的 ICCID（`persist.*` 落 /data，重启保留）。
+
+### 3.3 射频观感怎么做到"每台不同"
+
+1. **每台独占一颗 phy 当"自己家的路由器"**（hwsim13..hwsim17 → g98h1..g98h5），
+   SSID/PSK/BSSID/频段/信道/RSSI 全来自各自 `g98-wifi.prop`。
+2. **RSSI 差异化**：`RSSI = rx_rssi(AP phy) + txpower(该 BSS)`。每台 txpower 10~16dBm 不同，
+   `rx_rssi` 由目标 RSSI 反解后写入 debugfs → 五台连接态 RSSI 各不相同。
+3. **邻居集合差异化**：6 个邻居 AP 各占一个 hwsim group 位（2/4/8/16/32/64），
+   容器 phy 的 group = `自己家宽位 | 随机 3~5 个邻居位`（`g98-wifi-visible.sh` 写入）。
+
+### 3.4 网络：br0 取代"共享 AP 网口"
+
+所有家宽 BSS 都 `bridge=br0`（10.88.0.1/24），dnsmasq 绑 br0 发 10.88.0.101-199。
+容器 IP 与之前一致（wx1 .182 / wx2 .166 / wx3 .151 / wx4 .150 / wx5 .165），
+`g98-netup.sh` 里 `10.88.0.0/24` 的白名单规则可继续复用。
+
+### 3.5 部署与验收
+
+```bash
+# 改了射频规划（13 -> 18）时：重载模块并全量重建（会短暂踢掉所有容器 Wi-Fi）
+/root/g98-wifi-rebuild.sh 18
+
+# 日常：生成/复用身份并铺到容器（都幂等）
+/root/g98-sim-identity.sh  wx1
+/root/g98-wifi-identity.sh wx1
+/root/g98-ril-provision.sh wx1     # 顺带 setprop persist.vendor.g98.iccid
+```
+
+验收（每台都要互不相同）：
+
+```bash
+for c in wx1 wx2 wx3 wx4 wx5; do
+  docker exec $c getprop persist.vendor.g98.iccid           # 五台五个值
+  docker exec $c getprop gsm.sim.operator.numeric           # 46000/46002/46007/46008
+  docker exec $c cmd wifi status | grep -m1 "WifiInfo: SSID" # 五个不同 SSID + 不同 RSSI
+  docker exec $c cmd wifi list-scan-results | tail -n +2 | wc -l  # 4~6 且集合不同
+done
+```
+
+### 3.6 归属命名（改一处要同步三处）
+
+| 场景 | 名字 |
+| --- | --- |
+| 容器 N 的射频在宿主侧 | `g98ct<N>`（detach 后）/ `g98park<N>`（过渡态） |
+| 容器 N 的射频在容器内 | `wlan0` |
+| 家宽 AP 池 | `g98h1..g98h5`（**绝不能**被容器认领） |
+
+`g98-wifi-attach.sh` 只认 `g98ct<N>` / `g98park<N>` / `wlan<N>` 三个名字，**已删除**
+"随便挑一颗空闲 managed 射频"的兜底逻辑 —— 那段逻辑会把 `g98h*` 抢走，症状是某个家宽 AP
+起不来（hostapd 报 `Could not read interface g98h1 flags: No such device`），而且容器拿到的
+射频序号会漂移，重启后 Wi-Fi 观感不稳定。
+
+### 3.7 已知限制
+
+- 容器 phy 的 group 必须包含自己家宽那一位，否则扫不到、连不上。
+- 一颗 phy 最多 4 个 AP vif，同 phy 多 BSS 必须同信道 —— 家宽 AP 一台一颗 phy，不要合并。
+- **IMEI 没有对外暴露路径**：`persist.radio.imei` 取不到，`service call iphonesubinfo 1` 返回
+  `Parcel(fffffffc ...)`（不支持）。vmodem 的 `AT+CGSN` 已回各自 IMEI，但 framework 侧没有消费方，
+  要补需再打 framework 补丁；当前 IMEI 差异只落在 vmodem 日志与 EF 文件里。
+- `persist.*` 只落 /data：`docker rm` 重建才丢，普通 restart 不受影响。

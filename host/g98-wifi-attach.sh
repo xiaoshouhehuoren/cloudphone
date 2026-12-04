@@ -9,8 +9,18 @@ case "$N" in
   *) echo "g98-wifi-attach: unsupported container $C" >&2; exit 1 ;;
 esac
 
-SSID=${G98_WIFI_SSID:-TP-LINK_5G_A8F2}
-PSK=${G98_WIFI_PSK:-g98wifi2026}
+# 每台容器连的是"自己家的路由器"：SSID/PSK 来自 g98-wifi-identity.sh 生成的
+# /srv/vmdata/<C>/local/tmp/g98-wifi.prop（容器内 /data/local/tmp/g98-wifi.prop，随 /data
+# 持久化）。旧版本五台共用同一个 SSID，等于自证"五个账号在同一间屋子连同一台路由器"。
+PROP=${G98_SERVE_ROOT:-/srv/vmdata}/$C/local/tmp/g98-wifi.prop
+SSID=${G98_WIFI_SSID:-}
+PSK=${G98_WIFI_PSK:-}
+if [ -s "$PROP" ]; then
+  [ -n "$SSID" ] || SSID=$(sed -n "s/^ssid=//p" "$PROP" | head -n1)
+  [ -n "$PSK" ] || PSK=$(sed -n "s/^psk=//p" "$PROP" | head -n1)
+fi
+SSID=${SSID:-TP-LINK_5G_A8F2}
+PSK=${PSK:-g98wifi2026}
 
 PID=$(docker inspect -f '{{.State.Pid}}' "$C" 2>/dev/null || true)
 [ -n "$PID" ] && [ "$PID" != "0" ] || { echo "g98-wifi-attach: $C not running" >&2; exit 1; }
@@ -40,6 +50,7 @@ fi
 #    但 "iw dev <if> info" 里的 wiphy 序号是可靠的，所以一律按序号操作。
 
 PARK="g98park$N"
+OWN="g98ct$N"
 
 ct_ifaces() {  # 容器内的无线接口名列表
   # 注意：iw dev 的输出里 "Interface" 前面有制表符（phy#N 段缩进），不能锚定 /^Interface/，
@@ -78,23 +89,22 @@ for i in $(ct_ifaces); do
   nsenter -t "$PID" -n /root/g98-netns phy "$p" 1 >/dev/null 2>&1 || true
 done
 
-# 2c) 容器里一颗都没有：从宿主领一台（优先自己 parked 的那颗）
+# 2c) 容器里一颗都没有：从宿主领"属于自己的"那颗
+#      严格按 g98park<N> -> wlan<N> 认领，绝不再用"随便挑一个空闲 managed 射频"的兜底：
+#      那样会把家宽 AP 池（g98h1..）或别的容器要用的射频抢走，症状是某个家宽 AP 起不来
+#      （hostapd 报 "Could not read interface ... No such device"），而且各容器拿到的
+#      射频序号会漂移，重启后 Wi-Fi 观感不稳定。
 if [ -z "$WANT" ]; then
   PHYIDX=""
-  for cand in "$PARK" "hwsim$N"; do
+  # g98ct<N> / g98park<N> 是本脚本改过名的；wlan<N> 是模块刚加载时的原始名（hwsimN -> wlanN）。
+  # 只认这三个名字，不再"随便挑空闲射频"（那会抢走家宽 AP 池的 phy）。
+  for cand in "$OWN" "$PARK" "wlan$N"; do
     p=$(host_phy_idx "$cand")
     if [ -n "$p" ]; then PHYIDX="$p"; WANT="$cand"; break; fi
   done
   if [ -z "$PHYIDX" ]; then
-    for p in /sys/class/ieee80211/phy*; do
-      idx=${p##*phy}
-      ifs=$(host_phy_ifaces "$idx")
-      [ "$(echo "$ifs" | wc -w)" = "1" ] || continue
-      iw dev "$ifs" info 2>/dev/null | grep -q "type AP" && continue
-      PHYIDX="$idx"
-      WANT="$ifs"
-      break
-    done
+    echo "g98-wifi-attach: $C owns no host phy ($PARK / wlan$N missing); run /root/g98-wifi-rebuild.sh" >&2
+    exit 1
   fi
   if [ -z "$PHYIDX" ]; then
     echo "g98-wifi-attach: $C no spare hwsim phy left in host netns (all radios pinned)" >&2
@@ -156,6 +166,12 @@ if [ "$CONN" != "OK" ]; then
     fi
     sleep 1
   done
+fi
+
+# 6) 按这台机器的身份裁剪"能扫到哪些 AP"（hwsim group 位掩码）。
+#    group 存在 phy 上，跟 phy 一起进 netns，所以容器重启后必须重新写一次。
+if [ -x /root/g98-wifi-visible.sh ]; then
+  /root/g98-wifi-visible.sh >/dev/null 2>&1 || true
 fi
 
 WIP=$(nsenter -t "$PID" -n ip -4 -o addr show dev wlan0 2>/dev/null | awk '{print $4}' | head -n1 || true)
