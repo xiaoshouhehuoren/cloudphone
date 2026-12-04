@@ -14,15 +14,15 @@ com.android.phone (RILJ)
 /vendor/bin/hw/rild  ── vendor.rild.libpath=/vendor/lib64/libreference-ril.so
    │                     vendor.rild.libargs="-p 9106"
    ▼  TCP 127.0.0.1:9106
-/vendor/bin/g98-vmodem  （虚拟 Modem，回 AT 指令）
+/vendor/bin/atmodemd     （虚拟 Modem，回 AT 指令）
 ```
 
 ### 1.2 四个必须同时存在的文件
 
 | 文件 | 作用 | 缺失症状 |
 | --- | --- | --- |
-| `/vendor/bin/g98-vmodem` | 虚拟 Modem，监听 9106 | rild 无限重连，SIM 永远 UNAVAILABLE |
-| `/vendor/etc/init/g98-radio.rc` | 开机 setprop rild libpath/libargs + 起 vmodem | rild 用不到 reference-ril，AT 链路不存在 |
+| `/vendor/bin/atmodemd` | 虚拟 Modem，监听 9106 | rild 无限重连，SIM 永远 UNAVAILABLE |
+| `/vendor/etc/init/atmodem.rc` | 开机 setprop rild libpath/libargs + 起 atmodemd | rild 用不到 reference-ril，AT 链路不存在 |
 | `/vendor/etc/vintf/manifest/android.hardware.radio.xml` | 声明 IRadio/ISap slot1 | hwservicemanager 拒绝注册，logcat 报 "Cannot find entry ... in either framework or device VINTF manifest" |
 | `/system/framework/telephony-common.jar` | 打了两个 smali 补丁的 framework | com.android.phone 反复 NPE 崩溃 / 无 subscription |
 
@@ -55,7 +55,7 @@ cd /root/jt && java -jar apktool.jar b tcomp -o telephony-common-patched.jar --a
 ### 1.5 一键铺开
 
 ```bash
-/root/g98-ril-provision.sh wx1 wx2 wx3 wx4 wx5
+/root/ril-provision.sh wx1 wx2 wx3 wx4 wx5
 ```
 
 脚本会：比对 `/root/artifacts/` 下四个产物 → 有差异才 docker cp → detach Wi-Fi → docker restart →
@@ -167,10 +167,10 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 
 | 文件（容器内） | 宿主侧真实路径 | 生成脚本 |
 | --- | --- | --- |
-| `/data/local/tmp/g98-sim.prop` | `/srv/vmdata/<wx>/local/tmp/g98-sim.prop` | `g98-sim-identity.sh` |
+| `/data/local/tmp/modem.prop` | `/srv/vmdata/<wx>/local/tmp/modem.prop` | `sim-identity.sh` |
 | `/data/local/tmp/g98-wifi.prop` | `/srv/vmdata/<wx>/local/tmp/g98-wifi.prop` | `g98-wifi-identity.sh` |
 
-sim.prop 字段：`iccid / imsi / imei / msisdn / mccmnc / oplong / opshort / spn`；
+modem.prop 字段：`iccid / imsi / imei / msisdn / mccmnc / oplong / opshort / spn`；
 wifi.prop 字段：`brand / ssid / psk / bssid / band / channel / width / txpower / rssi / neighbors`。
 
 `/data` 是**每台容器独占的 bind mount**，所以：同机重启不变（人格稳定，不会被判成"换卡/搬家"），
@@ -178,7 +178,7 @@ wifi.prop 字段：`brand / ssid / psk / bssid / band / channel / width / txpowe
 
 ### 3.2 SIM 身份怎么变成"真卡"
 
-`g98-vmodem` 启动时从 `argv[3]` 读 `g98-sim.prop`，并**现算**卡里的 EF 文件（不是硬编码）：
+`atmodemd` 启动时从 `argv[3]` 读 `modem.prop`，并**现算**卡里的 EF 文件（不是硬编码）：
 
 | 项目 | 处理 |
 | --- | --- |
@@ -189,8 +189,10 @@ wifi.prop 字段：`brand / ssid / psk / bssid / band / channel / width / txpowe
 | `AT+CGSN` / `AT+CIMI` | 回各自的 IMEI / IMSI 裸数字 |
 
 ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的 CardStatus 没有 iccid 字段，
-所以 smali 补丁 v2 把硬编码常量换成了 `SystemProperties.get("persist.vendor.g98.iccid", ...)`，
-由 `g98-ril-provision.sh` 运行时 `setprop` 成该机器自己的 ICCID（`persist.*` 落 /data，重启保留）。
+所以 smali 补丁 v3 把硬编码常量换成了 `SystemProperties.get("persist.vendor.radio.iccid", ...)`，
+由 `ril-provision.sh` 运行时 `setprop` 成该机器自己的 ICCID（`persist.*` 落 /data，重启保留）。
+属性名刻意选 AOSP 原生的 `persist.vendor.radio.iccid`（真机由 vendor RIL 写入），不用自定义命名 ——
+`getprop` 的**键名**同样是风控可读面，带项目代号的键会被直接命中泄漏词表。
 
 ### 3.3 射频观感怎么做到"每台不同"
 
@@ -214,16 +216,16 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
 /root/g98-wifi-rebuild.sh 18
 
 # 日常：生成/复用身份并铺到容器（都幂等）
-/root/g98-sim-identity.sh  wx1
+/root/sim-identity.sh  wx1
 /root/g98-wifi-identity.sh wx1
-/root/g98-ril-provision.sh wx1     # 顺带 setprop persist.vendor.g98.iccid
+/root/ril-provision.sh wx1     # 顺带 setprop persist.vendor.radio.iccid
 ```
 
 验收（每台都要互不相同）：
 
 ```bash
 for c in wx1 wx2 wx3 wx4 wx5; do
-  docker exec $c getprop persist.vendor.g98.iccid           # 五台五个值
+  docker exec $c getprop persist.vendor.radio.iccid         # 五台五个值
   docker exec $c getprop gsm.sim.operator.numeric           # 46000/46002/46007/46008
   docker exec $c cmd wifi status | grep -m1 "WifiInfo: SSID" # 五个不同 SSID + 不同 RSSI
   docker exec $c cmd wifi list-scan-results | tail -n +2 | wc -l  # 4~6 且集合不同
@@ -251,3 +253,59 @@ done
   `Parcel(fffffffc ...)`（不支持）。vmodem 的 `AT+CGSN` 已回各自 IMEI，但 framework 侧没有消费方，
   要补需再打 framework 补丁；当前 IMEI 差异只落在 vmodem 日志与 EF 文件里。
 - `persist.*` 只落 /data：`docker rm` 重建才丢，普通 restart 不受影响。
+
+## 4. 风控复核（riskcheck v3）与去代号化
+
+容器画像里最容易被风控命中的不是「虚拟化本身」，而是**我们自己留下的命名面和部署遗漏**。
+风险检测 APK（`com.g98.riskcheck`）的三个判定点：`dbg.adb`、`id.integrity`、`leak.strings`。
+
+### 4.1 三条硬风险的根因与修法
+
+| 判定项 | 命中条件 | 当时的根因 | 修法 |
+| --- | --- | --- | --- |
+| `dbg.adb` | `Settings.Global.adb_enabled = 1` | `ril-provision.sh` 走 `docker restart`，不经过 `wx-start.sh`，adb 回到镜像默认 1 | provision 末尾补 `settings put global adb_enabled 0` + `ctl.stop adbd`；`atmodem.rc` 再加 `on property:sys.boot_completed=1` 兜底 |
+| `id.integrity` | `ro.hardware.keystore` / `ro.boot.keymint` / `ro.hardware.tee` 三者全空且无 GMS | 这三条曾是运行时 `setprop ro.*`，**ro 段 boot 后只读，setprop 静默失败** | 改成往 `/vendor/build.prop` 追加三行（只追加、幂等），下次 boot 生效 |
+| `leak.strings` | `getprop` 或 7 个文件（`/vendor/build.prop`、`/system/build.prop`、`/proc/cpuinfo`、`/proc/version`、`/proc/cmdline`、`/proc/1/cmdline`、`/proc/self/mountinfo`）命中词表 | ① P0-1 组件全名带项目代号（`init.svc.g98-vmodem`、`persist.vendor.g98.iccid`）② `androidboot.redroid_net_dns*` 变成 `ro.boot.redroid_net_dns1` ③ 某台 serial 带代号 | ① 全改中性名（`atmodemd` / `persist.vendor.radio.iccid`）② 删掉这三个 boot 参数（DNS 由 DHCP 下发）③ serial 换中性值 |
+
+`persist.*` 改名后旧值仍留在 `/data/property/persistent_properties`（protobuf），必须**停容器**再清（运行中 property service 退出时会写回）：
+
+```bash
+docker stop wx1
+/root/prop-strip.py /srv/vmdata/wx1/property/persistent_properties g98   # 自动备份 .bak
+rm -f /srv/vmdata/wx1/property/persist.vendor.g98.iccid
+docker start wx1 && /root/g98-wifi-attach.sh wx1
+```
+
+### 4.2 踩坑：`set -e` + `docker exec` 静默截断整条部署链
+
+`ensure_virtual_identity()` 早期读 `/data/local/tmp/modem.prop`，而 `sim-identity.sh` 写的是
+`/data/vendor/radio/modem.prop`。`docker exec sed` 对不存在的文件返回非 0，脚本开了 `set -e`，
+**整条 wx-start.sh 在这一步退出**，后面的 `ensure_wifi_stack()` 再也不会执行。
+
+症状不是报错，而是：容器起来了、RIL 正常，但 `/vendor/etc/wifi` 整个目录不存在，
+`cmd wifi status` 恒为 `Wifi is disabled`，logcat 报
+`android.hardware.wifi@1.0-service: failed to open /vendor/etc/wifi/vendor_hals`、
+`Cannot start IWifi: 9`、`SupplicantStaIfaceHal: No HIDL or AIDL service available`。
+
+排查口诀：**Wi-Fi 打不开先 `docker exec <C> ls /vendor/etc/wifi`，缺了就是 wifi stack 没铺，不是射频问题。**
+补 stack 用 `bash /srv/redroid/wx-start.sh 5`（参数是数字，不是 `wx5`），铺完必须整容器 restart。
+
+### 4.3 部署顺序（改任意一项都按这个顺序）
+
+1. `/root/g98-wifi-detach.sh <C>`（不 detach 直接 restart，那颗 phy 会随旧 netns 一起消失）
+2. `docker restart <C>`，等 `sys.boot_completed=1`
+3. `/root/g98-wifi-attach.sh <C>`（attach 自带 orphan phy 兜底：容器重建后能领回宿主空闲射频）
+4. `/root/g98-wifi-visible.sh` 刷新 group 掩码
+5. 复核：`gsm.sim.state=LOADED` / `defaultSubId>=1` / `cmd wifi status` 有 IP / `getprop | grep -ci g98` = 0
+
+### 4.4 验收基线（2026-12-04 实测，五台全部 score=0）
+
+| 容器 | IP | SIM | 运营商 | SSID | RSSI | 可见 AP | ICCID | 泄漏命中 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wx1 | 10.88.0.182 | LOADED | 46002 | TP-LINK_5G_cf4e | -56 | 4 | 89860011785878646347 | 0 |
+| wx2 | 10.88.0.166 | LOADED | 46007 | ChinaNet-e82a | -35 | 5 | 89860077721361172461 | 0 |
+| wx3 | 10.88.0.151 | LOADED | 46008 | Xiaomi_AX3000_23e2 | -39 | 4 | 89860080745881888578 | 0 |
+| wx4 | 10.88.0.150 | LOADED | 46000 | HUAWEI-34fe | -40 | 6 | 89860049028482045248 | 0 |
+| wx5 | 10.88.0.165 | LOADED | 46002 | MERCURY_5G_dc16 | -42 | 6 | 89860097839929567433 | 0 |
+
+五台 `verdict=未发现明显风险`、`score=0`，87 项 = OK 62 / INFO 22 / PASS 3，RISK 0。

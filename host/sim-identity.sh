@@ -1,24 +1,27 @@
 #!/bin/bash
-# g98-sim-identity.sh <wx1..wx6> -- 生成/确保每台容器独有的 SIM 身份
+# sim-identity.sh <wx1..wx9> -- 生成/确保每台容器独有的 SIM 身份
 #
 # 为什么需要：五台容器如果共用同一个 ICCID/IMSI/IMEI，等于"同一张 SIM 卡被克隆到
 # 五台手机里"，这本身就是强指纹。真实世界里每台手机的 SIM、IMEI 都不一样。
 #
-# 身份存放在 /srv/vmdata/<wx>/local/tmp/g98-sim.prop（= 容器内 /data/local/tmp/
-# g98-sim.prop）。/data 是每台容器独立的 bind mount，所以：
+# 身份存放在 /srv/vmdata/<wx>/vendor/radio/modem.prop（= 容器内
+# /data/vendor/radio/modem.prop，真机就是在这个目录放 modem 状态）。
+# /data 是每台容器独立的 bind mount，所以：
 #   * 同一台机器重启后身份不变（人格稳定，不会被判成"手机换卡"）
 #   * 不同机器身份必然不同（不会被聚类成同一张卡）
 #
-# 注意：本脚本要在宿主 bash 3.2（Debian/macOS 老 bash）与 bash 5 下都能跑，
-# 所以不要依赖 `local a=1 b=${#a}` 这种同一行内互相引用的写法 —— 老 bash 会先
-# 展开全部右侧再赋值，${#a} 在 a 还没赋值时取到空串（配 set -u 直接报 unbound）。
+# 注意 1：文件名与字段名都不要带项目标记。riskcheck 之类工具虽然只扫 getprop，
+#         但 /data/local/tmp 里的文件名同样是取证面，中性命名成本为零。
+# 注意 2：本脚本要在宿主 bash 3.2（Debian/macOS 老 bash）与 bash 5 下都能跑，
+#         所以不要依赖 `local a=1 b=${#a}` 这种同一行内互相引用的写法 —— 老 bash
+#         会先展开全部右侧再赋值，${#a} 在 a 还没赋值时取到空串（配 set -u 直接 unbound）。
 set -u
-C=${1:?usage: g98-sim-identity.sh <wx1..wx6>}
+C=${1:?usage: sim-identity.sh <wx1..wx9>}
 N=${C#wx}
-case "$N" in [1-9]) ;; *) echo "g98-sim-identity: bad container $C" >&2; exit 1 ;; esac
+case "$N" in [1-9]) ;; *) echo "sim-identity: bad container $C" >&2; exit 1 ;; esac
 
-DATA_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
-PROP="$DATA_ROOT/$C/local/tmp/g98-sim.prop"
+DATA_ROOT=${VM_SERVE_ROOT:-/srv/vmdata}
+PROP="$DATA_ROOT/$C/vendor/radio/modem.prop"
 
 rand_digits() { # $1 = 位数
   local i
@@ -47,6 +50,10 @@ luhn_check() {
 
 if [ ! -s "$PROP" ]; then
   mkdir -p "$(dirname "$PROP")"
+  # /data/vendor 在宿主机上是 root:root 0771，容器内 init 会把它改成 radio:radio
+  # 0770（见 atmodem.rc 的 post-fs-data）。宿主侧写文件不需要这个权限，但保持
+  # owner 一致，避免容器内 atmodemd（user radio）读不到。
+  chown 1001:1001 "$(dirname "$PROP")" 2>/dev/null || true
   # ICCID：20 位，中国移动 898600 段
   ICCID="898600$(rand_digits 14)"
   # IMSI：15 位 = 460 + MNC(2) + 10 位；MNC 按机器轮转，五台尽量不撞
@@ -66,7 +73,7 @@ if [ ! -s "$PROP" ]; then
   # 用 printf 逐行写，不用 heredoc：heredoc 里的 $(date) 之类的替换在老 bash +
   # set -u 下有坑，而且写死了也不好做行尾控制。
   {
-    printf '# g98 virtual USIM identity for %s (generated %s)\n' "$C" "$(date -Iseconds)"
+    printf '# USIM identity for slot1 (generated %s)\n' "$(date -Iseconds)"
     printf 'iccid=%s\n' "$ICCID"
     printf 'imsi=%s\n' "$IMSI"
     printf 'imei=%s\n' "$IMEI"

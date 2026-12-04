@@ -66,7 +66,9 @@ create() {
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
     ro.product.board="$DEVICE" ro.board.platform="$PLATFORM" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
-    androidboot.redroid_net_ndns=2 androidboot.redroid_net_dns1=223.5.5.5 androidboot.redroid_net_dns2=119.29.29.29 \
+    # 注意：这里不能再传 androidboot.redroid_net_dns* —— 它们会以 ro.boot.redroid_net_dns1
+    # 的形式出现在 getprop 里，等于把容器引擎名直接暴露给任何能读属性的 App（风控 leak.strings
+    # 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发，删掉这三个参数不影响联网。
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
 }
 ensure_excluded_hardware() {
@@ -578,9 +580,14 @@ sanitize_container() {
   docker exec "$C" hostname "$HN" 2>/dev/null || true
   docker exec "$C" setprop net.hostname "$HN" 2>/dev/null || true
   docker exec "$C" sh -c '
-    setprop ro.hardware.keystore keymaster-4.1 2>/dev/null || true
-    setprop ro.boot.keymint keymint 2>/dev/null || true
-    setprop ro.hardware.tee trustonic 2>/dev/null || true
+    # ro.* 属性在运行时 setprop 会静默失败（init 只接受一次写入、且 ro 段在 boot 后
+    # 是只读的），必须写进 build.prop 才有值。这三条是风控 id.integrity 的判定依据：
+    # 缺 keystore/keymint/TEE 任一，国行机型也会被判成"密钥证明不可用"。
+    # 注意：build.prop 只在下次 boot 生效，所以这里写完由 ensure_sensors 的 restart 兜住。
+    B=/vendor/build.prop
+    grep -q "^ro.hardware.keystore=" "$B" 2>/dev/null || printf "ro.hardware.keystore=keymaster-4.1\n" >> "$B"
+    grep -q "^ro.boot.keymint="     "$B" 2>/dev/null || printf "ro.boot.keymint=keymint\n" >> "$B"
+    grep -q "^ro.hardware.tee="     "$B" 2>/dev/null || printf "ro.hardware.tee=trustonic\n" >> "$B"
     rm -f /.dockerenv
     M=/data/local/tmp/.sysmeta
     mkdir -p "$M/block" "$M/selinux"
@@ -780,18 +787,22 @@ EOF
 
 ensure_virtual_identity() {
   # 每台容器独有的 SIM 身份 + Wi-Fi 人格（见 docs/G98-虚拟SIM与WiFi环境.md 第 3 节）：
-  #   /data/local/tmp/g98-sim.prop   -> g98-vmodem 读（ICCID/IMSI/IMEI/MSISDN）
+  #   /data/vendor/radio/modem.prop  -> atmodemd 读（ICCID/IMSI/IMEI/MSISDN；真机 modem 状态也在这）
   #   /data/local/tmp/g98-wifi.prop  -> 家宽 AP 与连接用（SSID/PSK/BSSID/信道/RSSI/邻居位）
-  #   persist.vendor.g98.iccid       -> framework 的 smali 补丁读（否则 ICCID 回退到默认常量，
+  #   persist.vendor.radio.iccid     -> framework 的 smali 补丁读（否则 ICCID 回退到默认常量，
   #                                     五台又变成同一张卡）
   # 三个脚本都幂等：文件/属性已存在就复用，所以同机身份稳定、跨机不同。
-  [ -x /root/g98-sim-identity.sh ]  && /root/g98-sim-identity.sh  "$C" >/dev/null 2>&1 || true
+  [ -x /root/sim-identity.sh ]  && /root/sim-identity.sh  "$C" >/dev/null 2>&1 || true
   [ -x /root/g98-wifi-identity.sh ] && /root/g98-wifi-identity.sh "$C" >/dev/null 2>&1 || true
   local IC
-  IC=$(docker exec "$C" sed -n "s/^iccid=//p" /data/local/tmp/g98-sim.prop 2>/dev/null | tr -d "\r" | head -n1)
+  # 注意路径必须是 /data/vendor/radio/modem.prop（sim-identity.sh 生成的位置）。旧版本这里
+  # 写的是 /data/local/tmp/modem.prop，docker exec 直接返回非 0，在 set -e 下会让整个
+  # wx-start.sh 在这一步静默退出 —— 后面的 ensure_wifi_stack 就再也不会跑，症状恰恰是
+  # 容器里 /vendor/etc/wifi 与 wpa_supplicant 全缺、Wi-Fi 打不开。命令后必须兜住失败。
+  IC=$(docker exec "$C" sed -n "s/^iccid=//p" /data/vendor/radio/modem.prop 2>/dev/null | tr -d "\r" | head -n1 || true)
   if [ -n "${IC:-}" ]; then
-    if [ "$(docker exec "$C" getprop persist.vendor.g98.iccid 2>/dev/null | tr -d "\r")" != "$IC" ]; then
-      docker exec "$C" setprop persist.vendor.g98.iccid "$IC" >/dev/null 2>&1 || true
+    if [ "$(docker exec "$C" getprop persist.vendor.radio.iccid 2>/dev/null | tr -d "\r")" != "$IC" ]; then
+      docker exec "$C" setprop persist.vendor.radio.iccid "$IC" >/dev/null 2>&1 || true
     fi
   fi
 }

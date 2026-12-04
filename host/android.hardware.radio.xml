@@ -1,0 +1,29 @@
+<!-- Declares the HIDL radio HAL so hwservicemanager accepts the registration.
+
+     Without this fragment, libril's registerAsService() fails with:
+       getTransport: Cannot find entry android.hardware.radio@1.1::IRadio/slot1
+       Service ... must be in VINTF manifest in order to register
+     and com.android.phone never binds the radio proxy (no SIM, no service).
+
+     Only ONE <version> per major version is allowed: listing 1.0 and 1.1 in the
+     same <hal> makes libvintf reject the whole manifest file
+     ("Duplicated major version: 1.1 vs. 1.0") which is worse than no file.
+     The stock libril.so in this image registers V1_1 only, so 1.1 it is.
+
+     ISap is declared for the same reason: reference-ril registers its SAP
+     proxy next to the radio proxy. -->
+<manifest version="1.0" type="device">
+    <hal format="hidl">
+        <name>android.hardware.radio</name>
+        <transport>hwbinder</transport>
+        <version>1.1</version>
+        <interface>
+            <name>IRadio</name>
+            <instance>slot1</instance>
+        </interface>
+        <interface>
+            <name>ISap</name>
+            <instance>slot1</instance>
+        </interface>
+    </hal>
+</manifest>

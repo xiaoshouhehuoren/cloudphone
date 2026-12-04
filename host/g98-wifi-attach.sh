@@ -102,12 +102,31 @@ if [ -z "$WANT" ]; then
     p=$(host_phy_idx "$cand")
     if [ -n "$p" ]; then PHYIDX="$p"; WANT="$cand"; break; fi
   done
+  # 兜底：自己的名字全丢了（典型场景是 docker rm -f 重建容器——detach 把口改名成
+  # g98ct<N>，但旧 netns 一销毁那颗 phy 的 netdev 也跟着没，宿主侧只剩名字失效的残留）。
+  # 这时去宿主挑一颗"孤儿" managed 射频：必须满足①phy 下只有一个 netdev
+  # ②名字不在保留池（家宽 AP g98h*、邻居 wlan7..12、主口 wlan0/wlan1、别人已认领的
+  # g98ct*/g98park*）③没有容器正占着它。只认这种孤儿，绝不碰家宽池。
   if [ -z "$PHYIDX" ]; then
-    echo "g98-wifi-attach: $C owns no host phy ($PARK / wlan$N missing); run /root/g98-wifi-rebuild.sh" >&2
-    exit 1
+    for f in /sys/class/net/*; do
+      cand=$(basename "$f")
+      case "$cand" in
+        g98h*|g98ct*|g98park*|wlan0|wlan1|wlan7|wlan8|wlan9|wlan10|wlan11|wlan12) continue ;;
+      esac
+      [ "$(cat "/sys/class/net/$cand/type" 2>/dev/null)" = "1" ] || continue   # 1 = ARPHRD_ETHER（含无线）
+      [ -e "/sys/class/net/$cand/phy80211" ] || continue
+      p=$(host_phy_idx "$cand")
+      [ -n "$p" ] || continue
+      n_if=$(host_phy_ifaces "$p" | wc -l)
+      [ "$n_if" = "1" ] || continue
+      [ "$(cat "/sys/class/net/$cand/operstate" 2>/dev/null)" = "up" ] && continue
+      PHYIDX="$p"; WANT="$cand"
+      echo "g98-wifi-attach: $C adopting orphan phy$p ($cand)" >&2
+      break
+    done
   fi
   if [ -z "$PHYIDX" ]; then
-    echo "g98-wifi-attach: $C no spare hwsim phy left in host netns (all radios pinned)" >&2
+    echo "g98-wifi-attach: $C owns no host phy ($PARK / wlan$N missing, no orphan); run /root/g98-wifi-rebuild.sh" >&2
     exit 1
   fi
   if ! /root/g98-netns phy "$PHYIDX" "$PID" >/dev/null 2>&1; then

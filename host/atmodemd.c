@@ -1,5 +1,5 @@
 /*
- * g98-vmodem.c -- virtual AT modem for AOSP reference-ril (TCP loopback).
+ * atmodemd.c -- virtual AT modem for AOSP reference-ril (TCP loopback).
  *
  * reference-ril with "-p <port>" is a TCP *client*: it connects to
  * 127.0.0.1:<port>.  This daemon must therefore listen inside the Android
@@ -11,13 +11,13 @@
  * picture of a bare container.
  *
  * Every machine gets its OWN subscriber identity: the ICCID/IMSI/IMEI/MSISDN
- * are read from a key=value file (argv[3], default /data/local/tmp/g98-sim.prop)
+ * are read from a key=value file (argv[3], default /data/vendor/radio/modem.prop)
  * instead of being compiled in.  Five containers sharing one ICCID is itself a
  * fingerprint ("same SIM cloned into five handsets").  The file lives in /data,
  * which is a per-container bind mount, so an identity survives restarts and
  * never leaks between machines.
  *
- * Usage: g98-vmodem <port> [logfile] [identityfile]
+ * Usage: atmodemd <port> [logfile] [identityfile]
  *
  * Build: see cloudphone/build/build-vmodem.sh
  */
@@ -47,8 +47,8 @@ static char g_opl[32] = "CHINA MOBILE";
 static char g_ops[16] = "CMCC";
 
 static int g_port = 9106;
-static char g_log[256] = "/data/local/tmp/g98-vmodem.log";
-static char g_idfile[256] = "/data/local/tmp/g98-sim.prop";
+static char g_log[256] = "/data/vendor/radio/at.log";
+static char g_idfile[256] = "/data/vendor/radio/modem.prop";
 
 /* --- SIM elementary files, built at startup from the identity above ------- */
 
