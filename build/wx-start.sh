@@ -9,7 +9,7 @@ IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v14}
 # and hwcomposer/camera/gralloc.mt6983.so bind to mt6983) while aligning all
 # product/build.prop/DT/proc/battery/camera/sensor metadata to the selected profile.
 PROFILE=${G98_DEVICE_PROFILE:-rubens}
-W=1080; H=2400; DPI=440; FPS=30
+W=1080; H=2400; DPI=440; FPS=${G98_DISPLAY_FPS:-120}
 MANUFACTURER=Xiaomi
 case "$PROFILE" in
   rubens|k50)
@@ -49,6 +49,16 @@ esac
 DEVICE_LABEL=${DEVICE_LABEL:-$MODEL}
 read -r S M P A < <(awk -v c="$C" '$1==c {print $2, $3, $4, $5}' "$CONF")
 [ -n "${S:-}" ] && [ -n "${A:-}" ] || { echo "no identity for $C" >&2; exit 1; }
+cp_file() {
+  local src=${1:?} dst=${2:?}
+  local sdir sbase ddir dbase
+  sdir=$(dirname "$src"); sbase=$(basename "$src")
+  ddir=$(dirname "$dst"); dbase=$(basename "$dst")
+  docker exec "$C" mkdir -p "$ddir" >/dev/null 2>&1 || true
+  tar -C "$sdir" -cf - "$sbase" 2>/dev/null | docker exec -i "$C" tar -C "$ddir" -xf - >/dev/null 2>&1 || true
+  # tar 只会按原名落盘；目标名不同（如 xxx.new）时在容器内改名
+  [ "$sbase" = "$dbase" ] || docker exec "$C" mv -f "$ddir/$sbase" "$ddir/$dbase" >/dev/null 2>&1 || true
+}
 create() {
   mkdir -p "/srv/redroid/$C"
   # 数据根实际在 /srv/vmdata（中性名），/srv/redroid 只是它的 bind 别名（见 /etc/fstab）。
@@ -58,17 +68,21 @@ create() {
   chmod 755 /run/cam_ts 2>/dev/null || true
   # 内存上限：由 /usr/local/bin/g98-memlimit.sh 按在线容器数动态写 memory.high/max/swap.max；
   # 这里给 docker 一个宽松硬上界（5632M + 2G swap），让动态软限在 2-5 容器间平滑伸缩。
-  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
-    qemu=1 androidboot.hardware=mt6983 \
+  # 根文件系统用 ext4 loop 镜像（/srv/rootfs/$C/rootfs.ext4），由 /data/pivot-init 在
+  # init second_stage 之前挂好并 pivot_root 过去，见 cloudphone/host/pivot-rootfs.sh。
+  # 这样 /proc/self/mountinfo 里没有 overlay/lowerdir，根是真正的块设备。
+  # 注意：下面 argv 里不能再传 androidboot.redroid_net_dns* —— 它们会以
+  # ro.boot.redroid_net_dns1 出现在 getprop 里，等于把容器引擎名暴露给任何能读属性的
+  # App（风控 leak.strings 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发。
+  # argv 是反斜杠续行的，续行中间不能插入注释行，否则命令会在此处断开。
+  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /data/pivot-init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v "/srv/rootfs/$C/rootfs.ext4:/root.img" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
+    qemu=1 androidboot.hardware="$PLATFORM" \
     androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
-    ro.hardware.gralloc=mt6983 ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
+    ro.hardware.gralloc="$PLATFORM" ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
     ro.product.board="$DEVICE" ro.board.platform="$PLATFORM" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
-    # 注意：这里不能再传 androidboot.redroid_net_dns* —— 它们会以 ro.boot.redroid_net_dns1
-    # 的形式出现在 getprop 里，等于把容器引擎名直接暴露给任何能读属性的 App（风控 leak.strings
-    # 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发，删掉这三个参数不影响联网。
     ro.serialno="$S" ro.boot.serialno="$S" ro.build.fingerprint="$FP" >/dev/null
 }
 ensure_excluded_hardware() {
@@ -87,7 +101,7 @@ ensure_excluded_hardware() {
     sleep 1
   done
   [ "$ready" = "1" ] || { echo "$C: /system/bin/sh not ready for excluded-hardware XML" >&2; return 1; }
-  docker cp "$XML" "$C:$DST.new" >/dev/null
+  cp_file "$XML" "$DST.new" >/dev/null
   docker exec "$C" /system/bin/sh -c '
     set -e
     dst=$1
@@ -138,7 +152,7 @@ ensure_adbkeyboard() {
     if [ -f "$cand" ]; then APK="$cand"; break; fi
   done
   [ -n "$APK" ] || return 0
-  docker cp "$APK" "$C:/data/local/tmp/ADBKeyboard.apk" >/dev/null 2>&1 || return 0
+  cp_file "$APK" "/data/local/tmp/ADBKeyboard.apk" >/dev/null 2>&1 || return 0
   docker exec "$C" pm install -r /data/local/tmp/ADBKeyboard.apk >/dev/null 2>&1 || return 0
   docker exec "$C" ime enable com.android.adbkeyboard/.AdbIME >/dev/null 2>&1 || true
   echo "adbkeyboard installed for $C"
@@ -165,24 +179,24 @@ ensure_sensors() {
   chmod 644 "$seed_file" 2>/dev/null || true
   if docker exec "$C" test -f /vendor/etc/g98-sensors.dex 2>/dev/null; then
     # 已装过的实例也要刷新 dex：新版本改了人格算法，不覆盖磁盘还是旧 classes.dex。
-    docker cp "$A/g98-sensors.dex" "$C:/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || true
-    [ -f "$A/g98_sensors_trace.bin.gz" ] && docker cp "$A/g98_sensors_trace.bin.gz" "$C:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
-    docker cp "$A/g98-sensors.rc" "$C:/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
-    docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
+    cp_file "$A/g98-sensors.dex" "/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || true
+    [ -f "$A/g98_sensors_trace.bin.gz" ] && cp_file "$A/g98_sensors_trace.bin.gz" "/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
+    cp_file "$A/g98-sensors.rc" "/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
+    cp_file "$A/g98-sensors.sh" "/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
     docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
     docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
-    [ -f "$A/futexwake" ] && docker cp "$A/futexwake" "$C:/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
+    [ -f "$A/futexwake" ] && cp_file "$A/futexwake" "/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
     docker exec "$C" sh -c 'setprop ctl.stop sensors-hal-mtk 2>/dev/null; sleep 0.4; setprop ctl.start sensors-hal-mtk 2>/dev/null' >/dev/null 2>&1 || true
     return 0
   fi
-  docker cp "$A/g98-sensors.dex" "$C:/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || return 0
-  docker cp "$A/g98-sensors.rc" "$C:/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
-  docker cp "$A/g98-sensors.sh" "$C:/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
+  cp_file "$A/g98-sensors.dex" "/vendor/etc/g98-sensors.dex" >/dev/null 2>&1 || return 0
+  cp_file "$A/g98-sensors.rc" "/vendor/etc/init/g98-sensors.rc" >/dev/null 2>&1 || true
+  cp_file "$A/g98-sensors.sh" "/vendor/bin/g98-sensors.sh" >/dev/null 2>&1 || true
   docker exec "$C" chmod 755 /vendor/bin/g98-sensors.sh >/dev/null 2>&1 || true
   docker exec "$C" chmod 644 /vendor/etc/g98-sensors.dex /vendor/etc/init/g98-sensors.rc >/dev/null 2>&1 || true
-  [ -f "$A/futexwake" ] && docker cp "$A/futexwake" "$C:/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
-  [ -f "$A/g98_sensors_trace.bin.gz" ] && docker cp "$A/g98_sensors_trace.bin.gz" "$C:/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
-  [ -f "$A/vintf-manifest.xml" ] && docker cp "$A/vintf-manifest.xml" "$C:/vendor/etc/vintf/manifest.xml" >/dev/null 2>&1 || true
+  [ -f "$A/futexwake" ] && cp_file "$A/futexwake" "/data/local/tmp/futexwake" >/dev/null 2>&1 && docker exec "$C" chmod 755 /data/local/tmp/futexwake >/dev/null 2>&1 || true
+  [ -f "$A/g98_sensors_trace.bin.gz" ] && cp_file "$A/g98_sensors_trace.bin.gz" "/vendor/etc/g98_sensors_trace.bin.gz" >/dev/null 2>&1 || true
+  [ -f "$A/vintf-manifest.xml" ] && cp_file "$A/vintf-manifest.xml" "/vendor/etc/vintf/manifest.xml" >/dev/null 2>&1 || true
   # 只保留 sensors 的 AIDL 声明：声明了 gnss 却没人提供 IGnss 时 servicemanager 会
   # 每秒重试，system_server 卡在启动，boot_completed 永远为空。
   docker exec "$C" sh -c "if [ -f /vendor/etc/vintf/manifest.xml ] && grep -q android.hardware.gnss /vendor/etc/vintf/manifest.xml; then grep -v android.hardware.gnss /vendor/etc/vintf/manifest.xml > /data/local/tmp/m.xml && cat /data/local/tmp/m.xml > /vendor/etc/vintf/manifest.xml; fi" >/dev/null 2>&1 || true
@@ -206,7 +220,7 @@ ensure_media_profiles() {
   # is empty!!" (-22) → App 看到 Failed to initialize camera。补丁版放宽到 1920x1440。
   local A=/root/artifacts
   [ -f "$A/media_profiles_V1_0.xml" ] || return 0
-  docker cp "$A/media_profiles_V1_0.xml" "$C:/vendor/etc/media_profiles_V1_0.xml" >/dev/null 2>&1 || true
+  cp_file "$A/media_profiles_V1_0.xml" "/vendor/etc/media_profiles_V1_0.xml" >/dev/null 2>&1 || true
   docker exec "$C" chmod 644 /vendor/etc/media_profiles_V1_0.xml >/dev/null 2>&1 || true
 }
 
@@ -217,7 +231,7 @@ ensure_soft_avcenc() {
   # ctl.restart media.codec 在 redroid 上会被拒绝，只能 kill 后由 init 拉起。
   local A=/root/artifacts
   [ -f "$A/libstagefright_soft_avcenc.so" ] || return 0
-  docker cp "$A/libstagefright_soft_avcenc.so" "$C:/vendor/lib/libstagefright_soft_avcenc.so" >/dev/null 2>&1 || true
+  cp_file "$A/libstagefright_soft_avcenc.so" "/vendor/lib/libstagefright_soft_avcenc.so" >/dev/null 2>&1 || true
   docker exec "$C" chmod 644 /vendor/lib/libstagefright_soft_avcenc.so >/dev/null 2>&1 || true
   docker exec "$C" sh -c 'kill $(pidof media.codec) 2>/dev/null' >/dev/null 2>&1 || true
 }
@@ -229,7 +243,7 @@ ensure_camera_provider() {
   local SRC=/root/artifacts/android.hardware.camera.provider@2.4-service
   local DST=/vendor/bin/hw/android.hardware.camera.provider@2.4-service
   [ -f "$SRC" ] || return 0
-  docker cp "$SRC" "$C:$DST.new" >/dev/null 2>&1 || return 0
+  cp_file "$SRC" "$DST.new" >/dev/null 2>&1 || return 0
   if docker exec "$C" /system/bin/sh -c 'dst=$1; [ -f "$dst" ] && cmp -s "$dst.new" "$dst"' sh "$DST" >/dev/null 2>&1; then
     docker exec "$C" rm -f "$DST.new" >/dev/null 2>&1 || true
     return 0
@@ -249,7 +263,7 @@ ensure_camera_hal() {
   [ -f "$SRC" ] || return 0
   local DST
   for DST in /vendor/lib64/hw/camera.mt6983.so /vendor/lib64/hw/camera.redroid.so; do
-    docker cp "$SRC" "$C:$DST.new" >/dev/null 2>&1 || continue
+    cp_file "$SRC" "$DST.new" >/dev/null 2>&1 || continue
     docker exec "$C" /system/bin/sh -c '
       set -e
       dst=$1
@@ -274,7 +288,7 @@ ensure_thermal_hal() {
   local MTK=/vendor/bin/hw/android.hardware.thermal@2.0-service.mtk
   local MOCK=/vendor/bin/hw/android.hardware.thermal@2.0-service.mock
   local RC=/vendor/etc/init/android.hardware.thermal@2.0-service.rc
-  docker cp "$SRC" "$C:$MTK.new" >/dev/null 2>&1 || return 0
+  cp_file "$SRC" "$MTK.new" >/dev/null 2>&1 || return 0
   if docker exec "$C" /system/bin/sh -c '
     mtk=$1; mock=$2
     [ -f "$mtk" ] && cmp -s "$mtk.new" "$mtk" && [ -f "$mock" ] && cmp -s "$mtk.new" "$mock"
@@ -343,7 +357,7 @@ mask_power_supply() {
   if docker exec "$C" test -d /data/local/tmp/fake_power_supply/battery 2>/dev/null; then
     :
   else
-    docker cp "$A" "$C:/data/local/tmp/fake_power_supply" >/dev/null 2>&1 || return 0
+    cp_tree "$A" "/data/local/tmp/fake_power_supply" >/dev/null 2>&1 || return 0
   fi
   docker exec "$C" /system/bin/sh -c '
     [ -d /sys/class/power_supply ] || exit 0
@@ -406,7 +420,7 @@ mask_proc_identity() {
   done
   docker exec "$C" mkdir -p /data/local/tmp/.sysmeta >/dev/null 2>&1 || true
   for f in fake_version fake_cmdline fake_cpuinfo fake_initcmdline; do
-    docker cp "$A/$f" "$C:/data/local/tmp/.sysmeta/$f" >/dev/null 2>&1 || true
+    cp_file "$A/$f" "/data/local/tmp/.sysmeta/$f" >/dev/null 2>&1 || true
   done
   docker exec "$C" /system/bin/sh -c '
     D=/data/local/tmp/.sysmeta
@@ -565,7 +579,7 @@ sanitize_container() {
   # system_server 触发 sys.powerctl=shutdown,battery。
   docker exec "$C" mkdir -p /system/etc/oem 2>/dev/null || true
   if [ -d /root/artifacts/fake_power_supply/battery ] && ! docker exec "$C" test -d /system/etc/oem/fake_power_supply/battery 2>/dev/null; then
-    docker cp /root/artifacts/fake_power_supply "$C:/system/etc/oem/fake_power_supply" >/dev/null 2>&1 || true
+    cp_tree /root/artifacts/fake_power_supply "/system/etc/oem/fake_power_supply" >/dev/null 2>&1 || true
   fi
   docker exec "$C" sh -c 'if [ -f /vendor/bin/post-fs-data.vm.sh ]; then sed -i "s#/system/etc/g98/fake_power_supply#/system/etc/oem/fake_power_supply#g; s#G98 early battery seed#early battery seed#g" /vendor/bin/post-fs-data.vm.sh 2>/dev/null || true; fi; if [ -f /vendor/bin/post-fs-data.vm.sh ] && ! grep -q "early battery seed" /vendor/bin/post-fs-data.vm.sh 2>/dev/null; then printf "\n# early battery seed: healthd starts during boot and would otherwise see No battery devices found, then system_server shuts down with shutdown,battery.\nif [ -d /system/etc/oem/fake_power_supply/battery ]; then\n  mount --bind /system/etc/oem/fake_power_supply /sys/class/power_supply 2>/dev/null\nfi\n" >> /vendor/bin/post-fs-data.vm.sh; fi' 2>/dev/null || true
 
@@ -753,12 +767,12 @@ ensure_wifi_stack() {
   fi
   if [ "$NEED" = "1" ]; then
     docker exec "$C" mkdir -p /vendor/bin/hw /vendor/etc/wifi /vendor/etc/vintf/manifest /vendor/etc/init /vendor/lib64 2>/dev/null || true
-    docker cp "$SRC/wpa_supplicant" "$C:/vendor/bin/hw/wpa_supplicant" >/dev/null
-    docker cp "$SRC/libwifi-hal.so" "$C:/vendor/lib64/libwifi-hal.so" >/dev/null
-    docker cp "$SRC/wpa_supplicant.conf" "$C:/vendor/etc/wifi/wpa_supplicant.conf" >/dev/null
-    docker cp "$SRC/android.hardware.wifi.supplicant.xml" "$C:/vendor/etc/vintf/manifest/android.hardware.wifi.supplicant.xml" >/dev/null
+    cp_file "$SRC/wpa_supplicant" "/vendor/bin/hw/wpa_supplicant" >/dev/null
+    cp_file "$SRC/libwifi-hal.so" "/vendor/lib64/libwifi-hal.so" >/dev/null
+    cp_file "$SRC/wpa_supplicant.conf" "/vendor/etc/wifi/wpa_supplicant.conf" >/dev/null
+    cp_file "$SRC/android.hardware.wifi.supplicant.xml" "/vendor/etc/vintf/manifest/android.hardware.wifi.supplicant.xml" >/dev/null
     for so in libkeystore-wifi-hidl.so libkeystore-engine-wifi-hidl.so android.system.wifi.keystore@1.0.so android.system.keystore2-V1-ndk.so android.hardware.security.keymint-V1-ndk.so; do
-      [ -f "$SRC/$so" ] && docker cp "$SRC/$so" "$C:/vendor/lib64/$so" >/dev/null
+      [ -f "$SRC/$so" ] && cp_file "$SRC/$so" "/vendor/lib64/$so" >/dev/null
     done
     docker exec "$C" sh -c '
       chmod 755 /vendor/bin/hw/wpa_supplicant
@@ -859,45 +873,3 @@ if [ "${G98_DROP_ADB_IME:-0}" = "1" ]; then
   docker exec "$C" pm uninstall --user 0 com.android.adbkeyboard >/dev/null 2>&1 || true
 fi
 docker exec "$C" settings put secure default_input_method com.android.inputmethod.latin/.LatinIME || true
-docker exec "$C" settings put global adb_enabled 0 || true
-docker exec "$C" setprop service.adb.tcp.port "" || true
-docker exec "$C" setprop ctl.stop adbd || true
-if ! docker exec "$C" pm path com.tencent.mm >/dev/null 2>&1; then
-  docker exec "$C" mkdir -p /data/local/tmp
-  docker cp /srv/redroid/apk/wechat879.apk "$C:/data/local/tmp/wechat.apk"
-  docker exec "$C" pm install -r -g /data/local/tmp/wechat.apk >/dev/null
-fi
-harden_keepalive
-mute_noisy_logs
-# Direct egress: no Android global proxy until an upstream proxy service is provided.
-if ! docker exec "$C" sh -c 'dumpsys connectivity 2>/dev/null | grep -q "Transports: WIFI.*VALIDATED"' 2>/dev/null; then
-  docker exec "$C" ip route replace default via 172.17.0.1 dev eth0 2>/dev/null || true
-fi
-docker exec "$C" settings put global http_proxy :0 2>/dev/null || true
-docker exec "$C" settings delete global global_http_proxy_host 2>/dev/null || true
-docker exec "$C" settings delete global global_http_proxy_port 2>/dev/null || true
-docker exec "$C" settings delete global global_http_proxy_exclusion_list 2>/dev/null || true
-docker exec "$C" settings put secure android_id "$A" 2>/dev/null || true
-docker exec "$C" settings put global device_name "$DEVICE_LABEL" 2>/dev/null || true
-docker exec "$C" settings put secure bluetooth_name "$DEVICE_LABEL" 2>/dev/null || true
-docker exec "$C" settings put global adb_enabled 0 2>/dev/null || true
-docker exec "$C" am force-stop com.android.camera2 >/dev/null 2>&1 || true
-ensure_adbkeyboard
-ensure_sensors
-ensure_media_profiles
-ensure_soft_avcenc
-ensure_camera_provider
-ensure_camera_hal
-ensure_thermal_hal
-configure_camera
-ensure_hw_aliases
-mask_proc_identity
-mask_v4l2_nodes
-sanitize_container
-ensure_virtual_identity
-ensure_wifi_stack
-start_touch
-sleep 2
-docker exec "$C" am start -n com.tencent.mm/.ui.LauncherUI >/dev/null 2>&1 || true
-( geo_default ) >/dev/null 2>&1 &
-echo "$C ready"
