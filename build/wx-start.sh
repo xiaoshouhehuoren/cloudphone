@@ -864,6 +864,10 @@ done
 [ "$B" = "1" ] || { echo "$C boot timeout" >&2; exit 1; }
 ensure_fake_battery
 ensure_regional_settings
+# 系统分区痕迹收敛：dex/轨迹包/启动器搬出 /vendor/etc、init 配置去代号、
+# 电池种子搬出 /system/etc/oem、时间戳归一。容器内幂等，可重复执行。
+cp_file /root/harden-vendor.sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
+docker exec "$C" sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
 # Harden: remove root/adb helpers and ADB keyboard; keep LatinIME for login.
 docker exec "$C" sh -c 'for p in /system/xbin/su /system/bin/su /sbin/su /su/bin/su /system/sbin/su; do rm -f "$p"; done' || true
 # ADBKeyboard：控制台用广播打中文（input text 只支持 ASCII）。
