@@ -14,9 +14,9 @@ exec 9>"/run/g98-stage2-wx$N-zygote-guard.lock"
 flock -w 120 9 || exit 1
 ROOT_RC=0
 if [ -f "$PATCHED" ]; then
- docker stop -t 30 "wx$N" >/dev/null 2>&1
+ docker stop -t 30 "wx$N" >/dev/null 2>&1 || exit 1
  mkdir -p "$M"
- if mountpoint -q "$M"; then umount "$M"; fi
+ if mountpoint -q "$M"; then umount "$M" || exit 1; fi
  mount -o loop,rw "$IMG" "$M" || ROOT_RC=1
  if [ "$ROOT_RC" = 0 ]; then
   echo "c93bf825b1c309317e11f512e644690383b825ff697dd8b40945d92bba1e292f  $BEFORE/init.zygote64_32.rc" | sha256sum -c - || ROOT_RC=1
@@ -31,11 +31,16 @@ if [ -f "$PATCHED" ]; then
   sync
   umount "$M" || ROOT_RC=1
  fi
- docker start "wx$N" >/dev/null 2>&1 || ROOT_RC=1
- [ "$ROOT_RC" = 0 ] && rm -f "$PATCHED"
+ if [ "$ROOT_RC" = 0 ]; then
+  docker start "wx$N" >/dev/null || exit 1
+  rm -f "$PATCHED" "$BASE/zygote-guard-stopping" || exit 1
+ fi
 fi
 if [ "$ROOT_RC" = 0 ] && [ ! -f "$PATCHED" ]; then
- systemctl enable "g98-wx@$N.service"
+ if [ -f "$BASE/zygote-guard-stopping" ]; then
+  docker start "wx$N" >/dev/null || exit 1
+  rm -f "$BASE/zygote-guard-stopping"
+ fi
  touch "$BASE/zygote-guard-rollback-complete"
  systemctl stop "g98-stage2-rollout-wx$N-rollback.timer" 2>/dev/null
  echo "WX"$N"_ROOTFS_ROLLBACK_OK"

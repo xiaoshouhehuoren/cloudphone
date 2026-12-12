@@ -78,7 +78,7 @@ create() {
   # ro.boot.redroid_net_dns1 出现在 getprop 里，等于把容器引擎名暴露给任何能读属性的
   # App（风控 leak.strings 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发。
   # argv 是反斜杠续行的，续行中间不能插入注释行，否则命令会在此处断开。
-  docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /data/pivot-init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v "/srv/rootfs/$C/rootfs.ext4:/root.img" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
+  docker run -d -e "G98_REQUIRE_RO=$image_locked" --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /data/pivot-init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v "/srv/rootfs/$C/rootfs.ext4:/root.img" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
     androidboot.hardware="$PLATFORM" \
     androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
@@ -862,6 +862,12 @@ attach_tcp_keepalive() {
   fi
 }
 
+image_locked=${G98_IMAGE_LOCKED:-0}
+[ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
+if [ "$image_locked" = 1 ]; then
+  systemctl is-active --quiet g98-selinux-policy.service || { echo 'policy service unavailable' >&2; exit 1; }
+  [ "$(cat /sys/fs/selinux/enforce)" = 1 ] || { echo 'SELinux not enforcing' >&2; exit 1; }
+fi
 if docker inspect "$C" >/dev/null 2>&1; then
   if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
     docker start "$C" >/dev/null 2>&1 || { docker rm -f "$C" >/dev/null 2>&1 || true; create; }
@@ -869,8 +875,6 @@ if docker inspect "$C" >/dev/null 2>&1; then
 else
   create
 fi
-image_locked=${G98_IMAGE_LOCKED:-0}
-[ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
 attach_tcp_keepalive
 # /dev/dri is tmpfs and its modes reset on every container start.
 docker exec "$C" chmod 666 /dev/dri/card0 /dev/dri/card1 /dev/dri/renderD128 >/dev/null 2>&1 || true
@@ -886,7 +890,16 @@ for i in $(seq 1 60); do
   sleep 3
 done
 [ "$B" = "1" ] || { echo "$C boot timeout" >&2; exit 1; }
-if [ "$image_locked" != "1" ]; then
+if [ "$image_locked" = 1 ]; then
+  if ! docker exec "$C" cat /proc/1/mountinfo | awk '
+    $5 == "/" { root = ($6 ~ /^ro(,|$)/ && $3 ~ /^7:/) }
+    $5 ~ /^\/system\/apex\/[^/]+$/ && $6 ~ /^ro(,|$)/ && $3 ~ /^7:/ { seen[$5]=1 }
+    END { for (p in seen) n++; exit !(root && n == 13) }'; then
+    echo "$C locked root/APEX check failed" >&2
+    docker stop -t 30 "$C" >/dev/null
+    exit 1
+  fi
+else
   ensure_fake_battery
 fi
 ensure_regional_settings
@@ -896,10 +909,7 @@ if [ "$image_locked" != "1" ]; then
   docker exec "$C" sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
   docker exec "$C" sh -c 'for p in /system/xbin/su /system/bin/su /sbin/su /su/bin/su /system/sbin/su; do rm -f "$p"; done' || true
 fi
-# Harden: remove root/adb helpers and ADB keyboard; keep LatinIME for login.
-# ADBKeyboard：控制台用广播打中文（input text 只支持 ASCII）。
-# 默认输入法保持 LatinIME，只有 /api/text 遇到非 ASCII 时才临时切过去再切回来，
-# 因此它平时是“装但不启用”的状态。想彻底不留痕迹可设 G98_DROP_ADB_IME=1。
+# 默认卸载 ADBKeyboard，设 G98_DROP_ADB_IME=0 可保留。中文输入走 inputd 剪贴板。
 if [ "${G98_DROP_ADB_IME:-1}" = "1" ]; then
   docker exec "$C" pm uninstall --user 0 com.android.adbkeyboard >/dev/null 2>&1 || true
 fi

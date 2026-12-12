@@ -27,7 +27,9 @@
 | bin/libg98_preload_env64.so | 6a5c7b220bc12d1417d500de4d68d8efa7874a969331e1375c073f6bee1528f1 |
 | bin/libg98_preload_env32.so | cf3526311fb1dad2f783009fc96db6362e887d4042f1999466947abf1af237dd |
 | 候选策略 sepolicy.domain_permissive | b2622dd5d803f4ae282796c2af1a7d798054d1c8e83aeaa76658a8a92c174e62 |
-| g98-load-selinux-stage2.sh | fdb468358b73f0add74a1e5ad2f08f6130dfa849a37f11286b4b947da8535be8 |
+| g98-load-selinux-stage2.sh | 23359f4e0e9696014d86363e07cd6e01e21209f377efd7a401fa9aee88b74eec |
+
+2026-12-13 仓库修订尚未部署。原板端加载器 SHA256 为 fdb468358b73f0add74a1e5ad2f08f6130dfa849a37f11286b4b947da8535be8。新版缺少策略时返回失败，加载失败时尝试恢复原 enforce 值。安装和回滚脚本应配套使用，保留实例原有的自启设置。
 
 候选策略为 617415 字节。原 init 与系统 libselinux 不得被这些安装脚本替换；安装器会校验原哈希。
 

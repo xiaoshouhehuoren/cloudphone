@@ -33,7 +33,7 @@ install -m 755 "$HERE/../host/g98-netup-all.sh" /root/g98-netup-all.sh
 install -m 755 "$HERE/../host/g98-memlimit.sh"  /usr/local/bin/g98-memlimit.sh
 install -m 755 "$HERE/../host/g98-trim.sh"      /usr/local/bin/g98-trim.sh
 install -m 644 "$HERE/tmpfiles-g98-video.conf" /etc/tmpfiles.d/g98-video.conf
-# ADBKeyboard（控制台打中文用）：wx-start.sh 新建容器时从这里补装
+# 旧版兼容资产。当前控制台中文走剪贴板，默认卸载 ADBKeyboard。
 install -d -m 755 /srv/redroid/apk
 [ -f "$HERE/apk/ADBKeyboard.apk" ] && install -m 644 "$HERE/apk/ADBKeyboard.apk" /srv/redroid/apk/ADBKeyboard.apk
 systemd-tmpfiles --create /etc/tmpfiles.d/g98-video.conf 2>/dev/null || true

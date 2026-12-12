@@ -1,25 +1,37 @@
 #!/bin/bash
 set -euo pipefail
 N=$1
+case "$N" in 1|2|3|4|5) ;; *) echo 'expected instance 1..5' >&2; exit 2;; esac
+HERE=$(cd -- "$(dirname -- "$0")" && pwd)
+BUILD=${G98_BUILD_DIR:-$HERE/../build}
+require_file() { [[ -f "$1" && -s "$1" && -r "$1" ]] || { echo "missing asset: $1" >&2; exit 1; }; }
 C=wx$N
 IMG=/srv/rootfs/$C/rootfs.ext4
 M=/mnt/phase3-$C
 B="/root/backup/phase3_"$C"_rollout_20261211"
 BASE=/srv/vmdata/$C/local/apeximg
+PIVOT=${G98_PIVOT_BIN:-/root/pivot-init.phase3}
+RESET_LOOPS="$HERE/v4l2-hardening/reset_wx_loops.py"
+[ -f "$RESET_LOOPS" ] || RESET_LOOPS=/root/reset_wx_loops.py
+for f in mtk-vm-fs post-fs-data.vm.sh mtk-untie mtk-nodegen; do require_file "$BUILD/vendor-hw/$f"; done
+for f in mtk-battery.rc vm.common.rc atmodem.rc rild.rc; do require_file "$BUILD/vendor-init/$f"; done
+for f in "$PIVOT" "$RESET_LOOPS" "$IMG" /srv/redroid/wx-start.sh; do require_file "$f"; done
+mountpoint -q "$M" && { echo 'mountpoint busy' >&2; exit 1; }
 mkdir -p "$M" "$B" "$BASE"
 echo "[$C] stop and backup"
-docker rm -f "$C" >/dev/null 2>&1 || true
+existing=$(docker container ls -a --filter "name=^/$C$" --format '{{.Names}}')
+if [ "$existing" = "$C" ]; then docker rm -f "$C" >/dev/null; fi
 [ -e "$B/rootfs.ext4" ] || cp -a "$IMG" "$B/rootfs.ext4"
 [ ! -e "/srv/vmdata/$C/pivot-init" ] || cp -an "/srv/vmdata/$C/pivot-init" "$B/pivot-init"
 mount -o loop,rw "$IMG" "$M"
 cleanup() { umount "$M" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 for f in mtk-vm-fs post-fs-data.vm.sh mtk-untie mtk-nodegen; do
-  install -m 755 "/tmp/phase3-final-$f" "$M/vendor/bin/hw/$f"
+  install -m 755 "$BUILD/vendor-hw/$f" "$M/vendor/bin/hw/$f"
 done
-install -m 755 /tmp/phase3-final-post-fs-data.vm.sh "$M/vendor/bin/post-fs-data.vm.sh"
+install -m 755 "$BUILD/vendor-hw/post-fs-data.vm.sh" "$M/vendor/bin/post-fs-data.vm.sh"
 for f in mtk-battery.rc vm.common.rc atmodem.rc rild.rc; do
-  install -m 644 "/tmp/phase3-final-$f" "$M/vendor/etc/init/$f"
+  install -m 644 "$BUILD/vendor-init/$f" "$M/vendor/etc/init/$f"
 done
 if [ -f /root/artifacts/mtk-radio-engine ]; then
   install -m 755 /root/artifacts/mtk-radio-engine "$M/vendor/bin/mtk-radio-engine"
@@ -54,15 +66,8 @@ done
 sync
 umount "$M"
 trap - EXIT
-RESET_LOOPS="$(dirname "$0")/v4l2-hardening/reset_wx_loops.py"
-[ -f "$RESET_LOOPS" ] || RESET_LOOPS="/root/reset_wx_loops.py"
-if [ -f "$RESET_LOOPS" ]; then
-  python3 "$RESET_LOOPS" "$C"
-else
-  echo "missing reset_wx_loops.py; refusing unsafe batch losetup -d" >&2
-  exit 1
-fi
-cp -f /root/pivot-init.phase3 "/srv/vmdata/$C/pivot-init"
+python3 "$RESET_LOOPS" "$C"
+cp -f "$PIVOT" "/srv/vmdata/$C/pivot-init"
 chmod 755 "/srv/vmdata/$C/pivot-init"
 touch "/srv/redroid/$C.image_locked"
 echo "[$C] start locked image"

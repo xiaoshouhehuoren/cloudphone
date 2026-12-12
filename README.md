@@ -1,5 +1,11 @@
 # cloudphone — G98 (RK3588) 云手机平台
 
+### 2026-12-13 启动修订（仓库候选版）
+
+- 锁定实例启动前检查策略服务与 enforce，启动后验证只读 loop 根和 13 个独立只读 APEX 挂载。检查失败会停止该实例。新 pivot 默认要求只读，维护模式由启动脚本在创建容器时传入 G98_REQUIRE_RO=0。现有容器不会自动更新环境变量。只读检查不验证镜像内容哈希。
+- 离线迁移默认使用仓库 build 目录，可用 G98_BUILD_DIR 指向完整资源目录。Phase 3 另需提供适用于目标板的静态 pivot 程序（G98_PIVOT_BIN）。迁移会停止并重建目标实例，不用于在线巡检。
+- Linux 离线回归运行 `python3 tests/locked_boot_test.py`。上线前需在测试实例验证实际切根、重启和回滚。
+
 > **2026-12-12 当前入口：** 五实例 Phase 3、内核 #7、K50/rubens、Zygote 原生 SELinux/seccomp 与最新风险状态，统一见 [G98 全栈改造总账](../docs/G98-全栈改造总账与当前状态-20261212.md) 和 [文档索引](../docs/README.md)。下文 11 月的“当前/快速回顾”保留为历史。
 
 把一块 BDY G98 开发板（RK3588 / 15GB / Armbian 6.18 / Docker）做成 **wx1–wx5 五台 Android 13 云手机**，

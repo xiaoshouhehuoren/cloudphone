@@ -14,7 +14,7 @@
 static void msg(const char *a, const char *b) {
     char buf[256];
     int n = snprintf(buf, sizeof buf, "PIVOT: %s%s\n", a, b ? b : "");
-    if (n > 0) write(2, buf, (size_t)n);
+    if (n > 0) write(2, buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
 }
 
 static int bind_one(const char *src, const char *dst, int rec) {
@@ -29,6 +29,7 @@ static int bind_one(const char *src, const char *dst, int rec) {
 static int mount_apex_one(const char *name) {
     char img[256], dev[64], dst[256];
     int cfd = -1, lfd = -1, ifd = -1, num = -1;
+    int attached = 0;
     struct loop_info64 info;
 
     snprintf(img, sizeof img, "/data/local/apeximg/%s.img", name);
@@ -50,9 +51,10 @@ static int mount_apex_one(const char *name) {
     ifd = open(img, O_RDONLY);
     if (ifd < 0) goto fail;
     if (ioctl(lfd, LOOP_SET_FD, ifd) < 0) goto fail;
+    attached = 1;
     memset(&info, 0, sizeof info);
     info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-    if (ioctl(lfd, LOOP_SET_STATUS, &info) < 0) goto fail;
+    if (ioctl(lfd, LOOP_SET_STATUS64, &info) < 0) goto fail;
     if (mount(dev, dst, "ext4", MS_RDONLY | MS_NOATIME | MS_NOSUID | MS_NODEV,
               "noload") < 0) goto fail;
     close(ifd);
@@ -63,7 +65,7 @@ static int mount_apex_one(const char *name) {
 fail:
     msg("APEX loop failed: ", name);
     if (lfd >= 0) {
-        ioctl(lfd, LOOP_CLR_FD, 0);
+        if (attached) ioctl(lfd, LOOP_CLR_FD, 0);
         close(lfd);
     }
     if (ifd >= 0) close(ifd);
@@ -107,23 +109,32 @@ int main(int argc, char **argv) {
             lfd = open(dev, O_RDWR);
         }
     }
-    if (lfd < 0) { msg("no loop device", NULL); goto fallback; }
+    if (lfd < 0) { msg("no loop device", NULL); goto fail; }
 
     ifd = open(img, O_RDWR);
-    if (ifd < 0) { msg("image open failed", NULL); goto fallback; }
-    if (ioctl(lfd, LOOP_SET_FD, ifd) < 0) msg("LOOP_SET_FD failed", NULL);
+    if (ifd < 0) { msg("image open failed", NULL); goto fail; }
+    if (ioctl(lfd, LOOP_SET_FD, ifd) < 0) {
+        msg("LOOP_SET_FD failed: ", strerror(errno));
+        close(ifd);
+        goto fail;
+    }
     close(ifd);
 
     if (mount(dev, mp, "ext4", MS_NOATIME, NULL) < 0) {
         msg("ext4 mount failed", NULL);
-        goto fallback;
+        ioctl(lfd, LOOP_CLR_FD, 0);
+        goto fail;
     }
     /* Release loop devices automatically when this mount namespace exits. */
     struct loop_info64 root_info;
     memset(&root_info, 0, sizeof root_info);
     root_info.lo_flags = LO_FLAGS_AUTOCLEAR;
-    if (ioctl(lfd, LOOP_SET_STATUS, &root_info) < 0)
+    if (ioctl(lfd, LOOP_SET_STATUS64, &root_info) < 0) {
         msg("root loop autoclear failed: ", strerror(errno));
+        umount2(mp, MNT_DETACH);
+        ioctl(lfd, LOOP_CLR_FD, 0);
+        goto fail;
+    }
     /* Drop the loop/backing fds right away: they point at a block device and
        would otherwise be inherited by init -> zygote -> system_server, where
        the zygote fork checks fds and aborts on st_mode == BLOCK. */
@@ -136,7 +147,7 @@ int main(int argc, char **argv) {
         snprintf(dst, sizeof dst, "%s/%s", mp, dirs[i]);
         char src[64];
         snprintf(src, sizeof src, "/%s", dirs[i]);
-        bind_one(src, dst, 1);
+        if (bind_one(src, dst, 1) < 0) goto fail;
     }
     for (int i = 0; files[i]; i++) {
         char src[64];
@@ -159,40 +170,39 @@ int main(int argc, char **argv) {
         }
     }
 
-    mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL);
-    mount(NULL, mp, NULL, MS_PRIVATE, NULL);
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0 ||
+        mount(NULL, mp, NULL, MS_PRIVATE, NULL) < 0) goto fail;
 
     snprintf(dst, sizeof dst, "%s/.oldroot", mp);
     mkdir(dst, 0755);
     if (syscall(SYS_pivot_root, mp, dst) != 0) {
         msg("pivot_root failed: ", strerror(errno));
-        goto fallback;
+        goto fail;
     }
-    if (chdir("/") != 0) msg("chdir failed", NULL);
-    umount2("/.oldroot", MNT_DETACH);
+    if (chdir("/") != 0 || umount2("/.oldroot", MNT_DETACH) < 0) goto fail;
     rmdir("/.oldroot");
     msg("root switched", NULL);
 
     /* apexd binds these sources into /apex before zygote starts. */
-    int apex_ok = mount_apex_images();
-    if (apex_ok == 13) {
+    const char *locked = getenv("G98_REQUIRE_RO");
+    if (!locked || strcmp(locked, "0") != 0) {
+        if (mount_apex_images() != 13) {
+            msg("APEX set incomplete", NULL);
+            goto fail;
+        }
         sync();
-        if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY | MS_NOATIME, NULL) < 0)
+        if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY | MS_NOATIME, NULL) < 0) {
             msg("root remount ro failed: ", strerror(errno));
-        else
-            msg("root read-only, APEX loops ready", NULL);
-    } else {
-        /* Remain bootable for diagnosis; the host health check rejects this. */
-        msg("APEX set incomplete; root left rw", NULL);
+            goto fail;
+        }
+        msg("root read-only, APEX loops ready", NULL);
     }
 
     argv[0] = (char *)"/system/bin/init";
     execv("/system/bin/init", argv);
     msg("exec init failed: ", strerror(errno));
 
-fallback:
-    argv[0] = (char *)"/init";
-    execv("/init", argv);
-    msg("fallback exec failed: ", strerror(errno));
+fail:
+    if (lfd >= 0) close(lfd);
     return 127;
 }
