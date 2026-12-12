@@ -44,4 +44,9 @@ if [ -z "$SP" ]; then SP=1; fi
 BP=$(/system/bin/tr '\0' '\n' < /proc/$SP/environ 2>/dev/null | /system/bin/sed -n 's/^BOOTCLASSPATH=//p')
 if [ -z "$BP" ]; then BP=/apex/com.android.art/javalib/core-oj.jar:/apex/com.android.art/javalib/core-libart.jar:/system/framework/framework.jar; fi
 export BOOTCLASSPATH="$BP"
-exec /system/bin/app_process -Djava.class.path=/vendor/etc/g98-sensors.dex /system/bin com.g98.sensors.SensorHalJava
+if [ -x /system/bin/mtk-sensors ]; then
+  AP=/system/bin/mtk-sensors
+else
+  AP=/system/bin/app_process
+fi
+exec "$AP" -Djava.class.path=/vendor/etc/g98-sensors.dex /system/bin com.g98.sensors.SensorHalJava

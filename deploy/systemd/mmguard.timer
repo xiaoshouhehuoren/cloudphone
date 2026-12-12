@@ -1,0 +1,10 @@
+[Unit]
+Description=Re-apply WeChat niceness cap every 2s
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=2s
+AccuracySec=500ms
+
+[Install]
+WantedBy=timers.target

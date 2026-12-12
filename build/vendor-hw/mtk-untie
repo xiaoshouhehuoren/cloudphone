@@ -1,0 +1,3 @@
+#!/system/bin/sh
+# Retired: procfs/sysfs are provided natively by the kernel.
+exit 0

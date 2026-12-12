@@ -505,8 +505,16 @@ def _atomic_write_cmd(path, value):
 
 
 def apply_nodes(name, nodes, ac=1):
+    # mtk-untie 会把 /sys/class/power_supply 整棵 remount 成 ro，直接写必然报
+    # "Read-only file system"；旧逻辑因此每轮都退到「重启 health HAL」，而重启
+    # health HAL 会让 BatteryService 瞬间读不到电池 -> system_server 触发
+    # shutdown,battery（容器 Exit 130）。这里改为：临时 remount rw 写入，写完再
+    # 恢复 ro；同一份值同时写进 /data/local/tmp/fake_power_supply（untie 开机时
+    # 的种子目录），避免下次重跑 untie 把旧值带回来。
     lines = [
+        "mount -o remount,rw /sys/class/power_supply 2>/dev/null || true",
         "mkdir -p /sys/class/power_supply/ac /sys/class/power_supply/usb /sys/class/power_supply/battery",
+        "mkdir -p /data/local/tmp/fake_power_supply/ac /data/local/tmp/fake_power_supply/usb /data/local/tmp/fake_power_supply/battery",
         _atomic_write_cmd("/sys/class/power_supply/ac/type", "Mains"),
         _atomic_write_cmd("/sys/class/power_supply/ac/online", 1 if ac else 0),
         _atomic_write_cmd("/sys/class/power_supply/usb/type", "USB"),
@@ -514,6 +522,8 @@ def apply_nodes(name, nodes, ac=1):
     ]
     for key, value in nodes.items():
         lines.append(_atomic_write_cmd("/sys/class/power_supply/battery/%s" % key, value))
+        lines.append(_atomic_write_cmd("/data/local/tmp/fake_power_supply/battery/%s" % key, value))
+    lines.append("mount -o remount,ro /sys/class/power_supply 2>/dev/null || true")
     script = "\n".join(lines) + "\n"
     r = run(["docker", "exec", "-i", name, "sh", "-s"], input_text=script, timeout=12)
     if r.returncode != 0:
@@ -523,43 +533,20 @@ def apply_nodes(name, nodes, ac=1):
 
 
 def sync_battery_service(name, status, ac, level, temp_tenths, charge_counter):
-    # 优先通过 dumpsys battery reset 解除 mock 锁死，让 BatteryService 从真实
-    # IHealth HAL 同步 sysfs 全量字段（含动态 voltage_now），避免电压永久卡在初值。
-    # 仅在 IHealth 尚未识别到电池或 AC 状态不一致时，先重启 health HAL，再回退 set。
-    r = run(
-        ["docker", "exec", name, "sh", "-c",
-         "dumpsys battery reset >/dev/null 2>&1; dumpsys battery | grep -E 'AC powered:|level:|voltage:|status:'"],
-        timeout=15,
-    )
-    ac_str = "AC powered: %s" % ("true" if ac else "false")
-    lvl_str = "level: %d" % level
-    if r.returncode == 0 and lvl_str in (r.stdout or "") and ac_str in (r.stdout or ""):
-        return True
-    run(["docker", "exec", name, "sh", "-c",
-         "setprop ctl.restart vendor.health-default 2>/dev/null; sleep 1; dumpsys battery reset >/dev/null 2>&1"],
-        timeout=15)
-    r2 = run(
-        ["docker", "exec", name, "sh", "-c",
-         "dumpsys battery | grep -E 'AC powered:|level:|voltage:|status:'"],
-        timeout=10,
-    )
-    if r2.returncode == 0 and lvl_str in (r2.stdout or "") and ac_str in (r2.stdout or ""):
-        return True
-    cmds = [
-        "dumpsys battery set ac %d" % (1 if ac else 0),
-        "dumpsys battery set usb 0",
-        "dumpsys battery set wireless 0",
-        "dumpsys battery set present 1",
-        "dumpsys battery set status %d" % status,
-        "dumpsys battery set level %d" % level,
-        "dumpsys battery set temp %d" % temp_tenths,
-        "dumpsys battery set counter %d" % charge_counter,
-    ]
-    r = run(["docker", "exec", name, "sh", "-c", "; ".join(cmds)], timeout=20)
-    if r.returncode != 0:
-        log("container %s dumpsys fallback failed rc=%s err=%s" % (name, r.returncode, r.stderr.strip()[:200]))
-        return False
+    # 2026-12-08 实测定案：**任何 `dumpsys battery set ...` 都不能用**。
+    # 在 wx1 上逐一验证（其余命令都不动它）：
+    #   `dumpsys battery set ac 1` → 存活；`set usb 0` → 存活；`set wireless 0` → 存活；
+    #   **`dumpsys battery set present 1` → 8 秒内容器 Exit 130**，dmesg 里紧跟
+    #   `init: Received sys.powerctl='shutdown,battery' from pid: NNN (system_server)`。
+    # 同理 `dumpsys battery reset` 会把 BatteryService 从 mock 切回实时 IHealth，
+    # 一旦 sysfs 抖动就判 0%，也是同一条关机链。
+    # 所以电池状态一律只走 sysfs（apply_nodes 写 /sys/class/power_supply，healthd 直接读），
+    # 本函数保持空实现 —— 不要再往里加任何 dumpsys/ctl.restart 调用。
     return True
+
+
+
+
 
 
 def process_container(name, ctx, now):

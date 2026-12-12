@@ -1,0 +1,6 @@
+[Unit]
+Description=Cap WeChat niceness so screenrecord capture is not starved
+
+[Service]
+Type=oneshot
+ExecStart=/root/mmguard.sh

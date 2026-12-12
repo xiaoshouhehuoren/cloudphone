@@ -804,7 +804,19 @@ public class SensorHalJava {
         }
         @Override public void batch(int sensorHandle, long samplingPeriodNs, long maxReportLatencyNs) {
             log("batch handle=" + sensorHandle + " period=" + samplingPeriodNs + " latency=" + maxReportLatencyNs);
-            if (samplingPeriodNs > 0) periodNs[sensorHandle] = samplingPeriodNs;
+            if (samplingPeriodNs > 0) periodNs[sensorHandle] = odrLadder(samplingPeriodNs);
+        }
+
+        /**
+         * icm4x6xx / mmc56x3x 这一代器件只有三档硬 ODR（200Hz / 50Hz / 5Hz），HAL 不接受
+         * 任意采样周期：请求落在两档之间时向上取整到更慢的一档。SensorService 传下来的是
+         * 所有连接里的最小周期（系统旋转监听常驻 66.7ms），若不在这里落到实际档位，
+         * 5Hz 的请求会被 66.7ms 的系统连接拖着走成 15Hz —— 真机不会出现这种"请求不生效"。
+         */
+        private long odrLadder(long ns) {
+            if (ns <= 5000000L) return 5000000L;      // 200Hz
+            if (ns <= 20000000L) return 20000000L;    // 50Hz
+            return 200000000L;                        // 5Hz
         }
         @Override public void flush(int sensorHandle) {
             log("flush handle=" + sensorHandle);

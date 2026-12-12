@@ -1,0 +1,43 @@
+#!/system/bin/sh
+
+## enable memfd if ashmem is missing
+[ -c /dev/ashmem ] || setprop sys.use_memfd 1
+
+# Persistent per-container hostname; no rootfs writes.
+M=/data/local/tmp/.sysmeta
+if [ -s "$M/hostname" ]; then
+  HN=$(cat "$M/hostname" 2>/dev/null)
+  [ -n "$HN" ] && hostname "$HN" 2>/dev/null
+  [ -n "$HN" ] && setprop net.hostname "$HN" 2>/dev/null
+fi
+
+# Native kernel provides DT, SELinux, block/net/modules/interrupts and battery.
+head -c 4 /sys/fs/selinux/policy >/dev/null 2>&1 || true
+[ -d /sys/devices/virtual/video4linux ] && mount --bind /sys/devices/virtual/video4linux /sys/class/video4linux 2>/dev/null
+
+# Domestic DNS seed (data partition only).
+F=/data/misc/ethernet/ipconfig.txt
+if [ -f "$F" ] && grep -q "8.8.8.8" "$F" 2>/dev/null; then
+  SZ=$(wc -c < "$F" 2>/dev/null | tr -d " \r\n")
+  if [ -n "$SZ" ] && [ "$SZ" -gt 40 ]; then
+    PRE=$((SZ - 29))
+    {
+      dd if="$F" bs=1 count="$PRE" 2>/dev/null
+      printf "\000\003dns\000\011223.5.5.5\000\003dns\000\014119.29.29.29\000\002id\000\004eth0\000\003eos"
+    } > "$F.new" && chown system:system "$F.new" && chmod 600 "$F.new" && mv -f "$F.new" "$F"
+    rm -f /data/misc/apexdata/com.android.tethering/misc/ethernet/ipconfig.txt 2>/dev/null
+  fi
+fi
+
+# Zygote seccomp support; backing file stays on the writable data partition.
+if [ -f /data/local/hal/lar_patch2.so ]; then
+  mount --bind /data/local/hal/lar_patch2.so /system/lib64/libandroid_runtime.so 2>/dev/null
+fi
+
+# Keep video20..23 for this container; other loopback clones leave /dev only.
+if [ -d /dev ]; then
+  mkdir -p /data/local/devsave
+  for n in 24 25 26 27 28 29 30 31; do
+    [ -e /dev/video$n ] && mv -f /dev/video$n /data/local/devsave/video$n 2>/dev/null
+  done
+fi

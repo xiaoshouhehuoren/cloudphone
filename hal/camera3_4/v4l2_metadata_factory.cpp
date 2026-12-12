@@ -58,6 +58,37 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
 
   PartialMetadataSet components;
 
+  // ---- Redmi K50 four-camera profile -------------------------------------
+  // id 0: rear main      IMX582 48MP  f/1.79  6.40x4.80mm  AF  flash
+  // id 1: front          IMX596 20MP  f/2.24  4.60x3.45mm  FF  -
+  // id 2: rear ultra-wide OV8856 8MP  f/2.20  3.20x2.40mm  FF  -
+  // id 3: rear macro     GC02M1  2MP  f/2.40  2.56x1.92mm  FF  -
+  // None of this can be queried from V4L2, so it is a fixed profile keyed on
+  // the camera id. Any node past id 3 (an unmasked loopback clone) falls back
+  // to the front profile: still distinct from camera 0, so a cloned
+  // enumeration cannot present N identical copies of one sensor.
+  struct K50Profile {
+    float aperture;
+    float focal_length;
+    float physical_width;
+    float physical_height;
+    int64_t rolling_shutter_skew;
+    bool flash;
+    bool autofocus;
+    uint8_t facing;
+  };
+  static const K50Profile kK50Profiles[] = {
+      {1.79f, 4.74f, 6.40f, 4.80f, 22000000, true, true,
+       ANDROID_LENS_FACING_BACK},
+      {2.24f, 3.30f, 4.60f, 3.45f, 18000000, false, false,
+       ANDROID_LENS_FACING_FRONT},
+      {2.20f, 1.60f, 3.20f, 2.40f, 16000000, false, false,
+       ANDROID_LENS_FACING_BACK},
+      {2.40f, 1.75f, 2.56f, 1.92f, 12000000, false, false,
+       ANDROID_LENS_FACING_BACK},
+  };
+  const K50Profile& k50 = kK50Profiles[(id >= 0 && id < 4) ? id : 1];
+
   components.insert(NoEffectMenuControl<uint8_t>(
       ANDROID_COLOR_CORRECTION_ABERRATION_MODE,
       ANDROID_COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES,
@@ -280,7 +311,7 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   components.insert(
       std::unique_ptr<PartialMetadataInterface>(new Property<uint8_t>(
           ANDROID_FLASH_INFO_AVAILABLE,
-          (id == 0) ? ANDROID_FLASH_INFO_AVAILABLE_TRUE
+          k50.flash ? ANDROID_FLASH_INFO_AVAILABLE_TRUE
                     : ANDROID_FLASH_INFO_AVAILABLE_FALSE)));
   components.insert(FixedState<uint8_t>(ANDROID_FLASH_STATE,
                                         ANDROID_FLASH_STATE_UNAVAILABLE));
@@ -303,24 +334,21 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   // TODO(30510395): subcomponents focus/lens.
   // No way to actually get the aperture and focal length
   // in V4L2, but they're required keys, so fake them.
-  // Reference hardware: Redmi K50 (2022).  Back: 48MP IMX582, f/1.8, 26mm
-  // equivalent.  Front: 20MP, f/2.45.  Reporting the real phone's numbers
-  // keeps exposure/exif/FOV sane instead of "Raspberry Pi camera v2".
-  const bool k50_back = (id == 0);
+  // Reference hardware: Redmi K50 (2022), four cameras — see kK50Profiles.
+  // Reporting the real phone's numbers keeps exposure/exif/FOV sane instead of
+  // "Raspberry Pi camera v2".
   components.insert(
       NoEffectMenuControl<float>(ANDROID_LENS_APERTURE,
                                  ANDROID_LENS_INFO_AVAILABLE_APERTURES,
-                                 {k50_back ? 1.8f : 2.45f}));
-  // Always assume external-facing.
+                                 {k50.aperture}));
+  // Facing comes from the profile: main/front/ultra-wide/macro.
   components.insert(
       std::unique_ptr<PartialMetadataInterface>(new Property<uint8_t>(
-          ANDROID_LENS_FACING,
-                                            id == 0 ? ANDROID_LENS_FACING_BACK
-                                                    : ANDROID_LENS_FACING_FRONT)));
+          ANDROID_LENS_FACING, k50.facing)));
   components.insert(
       NoEffectMenuControl<float>(ANDROID_LENS_FOCAL_LENGTH,
                                  ANDROID_LENS_INFO_AVAILABLE_FOCAL_LENGTHS,
-                                 {k50_back ? 4.74f : 3.30f}));  // K50 26mm/23mm equiv.
+                                 {k50.focal_length}));
   // No known way to get filter densities from V4L2,
   // report 0 to indicate this control is not supported.
   components.insert(
@@ -334,8 +362,9 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   components.insert(
       std::unique_ptr<PartialMetadataInterface>(new Property<uint8_t>(
           ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION,
-          k50_back ? ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_APPROXIMATE
-                   : ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED)));
+          k50.autofocus
+              ? ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_APPROXIMATE
+              : ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED)));
   // TODO(b/31022711): Focus distance component.
   // Using a NoEffectMenuControl for now because for
   // fixed-focus it meets expectations. Framework may allow
@@ -349,7 +378,7 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   components.insert(NoEffectOptionlessControl<float>(
       ANDROID_LENS_FOCUS_DISTANCE, 0.0f));
   components.insert(std::make_unique<Property<float>>(
-      ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE, k50_back ? 10.0f : 0.0f));
+      ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE, k50.autofocus ? 10.0f : 0.0f));
   // Hypefocal distance doesn't mean much for a fixed-focus uncalibrated device.
   components.insert(std::make_unique<Property<float>>(
       ANDROID_LENS_INFO_HYPERFOCAL_DISTANCE, 0));
@@ -517,8 +546,8 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   // pixel pitch, etc.), so faking it may have unexpected results.
   components.insert(std::unique_ptr<PartialMetadataInterface>(
       new Property<std::array<float, 2>>(ANDROID_SENSOR_INFO_PHYSICAL_SIZE,
-                                         {{k50_back ? 6.40f : 4.60f,
-                                           k50_back ? 4.80f : 3.45f}})));
+                                         {{k50.physical_width,
+                                           k50.physical_height}})));
   // HAL uses BOOTTIME timestamps.
   // TODO(b/29457051): make sure timestamps are consistent throughout the HAL.
   // Real devices report REALTIME; timestamps come from CLOCK_BOOTTIME, which
@@ -531,7 +560,7 @@ int GetV4L2Metadata(std::shared_ptr<V4L2Wrapper> device, int id,
   // Estimated from the 30fps stream period: a real rolling shutter exposes
   // rows over most of the frame interval, so report ~2/3 of it instead of 0.
   components.insert(FixedState<int64_t>(
-      ANDROID_SENSOR_ROLLING_SHUTTER_SKEW, k50_back ? 22000000 : 18000000));
+      ANDROID_SENSOR_ROLLING_SHUTTER_SKEW, k50.rolling_shutter_skew));
   // Real phone sensors are mounted sideways: the raw frame is landscape and
   // apps/SDK rotate it by this value. Reporting 0 told WeChat's YouTu SDK (see
   // YtCameraSetting.getVideoRotate) that the 640x480 NV21 frames need no

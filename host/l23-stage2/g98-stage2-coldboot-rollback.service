@@ -1,0 +1,7 @@
+[Unit]
+Description=G98 stage2 cold-boot SELinux rollback
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/g98-stage2-coldboot-rollback coldboot

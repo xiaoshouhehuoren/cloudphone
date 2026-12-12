@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 for u in g98-hub.service g98-camd.service g98-mediamtx.service \
          g98-netup.service g98-dashboard.service g98-wx@.service \
          g98-wx-touchd@.service g98-memlimit.service g98-memlimit.timer \
-         g98-trim.service g98-trim.timer; do
+         g98-trim.service g98-trim.timer mmguard.service mmguard.timer; do
     [ -f "$HERE/systemd/$u" ] && install -m 644 "$HERE/systemd/$u" /etc/systemd/system/
 done
 
@@ -16,6 +16,18 @@ install -m 755 "$HERE/../host/g98-camd.py"       /root/g98-camd.py
 install -m 755 "$HERE/../host/g98-camd-prep.sh"  /root/g98-camd-prep.sh
 install -m 755 "$HERE/../host/g98-camd-adopt.sh" /root/g98-camd-adopt.sh
 install -m 755 "$HERE/../host/console3.board.py" /root/console3.py
+install -m 755 "$HERE/../host/capd.py"          /root/capd.py
+install -m 755 "$HERE/../host/frame_pump.py"    /root/frame_pump.py
+install -m 755 "$HERE/../host/mmguard.sh"       /root/mmguard.sh
+# WeChat 把自身 nice 提到 -10（容器有 CAP_SYS_NICE），会把 screenrecord 饿到 0fps；
+# mmguard.timer 每 2s 把 com.tencent.mm 压回 /etc/g98/mmguard.nice（实测 10 最优）。
+install -d -m 755 /etc/g98
+[ -f /etc/g98/mmguard.nice ] || echo 10 > /etc/g98/mmguard.nice
+# WebRTC 自适应帧率（单人 30 / 多路 20）的默认环境变量
+install -d -m 755 /etc/systemd/system/g98-dashboard.service.d
+[ -f /etc/systemd/system/g98-dashboard.service.d/override.conf ] || \
+    install -m 644 "$HERE/systemd/g98-dashboard.service.d/override.conf" \
+        /etc/systemd/system/g98-dashboard.service.d/override.conf
 install -m 755 "$HERE/../host/g98-netup.sh"     /root/g98-netup.sh
 install -m 755 "$HERE/../host/g98-netup-all.sh" /root/g98-netup-all.sh
 install -m 755 "$HERE/../host/g98-memlimit.sh"  /usr/local/bin/g98-memlimit.sh
@@ -31,7 +43,8 @@ systemctl daemon-reload
 # --- enable ------------------------------------------------------------
 # g98-hub groups dashboard + ops api + web console behind one switch.
 systemctl enable --now g98-mediamtx.service g98-camd.service g98-hub.service \
-                         g98-netup.service g98-memlimit.timer g98-trim.timer
+                         g98-netup.service g98-memlimit.timer g98-trim.timer \
+                         mmguard.timer
 # 内存软上限先落到已经在跑的容器上（timer 每 5 分钟补一次）
 /usr/local/bin/g98-memlimit.sh || true
 # 已在跑的容器补装 ADBKeyboard（幂等）

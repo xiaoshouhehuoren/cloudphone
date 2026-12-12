@@ -1,0 +1,24 @@
+service mtk-touchgen /vendor/bin/hw/mtk-touchgen
+    class late_start
+    user root
+    group root input system
+    disabled
+
+service mtk-thermal /vendor/bin/hw/mtk-thermal
+    class late_start
+    user root
+    group root system
+    disabled
+
+service mtk-freqflicker /vendor/bin/hw/mtk-freqflicker
+    class late_start
+    user root
+    group root system
+    disabled
+
+on post-fs-data
+    start mtk-touchgen
+    exec -- /vendor/bin/hw/mtk-touchgen-prep
+
+on property:sys.boot_completed=1
+    start mtk-freqflicker

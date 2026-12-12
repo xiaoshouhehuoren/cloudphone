@@ -1,0 +1,10 @@
+#!/system/bin/sh
+# bind fake power_supply EARLY (post-fs-data) so healthd's first scan sees a battery;
+# untie stacks its own bind later (stacked bind verified OK, no unmount window).
+F=/data/local/tmp/fake_power_supply
+[ -d $F/battery ] || exit 0
+mkdir -p /sys/class/power_supply 2>/dev/null
+mount --bind $F /sys/class/power_supply 2>/dev/null
+rc=$?
+mkdir -p /data/local/hal 2>/dev/null
+echo "pwearly $(date +%H:%M:%S) rc=$rc cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)" >> /data/local/hal/pwearly.log

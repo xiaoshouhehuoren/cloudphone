@@ -46,13 +46,14 @@ using arc::SupportedFormats;
 using default_camera_hal::CaptureRequest;
 
 const int32_t kStandardSizes[][2] = {
-  {4096, 2160}, // 4KDCI (for USB camera)
-  {3840, 2160}, // 4KUHD (for USB camera)
-  {3280, 2464}, // 8MP
-  {2560, 1440}, // QHD
-  {1920, 1080}, // HD1080
-  {1640, 1232}, // 2MP
-  {1280,  720}, // HD
+  // 4:3 still-image sizes only. A phone sensor's full array is 4:3; 16:9 is
+  // a video crop and must never become the largest advertised JPEG size, or
+  // the device looks like it only has a video capture path.
+  {3280, 2464}, // 8MP 4:3
+  {2592, 1944}, // 5MP 4:3
+  {2048, 1536}, // 3MP 4:3
+  {1640, 1232}, // 2MP 4:3
+  {1280,  960}, // 1.2MP 4:3
   {1024,  768}, // XGA
   { 640,  480}, // VGA
   { 320,  240}, // QVGA

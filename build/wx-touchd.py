@@ -168,7 +168,7 @@ class Bridge:
             self.ready.clear()
             cmd = [
                 "docker", "exec", "-i", "--env-file", self.env_path,
-                self.name, "sh", "-c", "app_process /data/local/tmp inputd.InputDaemon",
+                self.name, "sh", "-c", "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi",
             ]
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

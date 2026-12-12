@@ -1,0 +1,21 @@
+#!/system/bin/sh
+# v3 (2026-12-08): 只改 sysfs + fake 种子目录，绝不调用 dumpsys battery set。
+# 原因：`dumpsys battery set ...` 会把 BatteryService 钉成 mock 态（UPDATES STOPPED），
+# 之后 level/present 归零，system_server 判无电直接 shutdown,battery（容器 Exit 130）。
+F=/data/local/tmp/fake_power_supply/battery
+S=/sys/class/power_supply/battery
+n=0
+while :; do
+  t=$((300 + n % 9))
+  c=$((5480000 + (n % 40) * 100))
+  if [ -d $S ]; then
+    mount -o remount,rw /sys/class/power_supply 2>/dev/null
+    echo $t > $S/temp 2>/dev/null
+    echo $c > $S/charge_counter 2>/dev/null
+    mount -o remount,ro /sys/class/power_supply 2>/dev/null
+  fi
+  echo $t > $F/temp 2>/dev/null
+  echo $c > $F/charge_counter 2>/dev/null
+  n=$((n+1))
+  sleep 2
+done

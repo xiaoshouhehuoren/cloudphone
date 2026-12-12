@@ -825,19 +825,39 @@ def rtc_janitor():
         time.sleep(10)
         try:
             rtc_reap_idle()
+            rtc_rebalance()
         except Exception:  # noqa: BLE001
             pass
 
 RTC_CAP_W = 480
 RTC_CAP_H = 1066
 RTC_FPS = max(10, min(60, int(os.environ.get("G98_RTC_FPS", "30"))))
+# 单人看给满帧率，多路并发时统一降到 RTC_FPS_SHARED：实测 5 路 30fps 会把
+# guest 合成和 screenrecord 挤到 p90 570~616ms（肉眼卡顿），20fps 只有 80ms。
+RTC_FPS_SOLO = RTC_FPS
+RTC_FPS_SHARED = max(10, min(60, int(os.environ.get("G98_RTC_FPS_SHARED", "20"))))
+# 允许几路同时看（1 = 退回旧的"一次只留一路"行为）。
+RTC_MAX_SESSIONS = max(1, int(os.environ.get("G98_RTC_MAX_SESSIONS", "5")))
+RTC_FPS_SWITCH_MIN = float(os.environ.get("G98_RTC_FPS_SWITCH_MIN", "20"))
+
+
+def rtc_live_count(exclude=None):
+    with RTC_LOCK:
+        return sum(1 for n, st in RTC_SESSIONS.items()
+                   if n != exclude and st.alive())
+
+
+def rtc_target_fps(name):
+    """多路并发时降帧率保平滑；只有自己一路时用满帧率。"""
+    return RTC_FPS_SHARED if rtc_live_count(exclude=name) >= 1 else RTC_FPS_SOLO
 
 
 def kill_wx_pipeline(name):
     """Kill host-side capture loops and publishers for one wx container."""
     for pat in ("docker exec %s screenrecor[d]" % name,
                 "rtsp://127.0.0.1:8554/%s[%s]" % (name[:-1], name[-1:]),
-                "frame_pump.py .*rtc-seed-%s[%s]" % (name[:-1], name[-1:])):
+                "frame_pump.py .*rtc-seed-%s[%s]" % (name[:-1], name[-1:]),
+                "capd.py %s " % name):
         try:
             subprocess.run(["pkill", "-9", "-f", pat], timeout=6,
                            stdin=subprocess.DEVNULL,
@@ -847,9 +867,15 @@ def kill_wx_pipeline(name):
 RTC_RTSP = "rtsp://127.0.0.1:8554/%s"
 
 
+_WAKE_AT = {}  # name -> epoch
+_WAKE_BID = {}  # name -> container boot_id，容器重启后唤醒缓存必须作废，避免每次切换都花 0.4~1.5s 重复两次 docker exec
 def wake_screen(name):
     """屏幕休眠时 screencap/screenrecord 只会产出黑帧（实测 screencap 15580B 全黑），
     容器重启或熄屏后先唤醒并保持常亮。"""
+    now = time.time()
+    if now - _WAKE_AT.get(name, 0.0) < 90.0:
+        return
+    _WAKE_AT[name] = now
     for cmd in (["input", "keyevent", "224"], ["svc", "power", "stayon", "true"]):
         try:
             subprocess.run(["docker", "exec", name] + cmd, timeout=8,
@@ -866,6 +892,13 @@ def capture_seed(name, w, h, wake=False):
     if wake:
         wake_screen(name)
     path = "/tmp/rtc-seed-%s.raw" % name
+    # 30s 内同尺寸的种子帧直接复用：来回切设备时省掉 0.45~0.7s 的 screencap+scale。
+    # 种子只在首帧前用一次，最多显示一张 30s 内的旧画面，随后就被真实帧覆盖。
+    try:
+        if os.path.getsize(path) == w * h * 3 and (time.time() - os.path.getmtime(path)) < 30.0:
+            return path
+    except OSError:
+        pass
     try:
         os.unlink(path)
     except OSError:
@@ -940,6 +973,11 @@ class RTCSession(object):
         self.viewed = False
         self.boot_id = ""
         self._boot_checked = 0.0
+        self.cw = 2
+        self.ch = 2
+        self.seed = None
+        self.fps = 0
+        self.fps_changed_at = 0.0
 
     def touch(self):
         self.last_view = time.time()
@@ -954,47 +992,104 @@ class RTCSession(object):
         except Exception:  # noqa: BLE001
             pass
 
-    def start(self):
-        kill_wx_pipeline(self.name)
-        self._kill_capture()
-        wake_screen(self.name)
-        self.boot_id = container_boot_id(self.name)
-        self._boot_checked = time.time()
-        w, h = screen_size(self.name)
-        if w <= 0 or h <= 0:
-            raise RuntimeError("取不到屏幕尺寸")
-        k = min(1.0, (float(RTC_CAP_W * RTC_CAP_H) / float(w * h)) ** 0.5)
-        cw = max(2, int(round(w * k / 2.0)) * 2)
-        ch = max(2, int(round(h * k / 2.0)) * 2)
-        seed = capture_seed(self.name, cw, ch, wake=False)
-        pump = "/root/frame_pump.py %d %d %d" % (cw, ch, RTC_FPS)
-        if seed:
-            pump += " " + seed
+    def _build(self, fps):
+        pump = "/root/capd.py %s %d %d %d" % (self.name, self.cw, self.ch, fps)
+        if self.seed:
+            pump += " " + self.seed
         self._pipeline = (
-            "while true; do docker exec %s screenrecord --output-format=raw-frames "
-            "--size %dx%d -; sleep 0.1; done 2>/dev/null "
-            "| %s "
+            "%s "
             "| %s -hide_banner -loglevel warning -threads 1 -f rawvideo -pix_fmt rgb24 "
             "-s %dx%d -framerate %d -i - -flags +low_delay "
             "-an -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -level 4.0 "
             "-x264-params aud=1:repeat-headers=1:sync-lookahead=0:rc-lookahead=0:bframes=0 -g %d -keyint_min %d -sc_threshold 0 "
-            "-b:v 1000k -maxrate 1200k -bufsize 2400k -pix_fmt yuv420p -flush_packets 1 "
+            "-b:v 2000k -maxrate 2400k -bufsize 4800k -pix_fmt yuv420p -flush_packets 1 "
             "-max_delay 0 -muxdelay 0 -muxpreload 0 -f rtsp -rtsp_transport tcp %s"
-        ) % (self.name, cw, ch, pump, FFMPEG_STREAM, cw, ch, RTC_FPS, RTC_FPS, RTC_FPS, RTC_RTSP % self.name)
+        ) % (pump, FFMPEG_STREAM, self.cw, self.ch, fps, fps, fps, RTC_RTSP % self.name)
+
+    def _kill_proc(self):
+        proc = self.proc
+        self.proc = None
+        if proc is not None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                proc.wait(timeout=4)
+            except Exception:  # noqa: BLE001
+                pass
+        if self._logf is not None:
+            try:
+                self._logf.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._logf = None
+
+    def _spawn(self, fps):
+        self._kill_proc()
+        kill_wx_pipeline(self.name)
+        self._kill_capture()
+        self.fps = fps
+        self._build(fps)
         self._logf = open(self.log, "wb")
         self.proc = subprocess.Popen(["bash", "-c", self._pipeline],
                                      stdin=subprocess.DEVNULL,
                                      stdout=self._logf, stderr=subprocess.STDOUT,
                                      start_new_session=True)
-        time.sleep(0.7)
+        time.sleep(0.35)
         if self.proc.poll() is not None:
             raise RuntimeError("Mediamtx 推流进程退出：" + self.tail(260))
+
+    def start(self):
+        # 唤醒和取分辨率互不依赖，串行做要 0.5~1.8s，并行只要最慢的那个。
+        self.boot_id = container_boot_id(self.name)
+        self._boot_checked = time.time()
+        # 容器重启过（boot_id 变了）就丢掉唤醒缓存，否则新 boot 的熄屏界面会出黑帧
+        if self.boot_id and _WAKE_BID.get(self.name, self.boot_id) != self.boot_id:
+            _WAKE_AT.pop(self.name, None)
+        _WAKE_BID[self.name] = self.boot_id
+        _wres = {}
+        def _wk():
+            try:
+                wake_screen(self.name)
+            except Exception:  # noqa: BLE001
+                pass
+        def _sz():
+            try:
+                _wres["wh"] = screen_size(self.name)
+            except Exception:  # noqa: BLE001
+                pass
+        _tp = [threading.Thread(target=_wk), threading.Thread(target=_sz)]
+        for _t in _tp:
+            _t.daemon = True
+            _t.start()
+        for _t in _tp:
+            _t.join()
+        w, h = _wres.get("wh", (0, 0))
+        if w <= 0 or h <= 0:
+            raise RuntimeError("取不到屏幕尺寸")
+        k = min(1.0, (float(RTC_CAP_W * RTC_CAP_H) / float(w * h)) ** 0.5)
+        self.cw = max(2, int(round(w * k / 2.0)) * 2)
+        self.ch = max(2, int(round(h * k / 2.0)) * 2)
+        self.seed = capture_seed(self.name, self.cw, self.ch, wake=False)
+        self._spawn(rtc_target_fps(self.name))
         # Reset timestamps AFTER pipeline actually spawns so slow wake/seed never
         # eats into RTC_FIRST_VIEW and triggers premature rtc_reap_idle.
         now = time.time()
         self.started_at = now
         self.last_view = now
         return self
+
+    def switch_fps(self, fps):
+        """并发路数变化时换档：capd/frame_pump/ffmpeg 整条管道一起重启。"""
+        if fps == self.fps:
+            return
+        self._spawn(fps)
+        self.fps_changed_at = time.time()
+        _alog("rtc fps switch %s -> %d" % (self.name, fps))
 
     def _container_restarted(self):
         now = time.time()
@@ -1027,27 +1122,29 @@ class RTCSession(object):
             return ""
 
     def stop(self):
-        proc = self.proc
-        if proc is not None:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except Exception:  # noqa: BLE001
-                try:
-                    proc.kill()
-                except Exception:  # noqa: BLE001
-                    pass
-            try:
-                proc.wait(timeout=4)
-            except Exception:  # noqa: BLE001
-                pass
+        self._kill_proc()
         kill_wx_pipeline(self.name)
         self._kill_capture()
-        if self._logf is not None:
-            try:
-                self._logf.close()
-            except Exception:  # noqa: BLE001
-                pass
-            self._logf = None
+
+
+def rtc_rebalance():
+    """按当前并发路数给每条会话选帧率：只有一路 30fps，多路 20fps。
+
+    换档要重启管道（capd/frame_pump/ffmpeg 的帧率是启动参数），所以加最小
+    间隔防抖，避免标签页来回切时反复重启。"""
+    with RTC_LOCK:
+        items = list(RTC_SESSIONS.items())
+    live = [n for n, st in items if st.alive()]
+    want = RTC_FPS_SHARED if len(live) >= 2 else RTC_FPS_SOLO
+    for n, st in items:
+        try:
+            if st.fps == want:
+                continue
+            if time.time() - getattr(st, "fps_changed_at", 0.0) < RTC_FPS_SWITCH_MIN:
+                continue
+            st.switch_fps(want)
+        except Exception as exc:  # noqa: BLE001
+            _alog("rtc rebalance %s failed: %s" % (n, exc))
 
 
 def rtc_stop(name=None):
@@ -1083,10 +1180,23 @@ def rtc_start(name, spawn=True):
             live = RTC_SESSIONS.get(name)
             stale = live is None or not live.alive()
             victims = []
+            # 自己这一路死了就先摘掉，后面重起
+            if live is not None and stale:
+                RTC_SESSIONS.pop(name, None)
+                victims.append(live)
+            # 别的路：旧的"一次只留一路"模式全杀；多路模式只清死掉的。
             for n, st in list(RTC_SESSIONS.items()):
-                if n != name or stale:
+                if n == name:
+                    continue
+                if RTC_MAX_SESSIONS <= 1 or not st.alive():
                     victims.append(st)
                     RTC_SESSIONS.pop(n, None)
+            # 超过并发上限时挤掉最久没被看的那一路
+            while RTC_SESSIONS and len(RTC_SESSIONS) >= RTC_MAX_SESSIONS:
+                evict = min(RTC_SESSIONS.items(),
+                            key=lambda kv: getattr(kv[1], "last_view", 0.0))
+                RTC_SESSIONS.pop(evict[0], None)
+                victims.append(evict[1])
         for st in victims:
             try:
                 st.stop()
@@ -1130,6 +1240,10 @@ def rtc_start(name, spawn=True):
         with RTC_LOCK:
             RTC_SESSIONS[name] = st
             RTC_STARTS.setdefault(name, []).append(time.time())
+        try:
+            rtc_rebalance()
+        except Exception as exc:  # noqa: BLE001
+            _alog("rtc rebalance after start failed: %s" % exc)
         return {"ok": True, "name": name, "url": "/whep/" + name,
                 "log": st.tail(220), "pid": st.proc.pid}
 
@@ -1169,6 +1283,41 @@ def rtc_ensure(name):
         raise RuntimeError("rtc session missing after start")
     _alog("rtc encoder up %s pid=%s for incoming whep" % (name, st.proc.pid))
     return st
+
+
+_PREWARM_ON = set()
+_PREWARM_LOCK = threading.Lock()
+
+
+def rtc_prewarm(name):
+    """点选设备时就在后台把编码管道拉起来，与浏览器建 WHEP 的 1~2s 并行。
+
+    /api/rtc/start 是懒启动（spawn=False），真正的 spawn 要等 /whep 到达才开始，
+    于是切换总时长 = spawn(1.5~3s) + WHEP 建连，白等一串。这里把 spawn 提前，
+    首帧能早 1~2s 到。预热失败不要紧，/whep 的 rtc_ensure 仍会兜底重拉。
+    """
+    with RTC_LOCK:
+        live = RTC_SESSIONS.get(name)
+    if live is not None and live.alive():
+        return False
+    with _PREWARM_LOCK:
+        if name in _PREWARM_ON:
+            return False
+        _PREWARM_ON.add(name)
+
+    def _run():
+        try:
+            info = rtc_start(name, spawn=True)
+            _alog("rtc prewarm %s ok=%s pid=%s" % (name, info.get("ok"), info.get("pid")))
+        except Exception as exc:  # noqa: BLE001
+            _alog("rtc prewarm %s failed: %s" % (name, str(exc)[:160]))
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARM_ON.discard(name)
+
+    _t = threading.Thread(target=_run, daemon=True)
+    _t.start()
+    return True
 
 
 LOGIN = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -1303,6 +1452,12 @@ font-size:13px;outline:none}.trow input:focus{border-color:var(--acc)}
 .empty{padding:60px 20px;text-align:center;color:var(--mut);font-size:13px}
 .hint{padding:0 14px 12px;color:#6c788a;font-size:11.5px;text-align:center}
 .scrinner #screen{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:contain!important}
+.scrswitch{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(6,10,14,.82);color:#dbe6f3;z-index:40;text-align:center;padding:18px}
+.scrswitch.hide{display:none}
+.scrswitch .swsp{width:34px;height:34px;border-radius:50%;border:3px solid rgba(120,180,255,.22);border-top-color:#5fa8ff;animation:swspin .8s linear infinite}
+.scrswitch b{font-size:15px;font-weight:600}
+.scrswitch p{margin:0;font-size:12px;line-height:1.6;color:#8fa3ba;max-width:82%}
+@keyframes swspin{to{transform:rotate(360deg)}}
 .zoomwrap .scr img{max-height:none;max-width:min(100%,720px);width:auto}
 #livewrap{position:fixed;inset:0;z-index:60;background:#0a0d12;display:flex;flex-direction:column}
 #livewrap{background:#080b10}
@@ -1638,7 +1793,7 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
             <button class="toolbtn" data-act="start">启动</button>
           </div>
         </div>
-        <div class="scr"><div class="scrinner" id="scrinner"><img id="screen" alt="screen" style="width:100%;height:100%;object-fit:contain"><canvas id="h264canvas" class="hide"></canvas><video id="rtcvideo" class="hide" muted playsinline autoplay></video><video id="h264video" class="hide" muted playsinline autoplay></video></div></div>
+        <div class="scr"><div class="scrinner" id="scrinner"><img id="screen" alt="screen" style="width:100%;height:100%;object-fit:contain"><canvas id="h264canvas" class="hide"></canvas><video id="rtcvideo" class="hide" muted playsinline autoplay></video><video id="h264video" class="hide" muted playsinline autoplay></video><div id="scrswitch" class="scrswitch hide"><div class="swsp"></div><b id="swtitle">正在切换</b><p id="swtext">画面就绪后自动解除，请稍候…</p></div></div></div>
         <div class="controlbar">
           <div class="hint"><span class="kbd">轻触</span> 点击屏幕 <span class="sep">·</span> <span class="kbd">滑动</span> 按住拖动</div>
           <div class="krow">
@@ -1790,7 +1945,32 @@ function post(url, obj){
   return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
    .then(function(r){return r.json().catch(function(){return {}})})
    .then(function(j){if(j&&j.error) toast(j.error);return j})
-   .catch(function(){toast('请求失败，检查板子是否在线')});
+}
+
+// 切换设备期间的显式等待层：旧画面还在时触摸会被错投到新设备上，而且用户看得到画面却动不了，体验很差；必须明确告知“正在切换”并在画面真正到来时自动解除。
+var SW = {name:null, on:false, t1:null, t2:null, t3:null};
+function swShow(name){
+  var d = el('scrswitch'); if(!d) return;
+  if(SW.t1){ clearTimeout(SW.t1); SW.t1 = null; }
+  if(SW.t2){ clearTimeout(SW.t2); SW.t2 = null; }
+  if(SW.t3){ clearTimeout(SW.t3); SW.t3 = null; }
+  SW.name = name; SW.on = true;
+  var t = el('swtitle'), x = el('swtext');
+  if(t) t.textContent = '正在切换到 ' + (name || '');
+  if(x) x.textContent = '画面就绪后自动解除，请稍候…';
+  d.classList.remove('hide');
+  SW.t1 = setTimeout(function(){ if(SW.on && SW.name === name){ var y = el('swtext'); if(y) y.textContent = '正在重建编码通道（约 2~6 秒）…'; } }, 2500);
+  SW.t2 = setTimeout(function(){ if(SW.on && SW.name === name){ var y = el('swtext'); if(y) y.textContent = '这台设备的编码通道起得比较慢，能操作后可用右侧「启动」重试'; } }, 9000);
+  // 兜底：无论如何 15 秒后都撤掉遮罩，不能让页面永远卡在等待态
+  SW.t3 = setTimeout(function(){ if(SW.on && SW.name === name) swHide(name); }, 15000);
+}
+function swHide(name){
+  if(name && SW.name && name !== SW.name) return;
+  SW.on = false; SW.name = null;
+  if(SW.t1){ clearTimeout(SW.t1); SW.t1 = null; }
+  if(SW.t2){ clearTimeout(SW.t2); SW.t2 = null; }
+  if(SW.t3){ clearTimeout(SW.t3); SW.t3 = null; }
+  var d = el('scrswitch'); if(d) d.classList.add('hide');
 }
 var IW = {ws:null, name:null, ok:false};
 function inputWS(){
@@ -1832,7 +2012,7 @@ function card(r){
   return '<div class="card'+sel+'" data-n="'+esc(r.name)+'">'+
     '<div class="r1"><span class="dot '+(on?'on':'off')+'"></span><b>'+esc(r.name)+'</b>'+
     '<span class="mini">'+(on?(pct(r.cpu)||'')+' · '+(pct(r.mem)||''):'stopped')+'</span></div>'+
-    '<div class="r2">'+badge+(w.version?'<span class="b">微信 '+esc(w.version)+'</span>':'')+'</div>'+
+    '<div class="r2">'+((SW.on&&SW.name===r.name)?'<span class="b warn">切换中…</span>':'')+badge+(w.version?'<span class="b">微信 '+esc(w.version)+'</span>':'')+'</div>'+
     '<div class="r3 mono">'+esc(dev)+(a.state?' · '+esc(a.state):'')+'</div></div>';
 }
 function renderList(){
@@ -1994,6 +2174,7 @@ function mseStart(name){
   });
   function reveal(){
     if(gen !== MSEP.gen) return;
+    try{ swHide(name); }catch(e){}
     v.style.opacity = '1';
     var im = el('screen'); if(im) im.style.opacity = '0';
   }
@@ -2061,6 +2242,7 @@ function h264Start(name){
                 frame.close();
                 if(!gotFrame){
                   gotFrame = true;
+                  try{ swHide(name); }catch(e){}
                   if(H264P.fallback){ clearTimeout(H264P.fallback); H264P.fallback = null; }
                 }
                 H264P.frames++;
@@ -2113,6 +2295,7 @@ function shot(){
   S.stageName = name;
   img.setAttribute('data-mode','stream');
   function arm(){
+    img.onload = function(){ try{ swHide(name); }catch(e){} };
     img.onerror = function(){
       img.onerror = null;
       // 流断了先显示一张静态图，2 秒后自动重连 MJPEG；避免永久退化成 1.5 秒一张的 PNG 轮询
@@ -2157,17 +2340,18 @@ function rtcStop(){
   // pipeline under a lock.  Posting /api/rtc/stop from here races that start
   // request and can kill the stream we just asked for.
 }
-function rtcFallback(gen, name){
+function rtcFallback(gen, name, soft){
   if(gen !== RTCP.gen) return;
   rtcStop();
   if(S.sel !== name) return;
   // A transient encoder/MediaMTX startup failure used to strand the page on
   // the much slower MJPEG fallback forever.  Retry the low-latency path twice
   // before giving up.
-  if((RTCP.retries || 0) < 2){
+  var budget = soft ? 5 : 2;
+  if((RTCP.retries || 0) < budget){
     RTCP.retries = (RTCP.retries || 0) + 1;
     var retryGen = RTCP.gen;
-    setTimeout(function(){ if(S.sel === name && RTCP.gen === retryGen) rtcStart(name); }, 700);
+    setTimeout(function(){ if(S.sel === name && RTCP.gen === retryGen) rtcStart(name); }, soft ? 250 : 700);
     return;
   }
   toast('WebRTC 未接通，已回退 H264');
@@ -2193,15 +2377,16 @@ function rtcStart(name){
   v.classList.remove('hide'); v.style.opacity = '0';
   v.muted = true; v.playsInline = true;
   var vm = el('vmode'); if(vm){ vm.textContent = 'WebRTC'; vm.className = 'b ok'; }
-  function fail(reason){
+  function fail(reason, soft){
     if(gen !== RTCP.gen) return;
     console.warn('webrtc', reason || 'failed');
-    rtcFallback(gen, name);
+    rtcFallback(gen, name, soft);
   }
   RTCP.timer = setTimeout(function(){ if(gen === RTCP.gen && !RTCP.got) fail('timeout'); }, 18000);
   function reveal(){
     if(gen !== RTCP.gen) return;
-    RTCP.got = true; RTCP.retries = 0;
+    RTCP.got = true; RTCP.retries = 0; RTCP.okAt = Date.now();
+    try{ swHide(name); }catch(e){}
     if(RTCP.timer){ clearTimeout(RTCP.timer); RTCP.timer = null; }
     v.style.opacity = '1';
     img.style.opacity = '0';
@@ -2219,9 +2404,15 @@ function rtcStart(name){
     if(!isFinite(t)) return;
     if(v.paused){ try{ v.play().catch(function(){}); }catch(e){} RTCP.lastT = -1; RTCP.stall = 0; return; }
     if(RTCP.lastT < 0){ RTCP.lastT = t; RTCP.stall = 0; return; }
-    if(t > RTCP.lastT + 0.001){ RTCP.lastT = t; RTCP.stall = 0; return; }
+    if(t > RTCP.lastT + 0.001){
+      RTCP.lastT = t; RTCP.stall = 0;
+      if(RTCP.okAt && Date.now() - RTCP.okAt > 15000){ RTCP.retries = 0; RTCP.okAt = Date.now(); }
+      return;
+    }
     RTCP.stall++;
-    if(RTCP.stall >= 4) fail('video stalled');
+    // 并发路数变化时服务端会重启编码管道，订阅会 EOF；这种中断按“软失败”
+    // 静默重连，避免一次换档就把页面永久降到重的 H264/MJPEG 通道。
+    if(RTCP.stall >= 4) fail('video stalled', true);
   }, 1000);
   post('/api/rtc/start', {name:name}).then(function(j){
     if(gen !== RTCP.gen) return;
@@ -2322,6 +2513,7 @@ function select(n){
   try{ h264Stop(); }catch(e){ console.warn('h264 stop', e); }
   S.sel = n; S.stageName = null;
   RTCP.retries = 0;
+  try{ swShow(n); }catch(e){}
   try{ inputWS(); }catch(e){}            // 提前建好输入 WebSocket，第一次触摸就不用等握手
   post('/api/input/warm',{name:n});       // 提前拉起 inputd，避免第一次按键等 app_process 启动
   renderList(); renderHead(); renderMeta();
@@ -3595,6 +3787,7 @@ function camWait(n){
   camStatus(function(j){
     var st=(j&&j.state)||{};
     if(st.state==='streaming'){
+      camIdleOther();
       var extra=st.duration?('，'+(st.duration)+'s'):'';
       state('推流中 → '+node,true); log('WebRTC 推流中 → '+node+'（云手机相机已打开'+extra+'）'); return;
     }
@@ -3603,9 +3796,14 @@ function camWait(n){
     setTimeout(function(){ camWait(n+1); },400);
   });
 }
+function camPost(u,o){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(r){return r.json().catch(function(){return{};});}).catch(function(){return{};});}
+function camOtherNode(){return camNodeFor(dev,facing==='user'?'back':'front');}
+function camIdleOther(){camPost('/api/cam/stop',{name:dev,node:camOtherNode(),restore:false});}
+function camRepoint(){var want=camNodeFor(dev,facing==='user'?'front':'back');if(want===node){camIdleOther();return;}var old=node;node=want;log('注入节点跟随'+(facing==='user'?'前置':'后置')+'：'+old+' → '+want);camPost('/api/cam/start',{name:dev,node:want,path:'rtsp://127.0.0.1:8554/cam-'+dev,kind:'stream',both:false,facing:facing});camPost('/api/cam/stop',{name:dev,node:old,restore:false});}
 function camStart(){
   if(camStarted) return; camStarted=true;
-  var body={name:dev,node:node,path:'rtsp://127.0.0.1:8554/cam-'+dev,kind:'stream',both:true};
+  node=camNodeFor(dev,facing==='user'?'front':'back');
+  var body={name:dev,node:node,path:'rtsp://127.0.0.1:8554/cam-'+dev,kind:'stream',both:false,facing:facing};
   fetch('/api/cam/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    .then(function(r){ return r.json(); })
    .then(function(j){
@@ -3653,7 +3851,7 @@ function switchFacing(nf){
      return videoSender.replaceTrack(t).then(function(){
        if(stream&&stream!==s){ stream.getVideoTracks().forEach(function(o){ if(o!==t){ try{o.stop();}catch(e){} } }); }
        stream=s; try{ pv.srcObject=s; pv.play().catch(function(){}); }catch(e){} limitCapture(s).then(function(){showTrackSettings(s);}); limitSender(videoSender);
-       log('已热切换到'+nc+'摄像头，推流未中断');
+       log('已热切换到'+nc+'摄像头，推流未中断');camRepoint();
      });
    })
    .catch(function(e){ log('热切换失败，改为重开摄像头：'+(e&&e.message?e.message:e)); openCam(); });
@@ -4363,6 +4561,42 @@ INPUTD_JAR = "/root/inputd.jar"
 INPUTD_ENV = "/tmp/inputd.env"
 _DAEMONS = {}
 _DAEMON_LOCK = threading.Lock()
+# inputd 是 app_process 冷启动，实测要 8~10s 才 READY；这段时间里写进管道的事件
+# 会憋到 READY 才注入（用户看到画面后点不动）。所以：启动时预热 + 未就绪时降级
+# 走 input tap/swipe，别让第一次点击丢在管道里。
+_DAEMON_SPAWN = {}
+_DAEMON_READY = set()
+
+
+# 距上次拉起不足这么多秒就别再试（app_process 冷启动本身要 8~10s）
+INPUT_RETRY_GAP = 15.0
+
+
+def _daemon_log(name):
+    return "/tmp/inputd-%s.log" % name
+
+
+def input_ready(name):
+    # 只看日志里的 READY 会被上一代残留日志骗到（服务重启后日志还留着 READY，
+    # 但对应的 app_process 已经不归我们管）：必须同时确认进程句柄还活着。
+    p = _DAEMONS.get(name)
+    if p is None or p.poll() is not None:
+        _DAEMON_READY.discard(name)
+        return False
+    if name in _DAEMON_READY:
+        return True
+    try:
+        with open(_daemon_log(name), "rb") as f:
+            f.seek(0, 2)
+            sz = f.tell()
+            f.seek(max(0, sz - 512))
+            tail = f.read()
+    except Exception:  # noqa: BLE001
+        return False
+    if b"READY" in tail:
+        _DAEMON_READY.add(name)
+        return True
+    return False
 
 
 def _ensure_input_env():
@@ -4398,14 +4632,18 @@ def input_daemon(name):
             return d
         if not _ensure_input_env() or not os.path.exists(INPUTD_JAR):
             return None
-        rc, _, _ = dexec(name, ["test", "-f", "/data/local/tmp/inputd.jar"], timeout=10)
-        if rc != 0:
-            sh(["docker", "cp", INPUTD_JAR, "%s:/data/local/tmp/inputd.jar" % name], timeout=30)
+        sh(["docker", "cp", INPUTD_JAR, "%s:/data/local/tmp/inputd.jar" % name], timeout=30)
+        # 先清掉上一代（服务重启后 docker exec 被 kill 但 guest 里的 app_process
+        # 还活着），否则两个守护进程会重复注入事件。必须用独立的一次 docker exec
+        # 来 pkill：pkill -f 会匹配命令行，若和 app_process 放在同一条 sh -c 里，
+        # pattern 会命中这条 sh 自己（它的 cmdline 含 app_process ... inputd.InputDaemon），
+        # 结果把承载它的 sh 杀掉、app_process 永远起不来。
+        dexec(name, ["pkill", "-9", "-f", "inputd[.]InputDaemon"], timeout=10)
         try:
-            _if = open("/tmp/inputd-%s.log" % name, "ab", buffering=0)
+            _if = open(_daemon_log(name), "wb", buffering=0)
             p = subprocess.Popen(
                 ["docker", "exec", "-i", "--env-file", INPUTD_ENV, name, "sh", "-c",
-                 "app_process /data/local/tmp inputd.InputDaemon"],
+                 "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi"],
                 stdin=subprocess.PIPE, stdout=_if, stderr=subprocess.STDOUT,
                 start_new_session=True)
         except Exception:  # noqa: BLE001
@@ -4415,6 +4653,8 @@ def input_daemon(name):
         except Exception:  # noqa: BLE001
             pass
         _DAEMONS[name] = p
+        _DAEMON_READY.discard(name)
+        _DAEMON_SPAWN[name] = time.time()
         _alog("inputd start %s pid=%s" % (name, p.pid))
         return p
 
@@ -4528,6 +4768,10 @@ def touch_send(name, line):
         p = input_daemon(name)
         if p is None:
             return False
+    if not input_ready(name):
+        # app_process 冷启动要 8~10s；这段时间塞进 stdin 的事件会憋到 READY 才注入，
+        # 用户体感就是"画面出来了但点不动"。返回 False 让调用方走 input tap 兜底。
+        return False
     try:
         p.stdin.write((line + "\n").encode())
         p.stdin.flush()
@@ -4537,6 +4781,21 @@ def touch_send(name, line):
         with _DAEMON_LOCK:
             _DAEMONS.pop(name, None)
         return False
+
+
+def input_prewarm(names):
+    """启动/切换时把 inputd 提前拉起来：冷启动 8~10s，必须在用户点之前完成。"""
+    for n in names:
+        try:
+            if input_ready(n):
+                continue
+            p = _DAEMONS.get(n)
+            if p is not None and p.poll() is None:
+                continue
+            if input_daemon(n) is not None:
+                _alog("inputd prewarm %s" % n)
+        except Exception as exc:  # noqa: BLE001
+            _alog("inputd prewarm %s failed: %s" % (n, str(exc)[:100]))
 
 
 def drop_daemon(name):
@@ -5803,7 +6062,25 @@ def refresh_loop():
             snap = {"ts": time.time(), "rows": rows, "board": board_info()}
             with SNAP_LOCK:
                 SNAP.update(snap)
-            cam_watchdog([r.get("name") for r in rows if r.get("state") == "running"])
+            running = [r for r in rows if r.get("state") == "running"]
+            cam_watchdog([r.get("name") for r in running])
+            # 容器刚起来或刚重启（started_at 变了）就提前把 inputd 拉起来：
+            # app_process 冷启动 8~10s，不预热的话用户点第一下必然走 input tap 兜底。
+            # 只按「容器刚启动」触发一次是不够的：容器刚 restart 时 guest 还没起完，
+            # 那一轮 app_process 会立刻失败、日志 0 字节，之后再没人管，用户第一下
+            # 就只能等 8~10s。改成带冷却的重试：只要还没 READY 且距上次尝试超过
+            # INPUT_RETRY_GAP 秒，就再拉一次（正常容器 READY 后这里不再动手）。
+            now = time.time()
+            retry = []
+            for r in running:
+                n = r.get("name")
+                if not n or input_ready(n):
+                    continue
+                if now - _DAEMON_SPAWN.get(n, 0.0) < INPUT_RETRY_GAP:
+                    continue
+                retry.append(n)
+            if retry:
+                threading.Thread(target=input_prewarm, args=(retry,), daemon=True).start()
         except Exception:  # noqa: BLE001
             pass
         time.sleep(max(1.0, REFRESH_SEC - (time.time() - t0)))
@@ -5837,11 +6114,6 @@ def screenshot(name):
     return (out_bin if rc == 0 and out_bin else None)
 
 
-ADB_IME = "com.android.adbkeyboard/.AdbIME"
-
-
-_IME_STATE = {}
-_IME_LOCK = threading.Lock()
 _TYPE_LOCKS = {}
 _TYPE_LOCKS_GUARD = threading.Lock()
 
@@ -5855,65 +6127,54 @@ def _type_lock(name):
         return lk
 
 
-def _ensure_adb_ime(name):
-    """快速切换到 ADBKeyboard 并短时保持，避免连续中文输入时每次切 IME 卡 1 秒。"""
-    now = time.time()
-    with _IME_LOCK:
-        st = _IME_STATE.get(name)
-        if st and st.get("active") and now - st.get("at", 0) < 25:
-            st["at"] = now
+def _paste_oneshot(name, b64):
+    """inputd 守护进程尚未就绪时的单次剪贴板粘贴兜底，不依赖 ADBKeyboard。"""
+    if not _ensure_input_env() or not os.path.exists(INPUTD_JAR):
+        return False, "inputd 未就绪，请稍后重试"
+    sh(["docker", "cp", INPUTD_JAR, "%s:/data/local/tmp/inputd.jar" % name], timeout=15)
+    try:
+        p = subprocess.run(
+            ["docker", "exec", "-i", "--env-file", INPUTD_ENV, name,
+             "sh", "-c", "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi"],
+            input=("P " + b64 + "\n").encode("utf-8"),
+            capture_output=True, timeout=20,
+        )
+        out = (p.stdout or b"").decode("utf-8", "replace")
+        if "PASTE ok=true" in out:
             return True, ""
-    ok, out = cshell_run(name, "ime list -s; echo ---; settings get secure default_input_method", timeout=6)
-    if not ok:
-        _, out, _ = dexec(name, ["sh", "-c", "ime list -s; echo ---; settings get secure default_input_method"], timeout=10)
-    if "adbkeyboard" not in (out or ""):
-        return False, "这个容器里没装 ADBKeyboard，中文打不进去（英文数字可以）"
-    parts = (out or "").split("---")
-    cur = parts[1].strip() if len(parts) > 1 else ""
-    if "adbkeyboard" not in cur:
-        ok2, _ = cshell_run(name, "ime set " + ADB_IME, timeout=6)
-        if not ok2:
-            dexec(name, ["sh", "-c", "ime set " + ADB_IME], timeout=10)
-        time.sleep(0.28)
-    with _IME_LOCK:
-        _IME_STATE[name] = {"active": True, "at": time.time(), "prev": cur}
-    return True, ""
+        err = (p.stderr or b"").decode("utf-8", "replace")
+        return False, ("剪贴板粘贴失败: " + (out + " " + err).strip())[:200]
+    except Exception as exc:  # noqa: BLE001
+        return False, ("剪贴板粘贴异常: " + str(exc))[:200]
 
 
 def type_text(name, text):
+    return _type_text_impl(name, text)
+
+
+def _type_text_impl(name, text):
     if not text:
         return True, ""
     with _type_lock(name):
-        tmp = "/data/local/tmp/g98_type.txt"
         b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-        ok, _ = cshell_run(name, "printf '%s' " + b64 + " | base64 -d > " + tmp, timeout=6)
+        # 非 ASCII（中文/表情/全角等）直接走 inputd 剪贴板粘贴，不再安装或切换 ADBKeyboard
+        if any(ord(ch) > 127 for ch in text):
+            if touch_send(name, "P " + b64):
+                return True, ""
+            return _paste_oneshot(name, b64)
+        tmp = "/data/local/tmp/g98_type.txt"
+        # ASCII 空格需转成 %s，否则 Android input text 会截断空格后内容
+        safe = text.replace(" ", "%s") if " " in text else text
+        b64s = base64.b64encode(safe.encode("utf-8")).decode("ascii")
+        ok, _ = cshell_run(name, "printf '%s' " + b64s + " | base64 -d > " + tmp, timeout=6)
         if not ok:
             try:
                 subprocess.run(["docker", "exec", "-i", name, "sh", "-c", "cat > " + tmp],
-                               input=text.encode("utf-8"), capture_output=True, timeout=12)
+                               input=safe.encode("utf-8"), capture_output=True, timeout=12)
                 ok = True
             except Exception as exc:  # noqa: BLE001
                 return False, "写入失败: " + str(exc)
-        if any(ord(ch) > 127 for ch in text):
-            ok_ime, msg_ime = _ensure_adb_ime(name)
-            if not ok_ime:
-                return False, msg_ime
-            # 优先走 ADB_INPUT_B64（避免引号/换行/空格转义问题），兼容仅支持 ADB_INPUT_TEXT 的版本
-            ok2, out2 = cshell_run(name, "am broadcast -a ADB_INPUT_B64 --es msg " + b64, timeout=8)
-            if ok2 and "Broadcast completed" in (out2 or ""):
-                return True, ""
-            cmd_t = 'am broadcast -a ADB_INPUT_TEXT --es msg "$(cat ' + tmp + ')"'
-            ok3, out3 = cshell_run(name, cmd_t, timeout=8)
-            if ok3 and "Broadcast completed" in (out3 or ""):
-                return True, ""
-            rc, out, err = dexec(name, ["sh", "-c", cmd_t], timeout=15)
-            return rc == 0 and "Broadcast completed" in (out + err), (out + err).strip()[:200]
-        # ASCII 空格需转成 %s，否则 Android input text 会截断空格后内容
-        if " " in text:
-            safe = text.replace(" ", "%s")
-            b64s = base64.b64encode(safe.encode("utf-8")).decode("ascii")
-            cshell_run(name, "printf '%s' " + b64s + " | base64 -d > " + tmp, timeout=6)
-        ok2, out2 = cshell_run(name, "input text \"$(cat " + tmp + ")\"", timeout=8)
+        ok2, out2 = cshell_run(name, 'input text "$(cat ' + tmp + ')"', timeout=8)
         if ok2:
             return True, ""
         rc, out, err = dexec(name, ["sh", "-c", 'input text "$(cat ' + tmp + ')"'], timeout=15)
@@ -6759,7 +7020,13 @@ class Handler(BaseHTTPRequestHandler):
                     y = int(round(float(msg.get("fy")) * h))
                 except Exception:  # noqa: BLE001
                     continue
-                touch_send(name, "%s %d %d" % (m, max(0, min(w - 1, x)), max(0, min(h - 1, y))))
+                cx = max(0, min(w - 1, x)); cy = max(0, min(h - 1, y))
+                if not touch_send(name, "%s %d %d" % (m, cx, cy)) and m in ("U", "T"):
+                    # 守护进程还在冷启动：抬起这一下直接用 input tap 补上，
+                    # 首帧刚到就点也有反应（晚 200~300ms 好过晚 8s）。
+                    threading.Thread(target=cshell_run,
+                                     args=(name, "input tap %d %d" % (cx, cy)),
+                                     kwargs={"timeout": 8}, daemon=True).start()
                 if m in ("U", "T"):
                     probe_ime_async(0.28)
         except Exception:  # noqa: BLE001
@@ -7225,7 +7492,8 @@ class Handler(BaseHTTPRequestHandler):
         if not NAME_RE.match(name):
             return self._json({"error": "bad name"}, 400)
         if p == "/api/input/warm":
-            return self._json({"ok": input_daemon(name) is not None})
+            ok = input_ready(name) or (input_daemon(name) is not None)
+            return self._json({"ok": ok, "ready": input_ready(name)})
         if p == "/api/touch":
             w, h = screen_size(name)
             try:
@@ -7240,6 +7508,9 @@ class Handler(BaseHTTPRequestHandler):
             if not m:
                 return self._json({"error": "bad action"}, 400)
             ok = touch_send(name, "%s %d %d" % (m, x, y))
+            if not ok and m in ("U", "T"):
+                rc, out, err = dexec(name, ["input", "tap", str(x), str(y)], timeout=15)
+                ok = rc == 0
             return self._json({"ok": ok, "x": x, "y": y, "daemon": ok})
         if p == "/api/tap":
             w, h = screen_size(name)
@@ -7380,6 +7651,15 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             if body.get("both") is not None:
                 geom["both"] = bool(body.get("both"))
+            _peer = None
+            _fac = str(body.get("facing") or "").strip().lower()
+            if _fac in ("user", "front", "environment", "back"):
+                # 手机前后摄各对应云机一路：带朝向时按朝向锁定节点，绝不同源灌两路，
+                # 并把另一路放回待机（否则那一镜头会一直停在上一次的旧画面）。
+                _pback, _pfront = cam_nodes_for(name)
+                node = _pfront if _fac in ("user", "front") else _pback
+                geom["both"] = False
+                _peer = _pback if node == _pfront else _pfront
             if body.get("mirror") is not None:
                 geom["mirror"] = bool(body.get("mirror"))
             try:
@@ -7388,7 +7668,14 @@ class Handler(BaseHTTPRequestHandler):
                     geom["ystretch"] = round(ys, 4)
             except (TypeError, ValueError):
                 pass
-            if not cam_submit(name, "start", lambda: cam_do_start(name, node, path, kind, geom)):
+            def _do_start(_n=node, _p=path, _k=kind, _g=geom, _r=_peer):
+                cam_do_start(name, _n, _p, _k, _g)
+                if _r:
+                    try:
+                        cam_do_stop(name, node=_r, restore=False)
+                    except Exception:
+                        pass
+            if not cam_submit(name, "start", _do_start):
                 return self._json({"ok": False, "queued": False, "error": "上一个摄像头操作还没结束",
                                    "state": cam_state(name)}, 409)
             return self._json({"ok": True, "queued": True, "node": node, "kind": kind,
@@ -7431,7 +7718,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": str(exc)[:240]}, 500)
             if info.get("pending"):
-                _alog("rtc prepare %s (lazy, encoder starts on first WHEP)" % (name,))
+                _alog("rtc prepare %s (prewarm in background)" % (name,))
+                try:
+                    rtc_prewarm(name)
+                except Exception:  # noqa: BLE001
+                    pass
             elif info.get("reused"):
                 _alog("rtc reuse %s pid=%s" % (name, info.get("pid")))
             else:
@@ -7499,8 +7790,19 @@ def cleanup_orphans():
             pass
 
 
+def _boot_prewarm_input():
+    time.sleep(3.0)
+    try:
+        names = [r.get("name") for r in list_containers() if r.get("state") == "running"]
+    except Exception:  # noqa: BLE001
+        names = []
+    input_prewarm([n for n in names if n])
+    _alog("inputd boot prewarm done: %r" % (names,))
+
+
 def main():
     cleanup_orphans()
+    threading.Thread(target=_boot_prewarm_input, daemon=True).start()
     threading.Thread(target=refresh_loop, daemon=True).start()
     threading.Thread(target=rtc_janitor, daemon=True).start()
     try:

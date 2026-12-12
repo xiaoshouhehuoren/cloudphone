@@ -1,0 +1,11 @@
+cc_library_shared {
+    name: "libg98_preload_env",
+    srcs: ["preload_env.c"],
+    compile_multilib: "both",
+    stl: "none",
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+    ],
+}
