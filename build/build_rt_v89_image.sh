@@ -33,6 +33,9 @@ cp /root/artifacts/redroid.common.rc.patched ./redroid.common.rc
 cp /root/artifacts/hwcomposer.mt6983.so ./hwcomposer.mt6983.so
 cp /root/artifacts/hwcomposer.redroid.so ./hwcomposer.redroid.so
 cp /root/artifacts/gpu_config.sh ./gpu_config.sh
+cp /root/artifacts/mtk-radio-engine ./mtk-radio-engine
+cp /root/artifacts/atmodem.rc ./atmodem.rc
+grep -q -- '-s /data/vendor/radio/atmodem.sock' ./atmodem.rc
 
 if [[ -n "$VINTF_SRC" && -f "$VINTF_SRC" ]]; then
   cp "$VINTF_SRC" ./vintf_manifest.xml
@@ -59,8 +62,8 @@ chmod 0644 framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe
   camera_v7.so g98-sensors.dex g98-sensors.rc g98_sensors_trace.bin.gz \
   media_profiles_V1_0.xml libstagefright_soft_avcenc.so vintf_manifest.xml g98-excluded-hardware.xml \
   camera-provider-2.7-ext.rc \
-  redroid.common.rc hwcomposer.mt6983.so hwcomposer.redroid.so
-chmod 0755 g98-sensors.sh camera.provider-2.4-service gpu_config.sh
+  redroid.common.rc hwcomposer.mt6983.so hwcomposer.redroid.so atmodem.rc
+chmod 0755 g98-sensors.sh camera.provider-2.4-service gpu_config.sh mtk-radio-engine
 
 # NOTE: Redroid container image has no /bin/sh for Dockerfile RUN layers; use host chmod + pure COPY.
 cat > Dockerfile <<'EOF'
@@ -91,6 +94,8 @@ COPY gpu_config.sh /vendor/bin/gpu_config.sh
 COPY vintf_manifest.xml /vendor/etc/vintf/manifest.xml
 COPY g98-excluded-hardware.xml /system/etc/permissions/g98-excluded-hardware.xml
 COPY camera-provider-2.7-ext.rc /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc
+COPY mtk-radio-engine /vendor/bin/mtk-radio-engine
+COPY atmodem.rc /vendor/etc/init/atmodem.rc
 EOF
 
 docker build -t "$TAG" .

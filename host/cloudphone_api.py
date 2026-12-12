@@ -341,20 +341,79 @@ def wait_boot_completed(name, timeout_sec=45):
     return False
 
 
-def adopt_camera_for(name):
+def _adopt_camera_for_unlocked(name):
     bp, fp = camera_nodes_for(name)
     if not bp:
         return {"ok": False, "reason": "no_camera_node_mapping"}
-    sh(["chmod", "666", bp, fp], timeout=5)
-    dexec(name, f"setprop vendor.camera.mtk_cam.nodes {bp},{fp}", timeout=10)
-    dexec(name, f"chmod 666 {bp} {fp}", timeout=10)
+    secure = False
+    try:
+        with open("/etc/g98/v4l2-secure-nodes", encoding="utf-8") as f:
+            secure = name in {line.strip() for line in f}
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return {"ok": False, "reason": "secure_list_unreadable"}
+    if not secure:
+        try:
+            for node in (bp, fp):
+                st = os.stat(node)
+                if st.st_uid == 0 and st.st_gid == 1006 and (st.st_mode & 0o777) == 0o660:
+                    return {"ok": False, "reason": "secure_list_required_for_hardened_node"}
+        except OSError:
+            return {"ok": False, "reason": "video_node_stat_failed"}
+    gid, mode = ("1006", "660") if secure else ("44", "666")
+    operations = []
+    operations.append(sh(["chown", "0:" + gid, bp, fp], timeout=5)[0])
+    operations.append(sh(["chmod", mode, bp, fp], timeout=5)[0])
+    operations.append(dexec(name, f"setprop vendor.camera.mtk_cam.nodes {bp},{fp}", timeout=10)[0])
+    operations.append(dexec(name, f"chown 0:{gid} {bp} {fp}; chmod {mode} {bp} {fp}", timeout=10)[0])
     dexec(name, "am force-stop com.android.camera2", timeout=10)
-    dexec(name, "setprop ctl.restart vendor.camera-provider-2-4-legacy", timeout=10)
+    operations.append(dexec(name, "setprop ctl.restart vendor.camera-provider-2-4-legacy", timeout=10)[0])
     time.sleep(2.0)
-    dexec(name, "setprop ctl.restart cameraserver", timeout=10)
-    time.sleep(1.5)
-    cam = camera_state(name)
-    return {"ok": cam.get("devices", 0) == 2, "nodes": [bp, fp], "devices": cam.get("devices", 0)}
+    operations.append(dexec(name, "setprop ctl.restart cameraserver", timeout=10)[0])
+    cam = {}
+    for _ in range(30):
+        time.sleep(1.0)
+        cam = camera_state(name)
+        if cam.get("devices", 0) == 2:
+            break
+    modes = sh(["stat", "-c", "%u:%g:%a", bp, fp], timeout=5)[1].split()
+    expected = "0:" + gid + ":" + mode
+    prop = dexec(name, "getprop vendor.camera.mtk_cam.nodes", timeout=10)[1].strip()
+    ok = all(rc == 0 for rc in operations) and cam.get("devices", 0) == 2 and modes == [expected, expected] and prop == bp + "," + fp
+    return {"ok": ok, "operations_ok": all(rc == 0 for rc in operations), "secure": secure, "nodes": [bp, fp], "devices": cam.get("devices", 0), "modes": modes, "property": prop}
+
+
+SECURE_LIST_LOCK_PATH = "/run/g98-v4l2-secure-nodes.lock"
+SECURE_LIST_LOCK_TIMEOUT = float(os.environ.get("G98_V4L2_LOCK_TIMEOUT", "30"))
+
+
+def adopt_camera_for(name, lock_timeout=None):
+    """Serialize secure-list reads and all resulting node writes with rollback/prep/adopt."""
+    import errno
+    import fcntl
+    timeout = SECURE_LIST_LOCK_TIMEOUT if lock_timeout is None else max(0.0, float(lock_timeout))
+    deadline = time.monotonic() + timeout
+    try:
+        with open(SECURE_LIST_LOCK_PATH, "a+b") as lock:
+            fd = lock.fileno()
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                        raise
+                    if time.monotonic() >= deadline:
+                        return {
+                            "ok": False,
+                            "reason": "secure_list_lock_timeout",
+                            "timeout_sec": timeout,
+                        }
+                    time.sleep(min(0.1, max(0.01, deadline - time.monotonic())))
+            return _adopt_camera_for_unlocked(name)
+    except OSError as exc:
+        return {"ok": False, "reason": "secure_list_lock_failed", "detail": str(exc)[:160]}
 
 
 def restore_net_for(name):

@@ -1,5 +1,5 @@
 /*
- * atmodemd.c -- virtual AT modem for AOSP reference-ril (TCP loopback).
+ * atmodemd.c -- virtual AT modem for AOSP reference-ril (private Unix socket).
  *
  * reference-ril with "-p <port>" is a TCP *client*: it connects to
  * 127.0.0.1:<port>.  This daemon must therefore listen inside the Android
@@ -17,20 +17,26 @@
  * which is a per-container bind mount, so an identity survives restarts and
  * never leaks between machines.
  *
- * Usage: atmodemd <port> [logfile] [identityfile]
+ * Usage: atmodemd /data/vendor/radio/atmodem.sock [logfile] [identityfile]
  *
- * Build: see cloudphone/build/build-vmodem.sh
+ * Only the exact socket above is accepted.  The radio:radio 0770 parent and
+ * 0660 socket provide DAC isolation; SO_PEERCRED independently restricts
+ * clients to radio(1001) or root(0).  No TCP listener is created.
  */
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,7 +52,7 @@ static char g_mccmnc[8] = "46000";
 static char g_opl[32] = "CHINA MOBILE";
 static char g_ops[16] = "CMCC";
 
-static int g_port = 9106;
+static const char *g_socket_path = "/data/vendor/radio/atmodem.sock";
 static char g_log[256] = "/data/vendor/radio/at.log";
 static char g_idfile[256] = "/data/vendor/radio/modem.prop";
 
@@ -311,15 +317,19 @@ static void respond(const char *cmd, char *out, size_t cap) {
 
 struct conn {
     int fd;
+    uid_t uid;
+    pid_t pid;
 };
 
 static void *serve(void *arg) {
     struct conn *c = (struct conn *)arg;
     int fd = c->fd;
+    uid_t uid = c->uid;
+    pid_t pid = c->pid;
     free(c);
     static const char banner[] = "\r\n";
     send(fd, banner, sizeof(banner) - 1, 0);
-    vlog("CONNECTED fd=%d", fd);
+    vlog("CONNECTED fd=%d uid=%ld pid=%ld", fd, (long)uid, (long)pid);
 
     char buf[8192];
     size_t len = 0;
@@ -362,26 +372,46 @@ done:
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1) g_port = atoi(argv[1]);
+    if (argc < 2 || strcmp(argv[1], g_socket_path) != 0) {
+        fprintf(stderr, "Usage: atmodemd %s [logfile] [identityfile]\n", g_socket_path);
+        return 2;
+    }
     if (argc > 2) snprintf(g_log, sizeof(g_log), "%s", argv[2]);
     if (argc > 3) snprintf(g_idfile, sizeof(g_idfile), "%s", argv[3]);
+    signal(SIGPIPE, SIG_IGN);
 
     load_identity(g_idfile);
     build_efs();
     vlog("EF iccid=%s imsi=%s spn=%s msisdn=%s", g_ef_iccid, g_ef_imsi, g_ef_spn, g_ef_msisdn);
 
-    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    struct stat st;
+    if (lstat(g_socket_path, &st) == 0) {
+        if (!S_ISSOCK(st.st_mode)) {
+            fprintf(stderr, "refusing to replace non-socket: %s\n", g_socket_path);
+            return 1;
+        }
+        if (unlink(g_socket_path) < 0) { perror("unlink"); return 1; }
+    } else if (errno != ENOENT) {
+        perror("lstat"); return 1;
+    }
+
+    int srv = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (srv < 0) { perror("socket"); return 1; }
-    int one = 1;
-    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    struct sockaddr_in addr;
+    struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((unsigned short)g_port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) { perror("bind"); return 1; }
-    if (listen(srv, 8) < 0) { perror("listen"); return 1; }
-    vlog("listening on 127.0.0.1:%d", g_port);
+    addr.sun_family = AF_UNIX;
+    if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", g_socket_path) >= (int)sizeof(addr.sun_path)) {
+        fprintf(stderr, "socket path too long\n"); close(srv); return 1;
+    }
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) { perror("bind"); close(srv); return 1; }
+    if (chown(g_socket_path, 1001, 1001) < 0) { perror("chown"); close(srv); unlink(g_socket_path); return 1; }
+    if (chmod(g_socket_path, 0660) < 0) { perror("chmod"); close(srv); unlink(g_socket_path); return 1; }
+    if (stat(g_socket_path, &st) < 0 || st.st_uid != 1001 || st.st_gid != 1001 || (st.st_mode & 0777) != 0660) {
+        fprintf(stderr, "socket ownership/mode verification failed\n");
+        close(srv); unlink(g_socket_path); return 1;
+    }
+    if (listen(srv, 8) < 0) { perror("listen"); close(srv); unlink(g_socket_path); return 1; }
+    vlog("listening on unix:%s mode=0660 uid=1001 peer=radio/root", g_socket_path);
 
     for (;;) {
         int fd = accept(srv, NULL, NULL);
@@ -390,9 +420,20 @@ int main(int argc, char **argv) {
             perror("accept");
             continue;
         }
+        struct ucred cred;
+        socklen_t cred_len = sizeof(cred);
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) < 0 ||
+            cred_len != sizeof(cred) ||
+            !(cred.uid == 0 || cred.uid == 1001)) {
+            vlog("REJECTED peer credentials");
+            close(fd);
+            continue;
+        }
         struct conn *c = malloc(sizeof(*c));
         if (!c) { close(fd); continue; }
         c->fd = fd;
+        c->uid = cred.uid;
+        c->pid = cred.pid;
         pthread_t th;
         if (pthread_create(&th, NULL, serve, c) != 0) { close(fd); free(c); continue; }
         pthread_detach(th);

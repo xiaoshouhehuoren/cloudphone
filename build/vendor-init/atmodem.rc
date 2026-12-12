@@ -1,0 +1,48 @@
+# atmodem.rc -- virtual SIM/RIL wiring (injected at every start).
+#
+# /vendor is writable but non-persistent on this platform, so this file and
+# the binaries it starts are re-created at every start.
+#
+# NAMING: nothing here may carry a project tag. getprop output and the list of
+# init services are readable by every app, so the service, the binary and the
+# files it touches use stock-sounding names: atmodemd / modem.prop / at.log.
+#
+#   * vendor.rild.libpath / vendor.rild.libargs make stock rild load
+#     libreference-ril.so and connect to the private filesystem Unix socket.
+#     The quoted argument is REQUIRED: unquoted "-s /path" is split into two
+#     argv entries and reference-ril then reports "RIL_Init argc = 4".
+#   * atmodemd uses a radio:radio 0770 directory, a 0660 socket and SO_PEERCRED.
+#     There is no TCP listener for ordinary apps to probe.
+#   * it lives in /vendor/bin because the scratch directory cannot be
+#     executed from here ("can't execute: Permission denied"), and it is started
+#     before rild so that reference-ril's first connect() succeeds instead of
+#     burning its 10 s retry loop.
+#   * ro.radio.noril is dropped from /vendor/build.prop at the same time,
+#     otherwise RadioConfigService never binds the HAL.
+#   * the AT trace and the per-handset identity live in /data/vendor/radio,
+#     which is where a real device keeps modem state: it is persistent, owned
+#     0770 radio:radio.
+#   * argv[3] is the USIM identity file (ICCID/IMSI/IMEI/MSISDN). Every
+#     handset gets its own copy, so no two machines share a SIM: identical
+#     subscriber identities across handsets is exactly what fraud engines
+#     cluster on.
+
+on early-init
+    setprop vendor.rild.libpath /vendor/lib64/libreference-ril.so
+    setprop vendor.rild.libargs "-s /data/vendor/radio/atmodem.sock"
+
+on post-fs-data
+    mkdir /data/vendor/radio 0770 radio radio
+    chown radio radio /data/vendor/radio
+
+service vendor.radio-engine /vendor/bin/mtk-radio-engine /data/vendor/radio/atmodem.sock /data/vendor/radio/at.log /data/vendor/radio/modem.prop
+    class core
+    user radio
+    group radio inet
+    oneshot
+
+# adbd stays off from the first second: an enabled adb setting is a device
+# integrity signal, and restarts do not go through the launcher script.
+on property:sys.boot_completed=1
+    setprop ctl.stop adbd
+    setprop service.adb.tcp.port ""

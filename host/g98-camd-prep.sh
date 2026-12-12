@@ -8,12 +8,19 @@ NODES="${G98_CAMD_NODES:-/dev/video20,/dev/video21,/dev/video22,/dev/video23,/de
 W="${G98_CAMD_W:-1280}"
 H="${G98_CAMD_H:-960}"
 
+# 名单读取、模块准备和权限写入必须与灰度回滚共用同一互斥锁。
+exec 8>/run/g98-v4l2-secure-nodes.lock
+flock -x -w 300 8 || { echo "cannot lock /run/g98-v4l2-secure-nodes.lock" >&2; exit 1; }
+
 # 1. Make sure the module owns the 20..31 range.  Reusing a module loaded with
 #    the old 10..15 layout silently gives us no per-instance nodes, so check the
 #    configured video_nr list instead of just "is the module loaded".
 want=20,21,22,23,24,25,26,27,28,29,30,31
 want_bufs="${G98_V4L2_MAX_BUFFERS:-2}"
 want_labels="mtk-cam0,mtk-cam1,mtk-cam2,mtk-cam3,mtk-cam4,mtk-cam5,mtk-cam6,mtk-cam7,mtk-cam8,mtk-cam9,mtk-cam10,mtk-cam11"
+LIST=/etc/g98/v4l2-secure-nodes
+ENTRIES=""
+if [ -e "$LIST" ]; then ENTRIES=$(cat "$LIST") || exit 1; fi
 have=$(cat /sys/module/v4l2loopback/parameters/video_nr 2>/dev/null | head -c 120)
 have_bufs=$(cat /sys/module/v4l2loopback/parameters/max_buffers 2>/dev/null | tr -d '[:space:]')
 need_reload=0
@@ -23,6 +30,8 @@ case "$have" in
 esac
 [ "$have_bufs" = "$want_bufs" ] || need_reload=1
 if [ "$need_reload" = "1" ]; then
+  secure_count=$(printf '%s\n' "$ENTRIES" | grep -Ec '^wx[1-5]$' || true)
+  if [ "$secure_count" != 5 ]; then echo 'g98-camd-prep: refuse global v4l2loopback reload during staged rollout' >&2; exit 1; fi
   if lsmod | grep -q '^v4l2loopback'; then
     /sbin/rmmod v4l2loopback 2>/dev/null || true
     sleep 0.5
@@ -44,13 +53,22 @@ for n in 20 21 22 23 24 25 26 27 28 29 30 31; do
     mknod "/dev/video$n" c "$mj" "$mn" 2>/dev/null || true
     echo "g98-camd-prep: repaired /dev/video$n ($mj:$mn)"
   fi
-  # devtmpfs 新建的节点默认 0600：容器里（privileged，共享宿主 /dev）打开会 EACCES，
-  # 表现就是 Camera 卡在 starting、e2e 超时。每次 camd 启动都统一放开。
-  chmod 666 "/dev/video$n" 2>/dev/null || true
+  c=wx$(( (n - 20) / 2 + 1 )); gid=44; mode=666; secure=0
+  if printf '%s\n' "$ENTRIES" | grep -Fxq "$c"; then gid=1006; mode=660; secure=1; fi
+  if [ "$secure" != 1 ] && [ -e "/dev/video$n" ]; then
+    current=$(stat -c '%u:%g:%a' "/dev/video$n") || exit 1
+    if [ "$current" = 0:1006:660 ]; then echo "$c hardened node but secure-list entry missing" >&2; exit 1; fi
+  fi
+  if [ "$secure" = 1 ]; then
+    chown 0:$gid "/dev/video$n" && chmod $mode "/dev/video$n" || exit 1
+    test "$(stat -c '%u:%g:%a' "/dev/video$n")" = 0:1006:660 || exit 1
+  else
+    chown 0:$gid "/dev/video$n" 2>/dev/null || true
+    chmod $mode "/dev/video$n" 2>/dev/null || true
+  fi
 done
 
-systemctl stop g98-camidle 2>/dev/null || true
-systemctl disable g98-camidle 2>/dev/null || true
+# V4L2权限改造不改变g98-camidle的enabled/active状态。
 
 IFS=","
 for node in $NODES; do

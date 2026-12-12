@@ -4,15 +4,15 @@
 # 全部文件/属性都用中性命名，理由：微信与风控 SDK 都能读 getprop、看 init.svc.*，
 # 任何带项目代号的字符串（例如 "xxx-vmodem"）都会被当成容器指纹。这里的名字刻意
 # 与 AOSP 原生名词对齐：
-#   /vendor/bin/atmodemd                          AT 模拟器（不是 xxx-vmodem）
-#   /vendor/etc/init/atmodem.rc                   开机注入 rild libpath + 起 atmodemd
+#   /vendor/bin/mtk-radio-engine                  AT 模拟器（Unix socket + SO_PEERCRED）
+#   /vendor/etc/init/atmodem.rc                   开机注入 rild libpath + 起 vendor.radio-engine
 #   /data/vendor/radio/modem.prop                 每台容器自己的 USIM 身份
 #   /data/vendor/radio/at.log                     AT 收发记录
 #   persist.vendor.radio.iccid                    真机 vendor RIL 也会写的原生属性
 #
 # 做什么：
-#   1. /vendor/bin/atmodemd                     虚拟 Modem（AT 模拟器，中国移动 USIM）
-#   2. /vendor/etc/init/atmodem.rc              开机注入 vendor.rild.libpath/libargs + 起 atmodemd
+#   1. /vendor/bin/mtk-radio-engine             虚拟 Modem（Unix socket /data/vendor/radio/atmodem.sock）
+#   2. /vendor/etc/init/atmodem.rc              开机注入 vendor.rild.libpath/libargs(-s) + 起 vendor.radio-engine
 #   3. /vendor/etc/vintf/manifest/android.hardware.radio.xml  声明 radio HAL
 #   4. /vendor/build.prop 注释掉 ro.radio.noril=yes，并补 TEE / keymaster 属性
 #   5. /system/framework/telephony-common.jar 换成带 iccid + SlotPortMapping 兜底的版本
@@ -35,7 +35,7 @@ C=${1:?usage: ril-provision.sh <wx1..wx9>}
 N=${C#wx}
 case "$N" in [1-9]) ;; *) echo "ril-provision: bad container $C" >&2; exit 1 ;; esac
 A=${VM_ARTIFACTS:-/root/artifacts}
-ATD_SRC="$A/atmodemd"
+ATD_SRC="$A/mtk-radio-engine"
 RC_SRC="$A/atmodem.rc"
 VINTF_SRC="$A/android.hardware.radio.xml"
 JAR_SRC="$A/telephony-common-iccid.jar"
@@ -44,6 +44,10 @@ BP=/vendor/build.prop
 for f in "$ATD_SRC" "$RC_SRC" "$VINTF_SRC" "$JAR_SRC"; do
   [ -f "$f" ] || { echo "ril-provision: missing $f" >&2; exit 1; }
 done
+if ! grep -q -- '-s /data/vendor/radio/atmodem.sock' "$RC_SRC"; then
+  echo "ril-provision: refusing legacy non-Unix-socket $RC_SRC" >&2
+  exit 1
+fi
 docker inspect "$C" >/dev/null 2>&1 || { echo "ril-provision: no container $C" >&2; exit 1; }
 if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
   docker start "$C" >/dev/null
@@ -82,10 +86,10 @@ if [ -n "${ICCID:-}" ]; then
   docker exec "$C" rm -f /data/property/persist.vendor.g98.iccid >/dev/null 2>&1 || true
 fi
 
-# 1) atmodemd 二进制
-if ! docker exec "$C" cmp -s /vendor/bin/atmodemd "$ATD_SRC" 2>/dev/null; then
-  docker cp "$ATD_SRC" "$C:/vendor/bin/atmodemd.new" >/dev/null
-  docker exec "$C" sh -c 'chmod 755 /vendor/bin/atmodemd.new && mv -f /vendor/bin/atmodemd.new /vendor/bin/atmodemd' >/dev/null
+# 1) mtk-radio-engine 二进制（Unix socket + SO_PEERCRED 加固版）
+if ! docker exec "$C" cmp -s /vendor/bin/mtk-radio-engine "$ATD_SRC" 2>/dev/null; then
+  docker cp "$ATD_SRC" "$C:/vendor/bin/mtk-radio-engine.new" >/dev/null
+  docker exec "$C" sh -c 'chmod 755 /vendor/bin/mtk-radio-engine.new && mv -f /vendor/bin/mtk-radio-engine.new /vendor/bin/mtk-radio-engine' >/dev/null
   NEED_RESTART=1
 fi
 
@@ -155,8 +159,8 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
     sleep 3
   done
 fi
-docker cp "$ATD_SRC" "$C:/vendor/bin/atmodemd" >/dev/null
-docker exec "$C" chmod 755 /vendor/bin/atmodemd >/dev/null
+docker cp "$ATD_SRC" "$C:/vendor/bin/mtk-radio-engine" >/dev/null
+docker exec "$C" chmod 755 /vendor/bin/mtk-radio-engine >/dev/null
 docker cp "$RC_SRC" "$C:/vendor/etc/init/atmodem.rc" >/dev/null
 docker exec "$C" chmod 644 /vendor/etc/init/atmodem.rc >/dev/null
 if [ -f "$BOOTSH_SRC" ]; then

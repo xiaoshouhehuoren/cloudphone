@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+# Serialize managed container starts with transactional AUTOCLEAR loop cleanup.
+exec 200>/run/g98-wx-lifecycle.lock
+flock -w 300 -x 200 || { echo 'timeout acquiring g98 wx lifecycle lock' >&2; exit 1; }
 N=${1:?usage: wx-start.sh <1-6>}
 C=wx$N
 CONF=/srv/redroid/wx-identities.conf
@@ -76,7 +79,7 @@ create() {
   # App（风控 leak.strings 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发。
   # argv 是反斜杠续行的，续行中间不能插入注释行，否则命令会在此处断开。
   docker run -d --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /data/pivot-init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v "/srv/rootfs/$C/rootfs.ext4:/root.img" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
-    qemu=1 androidboot.hardware="$PLATFORM" \
+    androidboot.hardware="$PLATFORM" \
     androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
     ro.hardware.gralloc="$PLATFORM" ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
@@ -144,6 +147,7 @@ ensure_regional_settings() {
 }
 
 ensure_adbkeyboard() {
+  return 0  # 已改用 inputd 剪贴板粘贴，不再安装 ADBKeyboard
   # 容器是 docker run 重建的，装过的 IME 会丢：从 /root/artifacts 或 /srv/redroid/apk 补装。
   # 只安装 + enable，不改默认输入法（改了 WeChat 侧容易看出被接管）。
   local APK="" cand
@@ -440,11 +444,21 @@ configure_camera() {
   local FP=$((BP + 1))
   local BN="/dev/video$BP"
   local FN="/dev/video$FP"
+  local VGID=44 VMODE=666 SECURE=0 ENTRIES=""
+  if [ -e /etc/g98/v4l2-secure-nodes ]; then ENTRIES=$(cat /etc/g98/v4l2-secure-nodes) || return 1; fi
+  if printf '%s\n' "$ENTRIES" | grep -Fxq "$C"; then VGID=1006; VMODE=660; SECURE=1; fi
+  if [ "$SECURE" != 1 ]; then
+    for d in "$BN" "$FN"; do
+      if [ -e "$d" ] && [ "$(stat -c '%u:%g:%a' "$d")" = 0:1006:660 ]; then echo "$C: hardened node but secure-list entry missing" >&2; return 1; fi
+    done
+  fi
   if ! systemctl is-active --quiet g98-camd; then
     systemctl start g98-camidle.service >/dev/null 2>&1 || true
   fi
   echo 0 > /sys/module/v4l2loopback/parameters/debug 2>/dev/null || true
-  for d in "$BN" "$FN"; do [ -e "$d" ] && chmod 666 "$d" || true; done
+  for d in "$BN" "$FN"; do
+    if [ -e "$d" ]; then chown 0:$VGID "$d"; chmod $VMODE "$d"; fi
+  done
   # Wait for the producer to lock 640x480 YU12 before setting keep_format.
   for i in $(seq 1 20); do
     if grep -q 'YU12:' "/sys/devices/virtual/video4linux/video$BP/format" 2>/dev/null; then
@@ -454,10 +468,12 @@ configure_camera() {
   done
   /root/keepf "$BN" 1 >/dev/null 2>&1 || true
   /root/keepf "$FN" 1 >/dev/null 2>&1 || true
-  # The container gets its own /dev nodes at mode 0660 root:video; the camera
-  # HAL runs unprivileged and then fails with "failed to open /dev/videoXX
-  # (Permission denied)", so the provider enumerates 0 cameras after a reboot.
-  docker exec "$C" chmod 666 "$BN" "$FN" >/dev/null 2>&1 || true
+  # provider/cameraserver 已有补充组 1006；普通 App 不在该组。
+  docker exec "$C" chown 0:$VGID "$BN" "$FN" >/dev/null 2>&1 || true
+  docker exec "$C" chmod $VMODE "$BN" "$FN" >/dev/null 2>&1 || true
+  # 容器 /dev 是独立 tmpfs，宿主机 devtmpfs 里的节点不会自动出现；缺节点时
+  # Camera HAL 打不开 /dev/videoNN，provider 会枚举出 0 个摄像头（wx3/wx4/wx5 就这样）。
+  docker exec "$C" sh -c "for n in $BP $FP; do [ -c /dev/video\$n ] || mknod /dev/video\$n c 81 \$n; chown 0:$VGID /dev/video\$n; chmod $VMODE /dev/video\$n; done" >/dev/null 2>&1 || true
   # HAL 按该属性决定用哪一对节点（见 v4l2_camera_hal.cpp 的 vendor.camera.mtk_cam.nodes）
   docker exec "$C" setprop vendor.camera.mtk_cam.nodes "$BN,$FN" >/dev/null 2>&1 || true
   docker exec "$C" setprop ctl.stop vendor.camera-provider-2-7-ext >/dev/null 2>&1 || true
@@ -650,6 +666,8 @@ sanitize_container() {
     fi
     rm -rf /system/etc/g98 2>/dev/null || true
     rm -f /core.* 2>/dev/null || true
+    # 伪文件重建（proc 长度=0 / sysfs 整页 / 挂载源 tmpfs / sys/block 有真名目录）
+    [ -x /vendor/bin/hw/mtk-nodegen ] && /vendor/bin/hw/mtk-nodegen >/dev/null 2>&1 || true
     true
   ' sh "$DT_MODEL" "$DEVICE" "$DT_COMPAT_SOC" || true
 
@@ -851,10 +869,16 @@ if docker inspect "$C" >/dev/null 2>&1; then
 else
   create
 fi
+image_locked=${G98_IMAGE_LOCKED:-0}
+[ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
 attach_tcp_keepalive
-ensure_excluded_hardware
-ensure_hook_alias
-mask_power_supply
+# /dev/dri is tmpfs and its modes reset on every container start.
+docker exec "$C" chmod 666 /dev/dri/card0 /dev/dri/card1 /dev/dri/renderD128 >/dev/null 2>&1 || true
+if [ "$image_locked" != "1" ]; then
+  ensure_excluded_hardware
+  ensure_hook_alias
+  mask_power_supply
+fi
 B=""
 for i in $(seq 1 60); do
   B=$(docker exec "$C" getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
@@ -862,18 +886,24 @@ for i in $(seq 1 60); do
   sleep 3
 done
 [ "$B" = "1" ] || { echo "$C boot timeout" >&2; exit 1; }
-ensure_fake_battery
+if [ "$image_locked" != "1" ]; then
+  ensure_fake_battery
+fi
 ensure_regional_settings
-# 系统分区痕迹收敛：dex/轨迹包/启动器搬出 /vendor/etc、init 配置去代号、
-# 电池种子搬出 /system/etc/oem、时间戳归一。容器内幂等，可重复执行。
-cp_file /root/harden-vendor.sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
-docker exec "$C" sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
+if [ "$image_locked" != "1" ]; then
+  # 可写维护模式才执行系统分区痕迹收敛；锁定镜像只做只读启动。
+  cp_file /root/harden-vendor.sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
+  docker exec "$C" sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
+  docker exec "$C" sh -c 'for p in /system/xbin/su /system/bin/su /sbin/su /su/bin/su /system/sbin/su; do rm -f "$p"; done' || true
+fi
 # Harden: remove root/adb helpers and ADB keyboard; keep LatinIME for login.
-docker exec "$C" sh -c 'for p in /system/xbin/su /system/bin/su /sbin/su /su/bin/su /system/sbin/su; do rm -f "$p"; done' || true
 # ADBKeyboard：控制台用广播打中文（input text 只支持 ASCII）。
 # 默认输入法保持 LatinIME，只有 /api/text 遇到非 ASCII 时才临时切过去再切回来，
 # 因此它平时是“装但不启用”的状态。想彻底不留痕迹可设 G98_DROP_ADB_IME=1。
-if [ "${G98_DROP_ADB_IME:-0}" = "1" ]; then
+if [ "${G98_DROP_ADB_IME:-1}" = "1" ]; then
   docker exec "$C" pm uninstall --user 0 com.android.adbkeyboard >/dev/null 2>&1 || true
 fi
 docker exec "$C" settings put secure default_input_method com.android.inputmethod.latin/.LatinIME || true
+if [ "$image_locked" = "1" ] && [ -x /root/g98-camd-adopt.sh ]; then
+  /root/g98-camd-adopt.sh "$C" >"/tmp/g98-camd-adopt-$C.log" 2>&1 || { cat "/tmp/g98-camd-adopt-$C.log" >&2; exit 1; }
+fi

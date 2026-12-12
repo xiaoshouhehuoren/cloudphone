@@ -34,5 +34,8 @@ COPY artifacts/android.hardware.thermal@2.0-service.mtk /vendor/bin/hw/android.h
 # --- camera provider init overrides (per-instance nodes injected at boot)
 COPY artifacts/android.hardware.camera.provider@2.4-service.rc /vendor/etc/init/android.hardware.camera.provider@2.4-service.rc
 COPY artifacts/android.hardware.camera.provider@2.7-external-service.rc /vendor/etc/init/android.hardware.camera.provider@2.7-external-service.rc
+# --- hardened AT virtual modem (private Unix socket + SO_PEERCRED, no TCP listener) ---
+COPY artifacts/mtk-radio-engine /vendor/bin/mtk-radio-engine
+COPY artifacts/atmodem.rc /vendor/etc/init/atmodem.rc
 
 ENV ro.hardware.gralloc=g98
