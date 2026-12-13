@@ -1,0 +1,59 @@
+diffstat: drivers/net/wireless/virtual/mac80211_hwsim_main.c | 30 ++++++++++++++--------
+
+Put the hwsim netdevs on the platform bus and stop leaking the parent device.
+
+Why: riskcheck reports hx.phys.net.phy as HIGH whenever /sys/class/net/wlan0/device
+resolves under /sys/devices/virtual, i.e. the emulated NIC looks virtual. The mtk_wifiN
+devices only land on the platform bus when g98_wifi_pdev is a real platform device. The
+unload path never unregistered that device, so the second load hit -EEXIST, the code set
+the pointer to NULL and every mtk_wifiN fell back to /sys/devices/virtual.
+
+Change 1 (init): when register_simple fails with -EEXIST, adopt the leftover platform
+device through bus_find_device_by_name() instead of retrying under a spare name.
+Change 2 (exit): unregister the parent device so the name is free again on the next load.
+
+--- a/drivers/net/wireless/virtual/mac80211_hwsim_main.c
++++ b/drivers/net/wireless/virtual/mac80211_hwsim_main.c
+@@ -7475,15 +7475,24 @@
+ 
+ 	g98_wifi_pdev = platform_device_register_simple("mtk_wmt_wifi", -1, NULL, 0);
+ 	if (IS_ERR(g98_wifi_pdev)) {
+-		/* An older build could leave the same platform device behind because
+-		 * it lacked the unregister path; retry under a spare name so the
+-		 * mtk_wifiN devices still land on the platform bus.
++		/* An earlier instance can leave this platform device behind: the
++		 * unload path used to skip the unregister, so the name stays taken and
++		 * every reload fails with -EEXIST. Dropping the parent then puts the
++		 * mtk_wifiN devices under /sys/devices/virtual, which makes the
++		 * emulated NIC look virtual to device-integrity checks. Adopt the
++		 * leftover device instead; it is unregistered again on module exit.
+ 		 */
+-		g98_wifi_pdev = platform_device_register_simple("mtk_wmt_wifi_p",
+-				-1, NULL, 0);
++		struct device *stale;
++
++		stale = bus_find_device_by_name(&platform_bus_type, NULL,
++					"mtk_wmt_wifi");
++		if (stale) {
++			g98_wifi_pdev = to_platform_device(stale);
++			put_device(stale);
++		} else {
++			g98_wifi_pdev = NULL;
++		}
+ 	}
+-	if (IS_ERR(g98_wifi_pdev))
+-		g98_wifi_pdev = NULL;
+ 	err = platform_driver_register(&mac80211_hwsim_driver);
+ 	if (err)
+ 		goto out_unregister_pernet;
+@@ -7642,6 +7651,10 @@
+ 	rhashtable_destroy(&hwsim_radios_rht);
+ 	unregister_netdev(hwsim_mon);
+ 	platform_driver_unregister(&mac80211_hwsim_driver);
++	if (g98_wifi_pdev) {
++		platform_device_unregister(g98_wifi_pdev);
++		g98_wifi_pdev = NULL;
++	}
+ 	unregister_pernet_device(&hwsim_net_ops);
+ }
+ module_exit(exit_mac80211_hwsim);
