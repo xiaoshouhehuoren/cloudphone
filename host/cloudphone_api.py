@@ -115,7 +115,7 @@ def camera_nodes_for(name):
 
 
 def list_containers():
-    rc, out, _ = sh(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Image}}\t{{.Status}}"])
+    rc, out, _ = sh(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Image}}\t{{.Status}}\t{{.ID}}"])
     if rc != 0:
         return []
     rows = []
@@ -131,6 +131,7 @@ def list_containers():
             "state": f[1],
             "image": f[2],
             "uptime": f[3],
+            "container_id": f[4] if len(f) > 4 else None,
         }
         if bp:
             row["camera_nodes"] = [bp, fp]
@@ -605,6 +606,18 @@ class H(BaseHTTPRequestHandler):
         p = u.path.rstrip("/")
         if not self._auth():
             return
+        target = re.match(r'^/api/v1/instances/(wx[1-5])/', p)
+        if target:
+            import fcntl
+            with open('/run/g98-reset-' + target.group(1) + '.lock', 'a') as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return self._err(409, 'reset_in_progress')
+                return self._post_instance(p)
+        return self._post_instance(p)
+
+    def _post_instance(self, p):
         payload, err = self._read_json()
         if err is not None:
             return self._err(400, "bad_json", err)
@@ -667,7 +680,7 @@ class H(BaseHTTPRequestHandler):
                 return self._err(400, "bad_credential_id")
             if not URL_RE.match(api_base):
                 return self._err(400, "bad_api_base")
-            log("POST agent/provision instance=%s cred=%s api=%s" % (name, cred, api_base))
+            log("POST agent/provision instance=%s" % name)
             rc, out, stderr = sh(
                 ["docker", "exec", name, "/system/bin/rt-provision.sh", cred, api_base],
                 timeout=35,
@@ -705,7 +718,7 @@ class H(BaseHTTPRequestHandler):
                 "agent": agent_state(name),
             }, 200 if rc == 0 else 502)
 
-        return self._err(404, "not_found", u.path)
+        return self._err(404, "not_found", p)
 
     def _valid(self, name):
         if not NAME_RE.match(name):

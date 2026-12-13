@@ -40,6 +40,7 @@ PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key', '/api/text',
                     '/api/cam/state', '/api/sensors/live', '/api/rtc/stop')
 PORTAL_WS_ALLOW = ('/ws/screen', '/ws/cam_push', '/ws/input', '/ws/sensor')
 REMOTE_LOCK = threading.Lock()
+REMOTE_CONNECTIONS = {}  # device -> open downstream sockets, including WebSockets
 
 
 def _plog(msg):
@@ -115,7 +116,33 @@ class OtaHandler(SimpleHTTPRequestHandler):
         if path.startswith('/api/remote/'):
             self._remote_api(path)
             return False
-        if self._portal_session():
+        sid = self._cookie_map().get('g98r', '')
+        if sid:
+            with REMOTE_LOCK:
+                session = _remote_load()['sessions'].get(sid)
+                if session:
+                    device = session['device']
+                    REMOTE_CONNECTIONS.setdefault(device, set()).add(self.connection)
+            if session:
+                try:
+                    return self._portal_route(path, qs, device)
+                finally:
+                    with REMOTE_LOCK:
+                        REMOTE_CONNECTIONS[device].discard(self.connection)
+        return self._public_route(path, qs)
+
+    def _portal_route(self, path, qs, device):
+        if path.startswith(('/ws/', '/stream/', '/api/', '/cam')):
+            self.portal_device = device
+            if path.startswith('/stream/'):
+                valid = path == '/stream/' + device
+            elif self.command == 'POST':
+                valid = True  # validate parsed body before forwarding below
+            else:
+                valid = self._ota_query.get('name', self._ota_query.get('device')) == [device]
+            if not valid or path == '/api/snapshot':
+                self._send_plain(403, 'device scope mismatch')
+                return False
             if path in PORTAL_WS_ALLOW and (self.headers.get('Upgrade') or '').lower() == 'websocket':
                 self._ws_proxy(path + qs, PORTAL_HOST, inject_cookie=True)
                 return False
@@ -123,6 +150,9 @@ class OtaHandler(SimpleHTTPRequestHandler):
                     or (path.startswith('/api/cam/') and not path.startswith(PORTAL_DENY)):
                 self._proxy(path + qs, PORTAL_HOST, inject_cookie=True)
                 return False
+        return self._public_route(path, qs)
+
+    def _public_route(self, path, qs):
         if path == '/health':
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
@@ -271,6 +301,13 @@ class OtaHandler(SimpleHTTPRequestHandler):
                 length = 0
             if length > 0:
                 body = self.rfile.read(length)
+        if inject_cookie and method == 'POST':
+            try:
+                payload = json.loads(body or b'{}')
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict) or payload.get('name') != self.portal_device:
+                return self._send_plain(403, 'device scope mismatch')
         headers = {'Host': '%s:%d' % upstream, 'Accept': '*/*'}
         ctype = self.headers.get('Content-Type')
         if ctype:
@@ -540,6 +577,22 @@ class OtaHandler(SimpleHTTPRequestHandler):
                                           'url': 'https://%s/r/%s' % (host, token),
                                           'expires_in': REMOTE_TOKEN_TTL,
                                           'device': device, 'node': node, 'facing': facing})
+        if path == '/api/remote/revoke-device':
+            device = payload.get('device')
+            if self.command != 'POST' or not re.fullmatch(r'wx[1-5]', str(device)):
+                return self._json_plain(400, {'error': 'invalid device'})
+            with REMOTE_LOCK:
+                data = _remote_load()
+                for bucket in ('tokens', 'sessions'):
+                    data[bucket] = {k: v for k, v in data[bucket].items() if v.get('device') != device}
+                _remote_save(data)
+                connections = list(REMOTE_CONNECTIONS.get(device, ()))
+            for conn in connections:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            return self._json_plain(200, {'ok': True, 'device': device})
         if path == '/api/remote/revoke':
             sid = str(payload.get('sid') or '')
             with REMOTE_LOCK:

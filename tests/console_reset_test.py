@@ -450,5 +450,80 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(guard.call_count, 2)
         self.assertFalse((self.data / 'private').exists())
 
+
+class DeliveryStateTests(unittest.TestCase):
+    """The handoff badge must survive a service restart and clear on use."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.state = self.root / 'reset-state.json'
+        for patcher in (patch.object(console, 'RESET_STATE_FILE', str(self.state)),
+                        patch.object(console, 'RESET_STATUS', {})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def job(self, name='wx4', state='done', code='7a1e6750b81a', message='深度清理 · 初始化完成'):
+        console.RESET_STATUS[name] = {'state': state, 'message': message,
+                                      'code': code, 'ts': 1797170717.68}
+
+    def row(self, **over):
+        row = {'name': 'wx4', 'state': 'running', 'container_id': '7a1e6750b81a9c33',
+               'wechat': {'package': WECHAT, 'logged_in': False},
+               'agent': {'package': AGENT, 'enrolled': False}}
+        row.update(over)
+        return row
+
+    def test_roundtrip_keeps_done(self):
+        self.job()
+        console.save_reset_status()
+        console.RESET_STATUS.clear()
+        console.RESET_STATUS.update(console.load_reset_status())
+        self.assertEqual(console.RESET_STATUS['wx4']['state'], 'done')
+        self.assertEqual(console.delivery_state('wx4', self.row()), 'ready')
+
+    def test_interrupted_job_is_not_ready(self):
+        self.job(state='running', code=None)
+        console.save_reset_status()
+        loaded = console.load_reset_status()
+        self.assertEqual(loaded['wx4']['state'], 'failed')
+        console.RESET_STATUS.clear()
+        console.RESET_STATUS.update(loaded)
+        self.assertEqual(console.delivery_state('wx4', self.row(code=None)), '')
+        self.assertIn('重新检查', console.RESET_STATUS['wx4']['message'])
+
+    def test_wechat_login_clears_ready(self):
+        self.job()
+        self.assertEqual(console.delivery_state('wx4', self.row()), 'ready')
+        self.assertEqual(console.delivery_state(
+            'wx4', self.row(wechat={'package': WECHAT, 'logged_in': True})), '')
+
+    def test_agent_enrolment_clears_ready(self):
+        self.job()
+        self.assertEqual(console.delivery_state(
+            'wx4', self.row(agent={'package': AGENT, 'enrolled': True})), '')
+
+    def test_replaced_container_clears_ready(self):
+        self.job()
+        self.assertEqual(console.delivery_state(
+            'wx4', self.row(container_id='ffffffffffff0000')), '')
+
+    def test_stopped_container_is_not_ready(self):
+        self.job()
+        self.assertEqual(console.delivery_state('wx4', self.row(state='exited')), '')
+
+    def test_missing_packages_are_not_ready(self):
+        self.job()
+        self.assertEqual(console.delivery_state('wx4', self.row(wechat={})), '')
+        self.assertEqual(console.delivery_state('wx4', self.row(agent={'package': ''})), '')
+
+    def test_no_job_is_not_ready(self):
+        self.assertEqual(console.delivery_state('wx4', self.row()), '')
+
+    def test_corrupt_state_file(self):
+        self.state.write_text('{not json')
+        self.assertEqual(console.load_reset_status(), {})
+
 if __name__ == '__main__':
     unittest.main()

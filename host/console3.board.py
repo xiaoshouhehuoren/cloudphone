@@ -2016,7 +2016,7 @@ function pct(v){return (v==null||v==='')?'':String(v)}
 function card(r){
   var w=r.wechat||{}, a=r.agent||{}, on=r.state==='running';
   var sel=S.sel===r.name?' sel':'';
-  var badge = w.logged_in?'<span class="b ok">已登录</span>':(on?'<span class="b warn">未登录</span>':'<span class="b">离线</span>');
+  var badge = r.delivery==='ready'?'<span class="b ok">待分配</span>':(w.logged_in?'<span class="b ok">已登录</span>':(on?'<span class="b warn">未登录</span>':'<span class="b">离线</span>'));
   var dev = a.device_id?a.device_id.slice(0,13)+'…':'无设备号';
   return '<div class="card'+sel+'" data-n="'+esc(r.name)+'">'+
     '<div class="r1"><span class="dot '+(on?'on':'off')+'"></span><b>'+esc(r.label ? r.name+' · '+r.label : r.name)+'</b>'+
@@ -2716,7 +2716,8 @@ function showReset(name){
   btn.textContent=busy?'重置中…':'一键重置';
   document.querySelectorAll('[data-act]').forEach(function(b){b.disabled=busy});
   status.hidden=!job;
-  status.textContent=job?name+' · '+job.message:'';
+  var rr=cur();
+  status.textContent=job?name+' · '+job.message+(rr && rr.delivery==='ready'?'（已就绪，待分配）':''):'';
   status.style.color=job && job.state==='failed'?'#ef6565':'';
 }
 window.phoneSelection=cur;
@@ -6572,6 +6573,7 @@ class Handler(BaseHTTPRequestHandler):
                     info['check'] = slot['reason'] or '登记表一致'
                     if row.get('runtime_model') and info.get('model') != row['runtime_model']:
                         info['check'] += ' · 档案机型与实际机型不同'
+                    slot['delivery'] = delivery_state(slot['name'], row)
                 setup['blocked'] = setup_blocker()
                 return self._json(setup)
             except Exception:
@@ -6586,6 +6588,7 @@ class Handler(BaseHTTPRequestHandler):
                 job = resets.get(row['name'])
                 if job and (job['state'] == 'running' or snapshot['ts'] <= job['ts']):
                     row.update(wechat={}, agent={}, container_id=job.get('code'))
+                row['delivery'] = delivery_state(row['name'], row)
             data = json.dumps(snapshot, ensure_ascii=False)
             return self._send(200, data, "application/json; charset=utf-8")
         if p.startswith("/screen/"):
@@ -7867,6 +7870,67 @@ class Handler(BaseHTTPRequestHandler):
 RESET_LOCK = threading.Lock()
 RESET_STATUS = {}
 LIFECYCLE_LOCKS = {"wx%d" % n: threading.Lock() for n in range(1, 6)}
+# 重置结论必须跨服务重启保留：否则交接时没人能确认哪台刚清理完。
+RESET_STATE_FILE = "/var/lib/g98/reset-state.json"
+
+
+def load_reset_status():
+    try:
+        with open(RESET_STATE_FILE, "rb") as handle:
+            raw = json.loads(handle.read(262144).decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for name, record in raw.items():
+        if name not in LIFECYCLE_LOCKS or not isinstance(record, dict):
+            continue
+        state = record.get("state")
+        if state == "running":
+            # 重启前没跑完的重置结果未知，绝不能显示成可交付。
+            message = str(record.get("message") or "")[:60]
+            record = dict(record, state="failed", code=None,
+                          message=(message + " · 服务重启，任务中断，请重新检查") if message
+                          else "服务重启，任务中断，请重新检查")
+        if record.get("state") in ("done", "failed"):
+            out[name] = record
+    return out
+
+
+def save_reset_status():
+    with RESET_LOCK:
+        data = json.dumps(RESET_STATUS, ensure_ascii=False)
+    tmp = RESET_STATE_FILE + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(RESET_STATE_FILE), mode=0o755, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(data)
+        os.replace(tmp, RESET_STATE_FILE)
+    except OSError:
+        pass
+
+
+def delivery_state(name, row):
+    # 只把「刚重置完、仍干净未分配」的槽位标为可交付；一旦有人登录微信或
+    # Agent 注册成功，就自动退回在用状态，不需要额外事件通知。
+    with RESET_LOCK:
+        job = dict(RESET_STATUS.get(name) or {})
+    if job.get("state") != "done" or (row or {}).get("state") != "running":
+        return ""
+    code = str(job.get("code") or "")
+    if code and str(row.get("container_id") or "")[:12] != code:
+        return ""
+    wechat = row.get("wechat") or {}
+    agent = row.get("agent") or {}
+    if not wechat.get("package") or not agent.get("package"):
+        return ""
+    if wechat.get("logged_in") or agent.get("enrolled"):
+        return ""
+    return "ready"
+
+
+RESET_STATUS.update(load_reset_status())
 
 
 def reset_command(args, timeout=30):
@@ -8357,6 +8421,7 @@ def start_reset(name, confirm, mode, expected, values=None):
         with RESET_LOCK:
             RESET_STATUS[name] = {'state': state, 'message': label + ' · ' + message,
                                   'code': code, 'ts': time.time()}
+        save_reset_status()
         _alog('reset %s %s %s %s' % (name, mode, state, message))
 
     def run():
