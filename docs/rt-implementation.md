@@ -265,3 +265,25 @@ Agent UI（截图 `screenshots/rt-agent-online.png`）：WorkPhone 标题右侧 
 - `rt/build-librt.sh`：librt 交叉编译示例
 - `rt/build-runtime.sh`：runtime classes5.dex 构建示例
 
+## 9. 探针加载路径与重置
+
+`harden-vendor.sh` 曾把 `/system/product/app/WorkPhoneWechatProbe` 与 `WorkPhoneAgent` 从镜像里删掉（RiskTailor 扫系统应用目录名判 RISK），所以运行时不能再按镜像内路径找探针。现在 `framework.jar` 的 `classes5.dex` 里 `SalesPartnerHookRuntime.initProbePath()` 按下面顺序取包路径：
+
+1. `PackageManager.getPackageInfo("<probe包名>")` —— 微信 `targetSdk 34` 且没有 `<queries>`，Android 11+ 包可见性过滤会让这一步抛 `NameNotFoundException`，属正常回退。
+2. `/data/local/g98/probe.apk` —— 运行时副本，实际生效的就是它。
+
+因此 **探针副本必须和已安装的探针 APK 同内容**。升级探针后要同步刷新副本，否则重启微信仍加载旧探针：
+
+```bash
+docker exec wxN sh -c 'pkg=$(pm list packages | sed "s/package://" | grep wechatprobe); apk=$(pm path $pkg | sed "s/package://"); cp $apk /data/local/g98/probe.apk; chmod 0644 /data/local/g98/probe.apk'
+```
+
+清理/重置流程（`console3.board.py` 的 `factory_reset`）已经把这一步内置：
+
+- 预检要求 `/srv/vmdata/apk/` 同时存在 `wechat879.apk`、`g98-agent.apk`、`g98-probe.apk`，缺包在清数据之前就失败。
+- 清空 `/data` 后按 微信 → Agent → 探针 的顺序用板端安装包重装，每次安装后用 `pm path` 映射到宿主文件比对 sha256，不一致直接判失败。
+- 探针装好后解析包名（唯一 `.wechatprobe`），把副本铺回 `/data/local/g98/probe.apk` 并校验内容。
+- 验收阶段重新核对三包与副本，微信版本必须是 8.0.79。
+
+五台实测（2026-12-13，wx4 简单清理）：重置完成后 `Probe booted for com.tencent.mm rt_status=boot_ok`，副本 573972B / md5 `4cb23409cfa5f340bdb6ef0e3b73b8cd`，三包版本 8.0.79 / 1.15.18-rt-m10 / 1.11.19-rt-m7-probe。
+
