@@ -1,0 +1,331 @@
+<style>
+#ps-dialog{box-sizing:border-box;width:min(930px,96vw);max-width:96vw;max-height:92vh;max-height:92dvh;overflow:auto;overscroll-behavior:contain;background:#101720;color:#e7eef7;border:1px solid #324257;border-radius:18px;box-shadow:0 28px 90px #0008;padding:0;color-scheme:dark;font:14px/1.5 system-ui,sans-serif}
+#ps-dialog::backdrop{background:#030811bc;backdrop-filter:blur(4px)}
+#ps-dialog *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
+#ps-dialog [hidden]{display:none!important}
+#ps-dialog .ps-row{display:flex;align-items:center;gap:12px;justify-content:space-between}
+#ps-dialog .ps-head,#ps-dialog .ps-foot{padding:15px 22px;background:#151f2b}
+#ps-dialog h2{font-size:19px;margin:0;font-weight:650}
+#ps-dialog small,#ps-dialog label{font-size:13px;color:#afc0d5}
+#ps-dialog .ps-body{padding:18px 22px;display:grid;gap:14px}
+#ps-dialog .ps-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#ps-dialog fieldset{display:grid;gap:10px;margin:0;border:1px solid #2c394a;border-radius:12px;padding:10px 14px 14px;background:#141d28}
+#ps-dialog legend{color:#93bfff;font-weight:600;padding:0 6px}
+#ps-dialog select,#ps-dialog input{display:block;width:100%;font:inherit;font-size:14px;margin:5px 0 0;background:#0c131c;border:1px solid #334358;border-radius:8px;height:38px;color:#e7eef7;padding:0 10px;text-overflow:ellipsis}
+#ps-dialog button{cursor:pointer;color:#dde9fb;background:#233145;border:none;border-radius:9px;padding:9px 15px;font:inherit}
+#ps-dialog :focus-visible{outline:2px solid #75afff;outline-offset:2px}
+#ps-dialog :disabled{opacity:.52;cursor:not-allowed}
+#ps-dialog #ps-submit{color:#fff;background:#286cce;font-weight:600}
+#ps-dialog #ps-submit.ps-danger{background:#bd3b46}
+#ps-dialog #ps-note{padding:10px 12px;border-radius:9px;color:#f3c69b;background:#382921;font-size:13px}
+#ps-dialog #ps-status{color:#f5bd8e;flex:1;font-size:13px}
+#ps-dialog #ps-summary{border-left:2px solid #5b9dff;padding-left:10px}
+#ps-dialog #ps-locked{display:block;color:#9bc8ff;margin-top:4px;font-size:14px}
+#ps-dialog #ps-templates fieldset{grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}
+#ps-dialog #ps-templates small{grid-column:1/-1}
+#ps-dialog .ps-foot{position:sticky;bottom:0}
+#ps-dialog .ps-head{position:sticky;top:0;z-index:1}
+@media(max-width:760px){#ps-dialog #ps-templates .ps-grid{grid-template-columns:1fr}}
+@media(max-width:560px){#ps-dialog .ps-grid{grid-template-columns:1fr}#ps-dialog .ps-body,#ps-dialog .ps-head,#ps-dialog .ps-foot{padding:14px}#ps-dialog input,#ps-dialog select{font-size:16px;height:44px}#ps-dialog .ps-foot{flex-wrap:wrap;justify-content:flex-end}#ps-dialog #ps-status:not(:empty){flex-basis:100%}}
+#ps-dialog .ps-template-bar{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+#ps-dialog .ps-template-bar label{flex:1 1 150px}
+#ps-dialog .ps-template-bar button{height:38px;padding:0 13px}
+#ps-dialog #ps-save{background:#20599d}
+#ps-dialog #ps-delete{background:transparent;border:1px solid #74454a;color:#ffb7b5}
+#ps-dialog #ps-templates{display:grid;gap:13px}
+#ps-dialog .ps-panel{padding:14px;border-radius:12px;background:#172332;border:1px solid #324960;display:grid;gap:10px}
+#ps-dialog #ps-profile dl{display:grid;grid-template-columns:max-content 1fr;gap:7px 15px;margin:0;font-size:13px}
+#ps-dialog #ps-profile dt{color:#aac3dc}
+#ps-dialog #ps-profile dd{margin:0;white-space:pre-line}
+#ps-dialog summary{cursor:pointer;font-weight:600;color:#9fc6fe}
+#ps-dialog details[open]>summary{margin-bottom:12px}
+#ps-dialog #ps-advanced summary{padding:10px 14px;background:#1c2b3f;border-radius:9px}
+#ps-dialog #ps-headline{color:#bedcff;font-weight:600}
+#ps-dialog [id^="ps-"] button:hover:enabled{filter:brightness(1.2)}
+#ps-dialog #ps-advanced fieldset{align-content:start}
+@media(max-width:560px){#ps-dialog .ps-template-bar label{flex-basis:100%}#ps-dialog .ps-template-bar button{height:42px;flex:1}}
+@media(max-width:400px){#ps-dialog #ps-templates fieldset{grid-template-columns:1fr}}
+</style>
+<dialog id="ps-dialog" aria-labelledby="ps-title">
+  <form id="ps-form" autocomplete="off">
+    <div class="ps-row ps-head"><div><h2 id="ps-title">新建云手机</h2><small id="ps-board"></small><strong id="ps-locked" hidden></strong></div><button id="ps-close" type="button" aria-label="关闭">×</button></div>
+    <div class="ps-body" id="ps-body" hidden>
+      <div class="ps-grid" id="ps-targets">
+        <label id="ps-slot-wrap">空闲槽位<select id="ps-slot"></select></label>
+        <label id="ps-mode-label">重置方式<select id="ps-mode"><option value="simple">简单清理 · 保留设备人格</option><option value="deep">深度清理 · 重新创建容器</option></select></label>
+        <label id="ps-label-wrap">云手机名称<input id="ps-label" maxlength="40" placeholder="可选，例如客服 01"></label>
+      </div>
+      <div id="ps-profile" class="ps-panel" hidden>
+        <small id="ps-summary"></small>
+        <details id="ps-record"><summary>当前设备档案与一致性</summary>
+          <dl>
+            <dt>运行实测</dt><dd id="ps-runtime"></dd>
+            <dt>创建记录</dt><dd id="ps-created"></dd>
+            <dt>Wi-Fi</dt><dd id="ps-wifi"></dd>
+            <dt>移动通信</dt><dd id="ps-radio"></dd>
+            <dt>应用状态</dt><dd id="ps-apps-summary"></dd>
+            <dt>一致性检查</dt><dd id="ps-check"></dd>
+          </dl>
+        </details>
+      </div>
+      <div id="ps-note" role="status"></div>
+      <div id="ps-templates">
+        <div class="ps-panel">
+          <div class="ps-template-bar">
+            <label>配置模板<select id="ps-template"></select></label>
+            <button id="ps-load" type="button">重新载入</button>
+            <button id="ps-delete" type="button" hidden>删除模板</button>
+            <label>新模板名称<input id="ps-template-title" placeholder="输入新名称，保留原模板"></label>
+            <button id="ps-save" type="button">另存为模板</button>
+          </div>
+          <small id="ps-headline"></small><small id="ps-baseline"></small>
+        </div>
+        <div class="ps-grid">
+          <fieldset><legend>01　设备人格</legend><label>设备机型<select id="ps-model"></select></label>
+<label>档案城市<select id="ps-persona"></select></label>
+<label>虚拟运营商<select id="ps-carrier"></select></label>
+<label>预装应用<select id="ps-apps"></select></label></fieldset>
+          <fieldset><legend>02　屏幕规格</legend><label>逻辑分辨率<select id="ps-resolution"></select></label>
+<label>显示密度<select id="ps-density"></select></label>
+<label>显示刷新率<select id="ps-display"></select></label>
+<label>屏幕方向<select id="ps-rotation"></select></label></fieldset>
+          <fieldset><legend>03　显示与电源</legend><label>字体大小<select id="ps-font"></select></label>
+<label>亮度<select id="ps-brightness"></select></label>
+<label>自动息屏<select id="ps-timeout"></select></label>
+<label>动画时长<select id="ps-animation"></select></label></fieldset>
+          <fieldset><legend>04　网络与系统</legend><label>私人 DNS<select id="ps-dns"></select></label>
+<label>时间格式<select id="ps-clock"></select></label><small id="ps-fixed"></small><small>城市与运营商用于虚拟人格档案，不改变出口 IP 或 GPS。</small></fieldset>
+        </div>
+        <details id="ps-advanced">
+          <summary>高级配置 · 网络、定位、应用与隐私</summary>
+          <div class="ps-grid">
+            <fieldset><legend>05　Wi-Fi 与定位</legend>
+              <label>Wi-Fi 频段<select id="ps-wifi_band"></select></label>
+              <label>信号档位<select id="ps-wifi_signal"></select></label>
+              <label>定位方式<select id="ps-location"></select></label>
+              <label>Android 定位开关<select id="ps-location_access"></select></label>
+            </fieldset>
+            <fieldset><legend>06　应用与隐私</legend>
+              <label>微信安装权限<select id="ps-permissions"></select></label>
+              <label>首次启动<select id="ps-launch"></select></label>
+              <label>微信版本策略<select id="ps-app_version"></select></label>
+              <label>深色模式<select id="ps-theme"></select></label>
+              <label>自动时间<select id="ps-auto_time"></select></label>
+              <label>锁屏通知<select id="ps-lock_notifications"></select></label>
+            </fieldset>
+          </div>
+        </details>
+      </div>
+      <label id="ps-confirm-wrap"><span id="ps-hint"></span><input id="ps-confirm" spellcheck="false" autocapitalize="none" required></label>
+    </div>
+    <div class="ps-row ps-foot"><span id="ps-status" role="status" aria-live="polite"></span><button id="ps-cancel" type="button">取消</button><button type="submit" id="ps-submit" disabled>提交</button></div>
+  </form>
+</dialog>
+<script>
+(function(){
+  'use strict';
+  const byId=id=>document.getElementById(id);
+  const ui=key=>byId('ps-'+key);
+  const dialog=ui('dialog'), form=ui('form'), slot=ui('slot'), confirm=ui('confirm'), submit=ui('submit');
+  const keys=["model","display","network","region","apps","agent","image","persona","carrier","resolution","density","font","brightness","timeout","rotation","clock","animation","dns",
+              'wifi_band','wifi_signal','location','location_access','permissions','launch','app_version','theme','auto_time','lock_notifications'];
+  const fixed=['region','network','image','agent'];
+  const valueOf=k=>fixed.includes(k)?Object.keys(setup.choices[k])[0]:ui(k).value;
+  const complete=k=>fixed.includes(k)?Object.keys(setup.choices?.[k]||{}).length>0:ui(k).selectedIndex>=0;
+  let setup, target, managing=false, sending=false, sequence=0;
+  const postHeaders={'Content-Type':'application/json','X-G98-Reset':'confirm'};
+  const templates=ui('template'), title=ui('template-title');
+  const builtin=()=>setup.builtin||'k50模板-v1';
+  const hasTemplate=name=>Object.prototype.hasOwnProperty.call(setup.templates||{},name);
+  const profileValues=()=>Object.fromEntries(keys.map(k=>[k,valueOf(k)]));
+  function loadTemplate(){
+    const name=templates.value, profile=hasTemplate(name)?setup.templates[name]:{};
+    const invalid=[];
+    for(const key of keys){
+      if(fixed.includes(key)) continue;
+      const field=ui(key);
+      field.selectedIndex=field.options.length?0:-1;
+      if(profile[key]!=null){
+        field.value=profile[key];
+        if(field.selectedIndex<0){
+          invalid.push(key);
+          field.selectedIndex=field.options.length?0:-1;
+        }
+      }
+    }
+    ui('delete').hidden=ui('delete').disabled=!hasTemplate(name)||name===builtin();
+    ui('save').disabled=!keys.every(complete);
+    ui('headline').textContent=managing?'仅编辑模板，不会更改运行中的设备。':'模板不包含设备名称、槽位或账号。';
+    title.value='';
+    confirm.value='';
+    ui('status').textContent=invalid.length?'部分旧选项已失效，已使用默认值，请检查配置。':'';
+    check();
+  }
+  function listTemplates(selected){
+    templates.replaceChildren();
+    const names=[builtin(), ...Object.keys(setup.templates||{}).filter(n=>n!==builtin())];
+    for(const name of names) templates.add(new Option(name===builtin()?name+' · 内置':name,name));
+    templates.value=names.includes(selected)?selected:builtin();
+    loadTemplate();
+  }
+  async function editTemplate(action){
+    if(sending || !setup || !dialog.open || mode()==='simple') return;
+    const save=action==='save', name=save?title.value.trim():templates.value;
+    const status=ui('status');
+    if(save){
+      if(!name || name===builtin() || hasTemplate(name)){
+        status.textContent='请输入尚未使用的新模板名称。'; return;
+      }
+      if(!keys.every(complete)){status.textContent='配置选项缺失，无法保存。';return;}
+    }else if(name===builtin() || !hasTemplate(name) || !window.confirm('确认删除模板「'+name+'」？此操作无法撤销，不会修改已创建的设备。')) return;
+    const payload={action,title:name};
+    if(save) payload.profile=profileValues();
+    sending=form.inert=true;
+    status.textContent=save?'正在保存模板…':'正在删除模板…';
+    try{
+      const res=await fetch('/api/phone-templates',{method:'POST',headers:postHeaders,body:JSON.stringify(payload)});
+      const result=await res.json();
+      if(!res.ok || !result.ok || !result.templates){status.textContent=result.error||'模板操作失败，请重试。';return;}
+      setup.templates=result.templates;
+      listTemplates(save?name:builtin());
+      status.textContent=save?'已另存为「'+name+'」':'模板已删除，已载入内置模板。';
+    }catch(err){status.textContent='操作结果未知，请重新打开模板列表核对。';}
+    finally{sending=form.inert=false; check();}
+  }
+  templates.onchange=ui('load').onclick=loadTemplate;
+  ui('save').onclick=()=>editTemplate('save');
+  ui('delete').onclick=()=>editTemplate('delete');
+  title.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!e.isComposing) editTemplate('save');}};
+  const chosen=()=>setup?.slots.find(s=>s.name===slot.value);
+  const mode=()=>target?ui('mode').value:'create';
+  function eligible(){
+    const s=chosen();
+    if(managing || !s || !s.name || sending || setup.blocked) return false;
+    if(target){
+      const now=window.phoneSelection();
+      if(s.status!=='occupied' || s.name!==target.name || !target.container_id ||
+         now?.name!==s.name || now.container_id!==target.container_id) return false;
+    }else if(s.status!=='empty') return false;
+    return mode()==='simple' || keys.every(complete);
+  }
+  function check(){submit.disabled=!eligible() || confirm.value!==slot.value;}
+  function render(){
+    const s=chosen(), simple=mode()==='simple', p=s?.persona || {};
+    confirm.value='';
+    ui('status').textContent='';
+    ui('templates').hidden=simple;
+    ui('label-wrap').hidden=managing||simple;
+    ui('profile').hidden=!target;
+    for(const key of ['runtime','created','wifi','radio','check','apps']){
+      ui(key==='apps'?'apps-summary':key).textContent=p[key]||'暂无数据';
+    }
+    ui('summary').textContent='当前档案（非系统实测） · '+[p.generation!=null?'第 '+p.generation+' 代':'',p.model,p.city,p.operator].filter(Boolean).join(' · ');
+    if(!target) ui('summary').hidden=true;
+    else ui('summary').hidden=false;
+    if(![p.model,p.city,p.operator].some(Boolean) && p.generation==null) ui('summary').textContent='该槽位暂无人格档案';
+    submit.textContent=target?(simple?'确认简单清理':'确认深度清理'):'创建并初始化';
+    submit.classList.toggle('ps-danger',!!target);
+    const notes=[];
+    if(setup.blocked) notes.push(setup.blocked);
+    if(!target && !setup.slots.some(v=>v.status==='empty')) notes.push('没有空闲槽位，可浏览模板，暂不能创建。');
+    if(s?.reason) notes.push(s.reason);
+    if(target && !simple) notes.push('深度清理将重建容器并换发新人格。');
+    if(target) notes.push('将清除本机所有用户文件、应用数据、微信登录信息及 Agent 本地凭据，无法撤销。服务端账号需另行解绑。');
+    if(!simple && keys.some(k=>!complete(k))) notes.push('模板选项不完整，请检查板端配置。');
+    if(!s || (target && s.status!=='occupied')) notes.push('目标实例不可用，请刷新后重试。');
+    ui('note').textContent=managing?'':notes.join(' ');
+    ui('note').hidden=managing||!notes.length;
+    confirm.disabled=!eligible();
+    ui('confirm-wrap').hidden=confirm.disabled;
+    ui('hint').textContent=confirm.disabled?'当前槽位不可提交':'输入槽位名 '+s.name+' 确认操作';
+    check();
+  }
+  async function openSetup(reset, onlyTemplates=false){
+    if(sending || dialog.open) return;
+    const id=++sequence;
+    setup=null;
+    managing=onlyTemplates;
+    ui('targets').hidden=submit.hidden=managing;
+    ui('cancel').textContent=managing?'关闭':'取消';
+    ui('record').open=false;
+    ui('advanced').open=managing;
+    target=reset?Object.assign({},window.phoneSelection()):null;
+    form.reset();
+    ui('body').hidden=submit.disabled=true;
+    ui('title').textContent=managing?'配置模板管理':reset?'重置云手机':'新建云手机';
+    ui('board').textContent='';
+    ui('slot-wrap').hidden=reset||managing;
+    ui('locked').hidden=!reset;
+    ui('locked').textContent=reset?'目标已锁定　'+target.name+' · CP-'+target.container_id:'';
+    ui('status').textContent='正在读取板子配置…';
+    dialog.showModal();
+    try{
+      if(reset && (!target.name || !target.container_id)) throw Error('请先选择一台可用的云手机。');
+      const res=await fetch('/api/phone-setup',{cache:'no-store'});
+      const data=await res.json();
+      if(!dialog.open || sequence!==id) return;
+      if(!res.ok || !Array.isArray(data.slots)) throw Error(data.error||'无法获取槽位信息');
+      setup=data;
+      const board=data.board;
+      ui('board').textContent=[typeof board==='string'?board:board?.name||board?.board_id||board?.id].filter(Boolean).join(' · ');
+      slot.replaceChildren();
+      for(const s of managing?[]:data.slots){
+        const opt=new Option(s.name+' · '+(s.status==='occupied'?(s.delivery==='ready'?'已就绪·待分配':'已占用（在用）'):({empty:'空闲',blocked:'不可用'}[s.status]||'未知')),s.name);
+        opt.disabled=reset?s.name!==target.name:s.status!=='empty';
+        slot.add(opt);
+      }
+      const first=reset?target.name:data.slots.find(s=>s.status==='empty')?.name;
+      slot.value=first||data.slots[0]?.name||'';
+      slot.disabled=reset || !first || managing;
+      ui('baseline').textContent=data.baseline||'';
+      ui('baseline').hidden=!data.baseline;
+      ui('mode-label').hidden=!reset;
+      const profile=reset?chosen()?.profile||{}:{};
+      ui('label').value=profile.label||'';
+      ui('fixed').textContent='固定配置 · '+fixed.map(k=>Object.values(data.choices?.[k]||{})[0]).join(' / ');
+      for(const k of keys){
+        if(fixed.includes(k)) continue;
+        const field=ui(k);
+        field.replaceChildren();
+        for(const [value,text] of Object.entries(data.choices?.[k]||{})) field.add(new Option(text,value));
+        field.selectedIndex=field.options.length?0:-1;
+
+      }
+      render();
+      listTemplates(builtin());
+      ui('body').hidden=false;
+      dialog.scrollTop=0;
+    }catch(e){if(sequence===id) ui('status').textContent=e.message||'加载失败，请重试';}
+  }
+  slot.onchange=ui('mode').onchange=render;
+  confirm.oninput=check;
+  ui('cancel').onclick=ui('close').onclick=()=>{if(!sending) dialog.close();};
+  dialog.oncancel=e=>{if(sending) e.preventDefault();};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(managing || sending || !dialog.open || !setup) return;
+    check();
+    if(submit.disabled){ui('status').textContent='请核对当前槽位和确认名称。';return;}
+    const profile={};
+    if(mode()!=='simple'){
+      profile.label=ui('label').value.trim();
+      for(const k of keys) profile[k]=valueOf(k);
+    }
+    const payload={mode:mode(),name:target?.name||slot.value,code:target?.container_id||'',confirm:confirm.value,profile};
+    sending=true;
+    form.inert=submit.disabled=true;
+    ui('status').textContent='正在提交…';
+    try{
+      const res=await fetch('/api/reset',{method:'POST',headers:postHeaders,body:JSON.stringify(payload)});
+      const result=await res.json();
+      if(!res.ok || result.error || result.ok===false){ui('status').textContent=result.error||'提交失败，请刷新后重试';return;}
+      dialog.close();
+    }catch(err){ui('status').textContent='提交结果未知，请刷新核对任务状态。';}
+    finally{sending=form.inert=false;confirm.value='';check();}
+    window.phoneRefresh();
+  };
+  byId('phone-templates')?.addEventListener('click',()=>openSetup(false,true));
+  byId('phone-create')?.addEventListener('click',()=>openSetup(false));
+  byId('factory-reset')?.addEventListener('click',()=>openSetup(true));
+})();
+</script>

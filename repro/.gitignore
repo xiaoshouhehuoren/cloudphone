@@ -1,0 +1,4 @@
+.source/
+SHA256SUMS
+__pycache__/
+*.pyc

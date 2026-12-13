@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "release": {
+    "repository": "OWNER/g98-repro",
+    "tag": "REPLACE_RELEASE_TAG"
+  },
+  "board": {
+    "model": "G98",
+    "soc": "RK3588",
+    "architecture": "arm64",
+    "os": "Armbian/Debian"
+  },
+  "source": {
+    "revision": "f8ef8b6",
+    "built_at_utc": "REPLACE_BUILD_TIMESTAMP"
+  },
+  "android": {
+    "image_ref": "g98/redroid-panthor-rt:13-fuxi-v14",
+    "image_id": "sha256:8c550caddf867f10d172d44656d9f3efacbc6a1635182e18648088896f1b3d8f",
+    "instances": ["wx1", "wx2", "wx3", "wx4", "wx5"]
+  },
+  "apps": {
+    "packages": [
+      {
+        "archive_name": "wechat879.apk",
+        "package": "com.tencent.mm",
+        "version_name": "8.0.79",
+        "version_code": 3200,
+        "min_sdk": 24,
+        "target_sdk": 34
+      },
+      {
+        "archive_name": "workphone-agent.apk",
+        "package": "com.salespartner.workphone.agent",
+        "version_name": "1.15.13-rt-m5",
+        "version_code": 2000041,
+        "min_sdk": 33,
+        "target_sdk": 33
+      },
+      {
+        "archive_name": "workphone-probe.apk",
+        "package": "com.salespartner.workphone.wechatprobe",
+        "version_name": "1.11.17-rt-m5-probe",
+        "version_code": 2000038,
+        "min_sdk": 33,
+        "target_sdk": 33
+      }
+    ]
+  },
+  "assets": [
+    {
+      "role": "base-os",
+      "name": "g98-rk3588-armbian-arm64.img.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": false
+    },
+    {
+      "role": "android-image",
+      "name": "android-13-fuxi-v14-arm64.tar.gz",
+      "url": null,
+      "sha256": "349ac9602573137d0ca50eb0564a6489038994d062adf4d1fba81b511e927dd8",
+      "size": null,
+      "image_id": "sha256:8c550caddf867f10d172d44656d9f3efacbc6a1635182e18648088896f1b3d8f",
+      "required": true
+    },
+    {
+      "role": "android-runtime-template",
+      "name": "android-runtime-template.tar.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": true
+    },
+    {
+      "role": "kernel",
+      "name": "kernel.tar.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": true
+    },
+    {
+      "role": "runtime",
+      "name": "runtime.tar.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": true
+    },
+    {
+      "role": "apps",
+      "name": "apps.tar.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": true
+    },
+    {
+      "role": "provenance",
+      "name": "provenance.tar.gz",
+      "url": null,
+      "sha256": null,
+      "size": null,
+      "required": false
+    }
+  ]
+}
