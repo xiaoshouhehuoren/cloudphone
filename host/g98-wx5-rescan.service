@@ -1,0 +1,8 @@
+[Unit]
+Description=Request a Wi-Fi scan when wx5 lacks an IPv4 address
+After=g98-wx5-ap-recovery.service docker.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15
+ExecStart=/usr/bin/docker exec wx5 sh -c 'if [ "$(getprop sys.boot_completed)" = 1 ] && [ "$(settings get global wifi_on)" = 1 ] && [ -z "$(ip -o -4 addr show dev wlan0)" ]; then cmd wifi start-scan; fi'

@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore wx5 network access on its dedicated radio
+After=g98-wifi-ap.service
+PartOf=g98-wifi-ap.service
+Requisite=g98-wifi-ap.service
+
+[Service]
+Type=simple
+RuntimeDirectory=g98-wx5-ap
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/sbin/g98-wx5-ap-recovery
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=g98-wifi-ap.service
