@@ -1604,6 +1604,12 @@ body::after{
 .vactions{display:flex;align-items:center;gap:2px;flex-wrap:nowrap;justify-content:flex-end;padding-top:2px;flex:none}
 .vactions .toolbtn{height:29px;padding:0 8px;font-size:10.5px;color:var(--dim)}
 .vactions .toolbtn:hover{color:var(--txt)}
+.viewerbar .vactions{flex-wrap:wrap;flex-shrink:1}
+.vactions #factory-reset{color:#ef6565}
+.vactions #factory-reset[hidden]{display:none}
+.vactions button:disabled{opacity:.5;cursor:wait}
+
+#reset-status{padding:8px 16px;font-size:12px;color:var(--txt);overflow-wrap:anywhere}
 .scr{flex:1 1 0;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;padding:14px;position:relative;background:
   radial-gradient(circle at 50% 45%,rgba(122,167,255,.055),transparent 55%),
   linear-gradient(rgba(255,255,255,.018) 1px,transparent 1px),
@@ -1761,7 +1767,7 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
 </header>
 <main class="shell">
   <aside class="rail">
-    <div class="railtop"><div><div class="eyebrow">Fleet</div><h1>设备</h1></div></div>
+    <div class="railtop"><div><div class="eyebrow">Fleet</div><h1>设备</h1></div><div style="display:flex;gap:5px"><button class="toolbtn" id="phone-templates">模板</button><button class="toolbtn" id="phone-create">＋ 新建</button></div></div>
     <div class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="search" id="q" placeholder="搜索实例 / wx1 / l14"></div>
     <div class="groups">
       <div class="ghead"><span>运行中</span><span id="c-run">0</span></div>
@@ -1791,8 +1797,11 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
             <button class="toolbtn" data-act="restart">重启</button>
             <button class="toolbtn" data-act="stop">停止</button>
             <button class="toolbtn" data-act="start">启动</button>
+            <button class="toolbtn" id="factory-reset" hidden>一键重置</button>
           </div>
         </div>
+        <div id="reset-status" role="status" hidden></div>
+
         <div class="scr"><div class="scrinner" id="scrinner"><img id="screen" alt="screen" style="width:100%;height:100%;object-fit:contain"><canvas id="h264canvas" class="hide"></canvas><video id="rtcvideo" class="hide" muted playsinline autoplay></video><video id="h264video" class="hide" muted playsinline autoplay></video><div id="scrswitch" class="scrswitch hide"><div class="swsp"></div><b id="swtitle">正在切换</b><p id="swtext">画面就绪后自动解除，请稍候…</p></div></div></div>
         <div class="controlbar">
           <div class="hint"><span class="kbd">轻触</span> 点击屏幕 <span class="sep">·</span> <span class="kbd">滑动</span> 按住拖动</div>
@@ -2010,14 +2019,14 @@ function card(r){
   var badge = w.logged_in?'<span class="b ok">已登录</span>':(on?'<span class="b warn">未登录</span>':'<span class="b">离线</span>');
   var dev = a.device_id?a.device_id.slice(0,13)+'…':'无设备号';
   return '<div class="card'+sel+'" data-n="'+esc(r.name)+'">'+
-    '<div class="r1"><span class="dot '+(on?'on':'off')+'"></span><b>'+esc(r.name)+'</b>'+
+    '<div class="r1"><span class="dot '+(on?'on':'off')+'"></span><b>'+esc(r.label ? r.name+' · '+r.label : r.name)+'</b>'+
     '<span class="mini">'+(on?(pct(r.cpu)||'')+' · '+(pct(r.mem)||''):'stopped')+'</span></div>'+
     '<div class="r2">'+((SW.on&&SW.name===r.name)?'<span class="b warn">切换中…</span>':'')+badge+(w.version?'<span class="b">微信 '+esc(w.version)+'</span>':'')+'</div>'+
     '<div class="r3 mono">'+esc(dev)+(a.state?' · '+esc(a.state):'')+'</div></div>';
 }
 function renderList(){
   var q=S.filter.toLowerCase();
-  var rows=S.rows.filter(function(r){return !q||r.name.toLowerCase().indexOf(q)>=0});
+  var rows=S.rows.filter(function(r){return !q||(r.name+" "+(r.label||"")).toLowerCase().indexOf(q)>=0});
   var run=rows.filter(function(r){return r.state==='running'});
   var off=rows.filter(function(r){return r.state!=='running'});
   el('grp-run').innerHTML=run.map(card).join('')||'<div class="r3" style="padding:6px 2px">无</div>';
@@ -2041,6 +2050,7 @@ function renderHead(){
   var r=cur(); if(!r){el('work').className='hide';el('empty').className='empty';return}
   el('work').className=''; el('empty').className='empty hide';
   el('s-name').textContent=r.name;
+  showReset(r.name);
   var w=r.wechat||{}, a=r.agent||{};
   var badges=[];
   badges.push('<span class="b '+(r.state==='running'?'ok':'')+'">'+esc(r.state)+'</span>');
@@ -2056,7 +2066,8 @@ function renderMeta(){
   function kv(k,v){return '<div class="kv"><span>'+k+'</span><b>'+esc(v==null||v===''?'-':v)+'</b></div>'}
   var h='';
   h+='<div class="sect">设备</div>';
-  h+=kv('device_id', a.device_id);
+  h+=kv('云手机编号', r.container_id?'CP-'+r.container_id:'-');
+  h+=kv('Agent 设备 ID', a.device_id);
   h+=kv('credential', a.credential_id);
   h+=kv('api_base', a.api_base);
   h+=kv('agent', a.agent_version); h+=kv('probe', a.probe_version);
@@ -2539,6 +2550,16 @@ function snap(){
     return r.json();
   }).then(function(j){
     S.rows=j.rows||[]; S.board=j.board||{}; S.build=j.build||'';
+    var previous=(S.resets||{})[S.sel];
+    S.resets=j.resets||{};
+    var current=S.resets[S.sel];
+    if(current && current.state==='done' && previous && previous.state==='running'){
+      location.reload();
+      return;
+    }
+    Object.keys(S.resets).forEach(function(n){
+      if(!S.rows.some(function(r){return r.name===n})) S.rows.push({name:n,state:'未知'});
+    });
     renderList(); renderStats();
     if(!S.rows.length){
       if(!S.sel) loadingCard();
@@ -2679,6 +2700,27 @@ document.querySelectorAll('[data-act]').forEach(function(b){
     post('/api/action',{name:S.sel,action:a}).then(function(){setTimeout(snap,2500)});
   });
 });
+function showReset(name){
+  var job=(S.resets||{})[name], btn=el('factory-reset'), status=el('reset-status');
+  var busy=!!job && job.state==='running';
+  btn.hidden=!/^wx[1-5]$/.test(name);
+  btn.disabled=busy || !cur() || !cur().container_id;
+  el('camqrbtn').disabled=busy;
+  el('scrinner').style.visibility=busy?'hidden':'';
+  if(busy){
+    el('txt').value='';
+    el('qrimg').removeAttribute('src');
+    el('qrmodal').classList.add('hide');
+    el('livewrap').classList.add('hide');
+  }
+  btn.textContent=busy?'重置中…':'一键重置';
+  document.querySelectorAll('[data-act]').forEach(function(b){b.disabled=busy});
+  status.hidden=!job;
+  status.textContent=job?name+' · '+job.message:'';
+  status.style.color=job && job.state==='failed'?'#ef6565':'';
+}
+window.phoneSelection=cur;
+window.phoneRefresh=snap;
 el('wechat').addEventListener('click', function(){
   if(!S.sel) return toast('先选一台实例');
   post('/api/app',{name:S.sel}).then(function(){setTimeout(shot,1600)});
@@ -4412,6 +4454,12 @@ connect();inputWS();
 </script></body></html>"""
 
 
+import phone_setup
+from pathlib import Path
+PASSIVE_START = os.path.isfile('/run/g98-dashboard-passive')
+PAGE = PAGE.replace('</body>', Path(__file__).with_name('phone_setup.html').read_text(encoding='utf-8') + '</body>', 1)
+
+
 def sh(args, timeout=30):
     try:
         r = subprocess.run(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -6036,6 +6084,12 @@ def board_info():
 
 def _one(r):
     row = dict(r)
+    if r.get('name') in phone_setup.SLOTS:
+        try:
+            record = phone_setup.read_record(phone_setup.ROOT / r['name'] / 'persona.json')
+            row['label'] = phone_setup.validated(record.get('setup', {}))['label']
+        except (ValueError, OSError):
+            pass
     row["wechat"] = {}
     row["agent"] = {}
     if r.get("state") == "running":
@@ -6046,6 +6100,8 @@ def _one(r):
                     row[k] = info.get(k)
             row["wechat"] = wechat_state(r["name"]) or {}
             row["agent"] = agent_state(r["name"]) or {}
+            if r['name'] in phone_setup.SLOTS:
+                row['runtime_model'] = dexec(r['name'], ['getprop', 'ro.product.model'], timeout=3)[1].strip()
         except Exception:  # noqa: BLE001
             pass
     return row
@@ -6059,10 +6115,13 @@ def refresh_loop():
             with ThreadPoolExecutor(max_workers=8) as ex:
                 rows = list(ex.map(_one, base))
             rows.sort(key=lambda x: (x.get("state") != "running", x.get("name") or ""))
-            snap = {"ts": time.time(), "rows": rows, "board": board_info()}
+            snap = {"ts": t0, "rows": rows, "board": board_info()}
             with SNAP_LOCK:
                 SNAP.update(snap)
             running = [r for r in rows if r.get("state") == "running"]
+            if PASSIVE_START:
+                time.sleep(REFRESH_SEC)
+                continue
             cam_watchdog([r.get("name") for r in running])
             # 容器刚起来或刚重启（started_at 变了）就提前把 inputd 拉起来：
             # app_process 冷启动 8~10s，不预热的话用户点第一下必然走 input tap 兜底。
@@ -6451,7 +6510,13 @@ class Handler(BaseHTTPRequestHandler):
                 host = TLS_IP
             # 内网扫码已下线，所有扫码统一走外网一次性链接（OTA 网关 /r/<token> -> /p）
             facing = (qs.get("facing") or ["environment"])[0]
-            minted = ota_public_mint(name, node, facing)
+            lock = LIFECYCLE_LOCKS.get(name, threading.Lock())
+            if not lock.acquire(blocking=False):
+                return self._json({'error': '实例正在执行其他操作'}, 409)
+            try:
+                minted = ota_public_mint(name, node, facing)
+            finally:
+                lock.release()
             if minted.get("error"):
                 return self._json({"error": minted["error"]}, 502)
             png = cam_qr_png(minted["url"])
@@ -6490,9 +6555,38 @@ class Handler(BaseHTTPRequestHandler):
                                "error": st.error if st else "未启动"})
         if p in ("/", "/index.html"):
             return self._send(200, PAGE)
+        if p == '/api/phone-setup':
+            try:
+                names = reset_command(['docker', 'ps', '-a', '--format', '{{.Names}}']).splitlines()
+                setup = phone_setup.inventory(names)
+                with SNAP_LOCK:
+                    current = {r['name']: r for r in SNAP['rows']}
+                for slot in setup['slots']:
+                    row = current.get(slot['name'], {})
+                    info = slot['persona']
+                    if not info or row.get('state') != 'running':
+                        continue
+                    info['apps'] = '微信 %s · Agent %s' % (row.get('wechat', {}).get('version') or '未知',
+                                                           row.get('agent', {}).get('agent_version') or '未知')
+                    info['runtime'] = row.get('runtime_model') or '未读到系统机型'
+                    info['check'] = slot['reason'] or '登记表一致'
+                    if row.get('runtime_model') and info.get('model') != row['runtime_model']:
+                        info['check'] += ' · 档案机型与实际机型不同'
+                setup['blocked'] = setup_blocker()
+                return self._json(setup)
+            except Exception:
+                return self._json({'error': '无法确认槽位或登记表，请检查板端'}, 503)
         if p == "/api/snapshot":
+            with RESET_LOCK:
+                resets = RESET_STATUS.copy()
             with SNAP_LOCK:
-                data = json.dumps(dict(SNAP, build=BUILD), ensure_ascii=False)
+                snapshot = dict(SNAP, build=BUILD, resets=resets)
+                snapshot['rows'] = [dict(r) for r in SNAP['rows']]
+            for row in snapshot['rows']:
+                job = resets.get(row['name'])
+                if job and (job['state'] == 'running' or snapshot['ts'] <= job['ts']):
+                    row.update(wechat={}, agent={}, container_id=job.get('code'))
+            data = json.dumps(snapshot, ensure_ascii=False)
             return self._send(200, data, "application/json; charset=utf-8")
         if p.startswith("/screen/"):
             name = p[len("/screen/"):].strip("/")
@@ -7488,9 +7582,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, LOGIN)
         if not self._authed():
             return self._json({"error": "unauthorized"}, 401)
+        if p == '/api/phone-templates':
+            if self.headers.get('X-G98-Reset') != 'confirm' or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
+                return self._json({'error': '请在管理台内操作模板'}, 403)
+            try:
+                return self._json(phone_setup.change_template(body))
+            except ValueError as exc:
+                return self._json({'error': str(exc)}, 400)
+            except OSError:
+                return self._json({'error': '模板保存失败，请检查板端存储'}, 503)
         name = str(body.get("name") or "")
         if not NAME_RE.match(name):
             return self._json({"error": "bad name"}, 400)
+        if p == "/api/reset":
+            if self.headers.get('X-G98-Reset') != 'confirm' or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
+                return self._json({'error': '仅允许从本机管理页面确认重置'}, 403)
+            blocked = setup_blocker()
+            if blocked:
+                return self._json({'error': blocked}, 503)
+            return self._json(*start_reset(name, body.get('confirm'), body.get('mode'), body.get('code'), body.get('profile')))
         if p == "/api/input/warm":
             ok = input_ready(name) or (input_daemon(name) is not None)
             return self._json({"ok": ok, "ready": input_ready(name)})
@@ -7742,9 +7852,530 @@ class Handler(BaseHTTPRequestHandler):
             action = str(body.get("action") or "")
             if action not in ("start", "stop", "restart"):
                 return self._json({"error": "bad action"}, 400)
-            rc, out, err = sh(["docker", action, name], timeout=90)
+            lock = LIFECYCLE_LOCKS.get(name, threading.Lock())
+            if not lock.acquire(blocking=False):
+                return self._json({'error': '实例正在执行其他操作'}, 409)
+            try:
+                rc, out, err = sh(["docker", action, name], timeout=90)
+            finally:
+                lock.release()
             return self._json({"ok": rc == 0, "error": (out + err).strip()[:200] or None})
         return self._json({"error": "not found"}, 404)
+
+
+# Only the five local, locked-image phones support a factory reset.
+RESET_LOCK = threading.Lock()
+RESET_STATUS = {}
+LIFECYCLE_LOCKS = {"wx%d" % n: threading.Lock() for n in range(1, 6)}
+
+
+def reset_command(args, timeout=30):
+    rc, out, err = sh(args, timeout=timeout)
+    if rc:
+        _alog("reset command failed %s: %s" % (args[0], (err or out)[-250:]))
+        raise RuntimeError("命令执行失败，请检查板端日志")
+    return out.strip()
+
+
+def reset_target(name, root):
+    if name not in LIFECYCLE_LOCKS:
+        raise ValueError("只支持 wx1 至 wx5")
+    info = json.loads(reset_command(["docker", "container", "inspect", name]))[0]
+    data = root / name
+    mounts = {m['Destination']: m for m in info['Mounts']}
+    if (info['Name'] != '/' + name or 'redroid' not in info['Config']['Image']
+            or info['State']['Status'] not in ('running', 'exited')
+            or data.resolve(strict=True) != data or data.is_mount()
+            or set(mounts) - {'/data', '/root.img', '/data/local/tmp/.cam_ts'}
+            or mounts.get('/data', {}).get('Type') != 'bind'
+            or mounts['/data']['Source'] != str(data)
+            or mounts.get('/root.img', {}).get('Source') != '/srv/rootfs/%s/rootfs.ext4' % name
+            or not (root / (name + '.image_locked')).is_file()):
+        raise ValueError("实例状态、系统镜像或数据挂载不符合预期，已拒绝重置")
+    # A nested host mount would make recursive cleanup cross a volume boundary.
+    with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as mounts_file:
+        for line in mounts_file:
+            path = line.split()[4]
+            for base in (str(data), '/srv/redroid/' + name):
+                if path == base or path.startswith(base + '/'):
+                    raise ValueError('数据目录中存在额外挂载，已拒绝重置')
+    return info['Id'], info['State']['Running']
+
+
+def exchange_data(first, second):
+    # Atomic on Linux. Never leave the canonical /data path missing.
+    import ctypes
+    swap = ctypes.CDLL(None, use_errno=True).renameat2
+    if swap(-100, os.fsencode(first), -100, os.fsencode(second), 2):  # RENAME_EXCHANGE
+        raise OSError(ctypes.get_errno(), 'renameat2')
+
+
+def rename_new(source, target):
+    import ctypes
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
+        raise OSError(ctypes.get_errno(), '槽位已变化，禁止覆盖')
+
+
+def virtual_imei(path):
+    if not path.exists():
+        return None
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise ValueError('虚拟通信配置路径异常')
+    values = re.findall(r'^imei=([0-9]{15})$', path.read_text(), re.M)
+    if len(values) != 1:
+        raise ValueError('无法核实虚拟 IMEI')
+    return values[0]
+
+
+def stage_phone_identity(root, name, stage):
+    import secrets
+    import shutil
+    # Use the same provisioner as a new phone. Only its staging root is writable
+    # by this invocation. Do not forward its output (contains subscriber data).
+    radio = 'vendor/radio/modem.prop'
+    used = {virtual_imei(root / slot / radio) for slot in LIFECYCLE_LOCKS}
+    # The staged persona owns both radio files.
+    imei = virtual_imei(stage / name / radio)
+    if not imei or imei in used:
+        raise ValueError('新虚拟通信配置缺失或重复')
+    conf = root / 'wx-identities.conf'
+    if conf.resolve(strict=True) != conf or not conf.is_file():
+        raise ValueError('实例配置路径异常')
+    original = conf.read_bytes()
+    lines = original.splitlines(keepends=True)
+    rows = [i for i, line in enumerate(lines) if line.split()[:1] == [name.encode()]]
+    if len(rows) != 1 or len(lines[rows[0]].split()) < 5:
+        raise ValueError('实例配置缺失或重复')
+    serial = 'CP' + secrets.token_hex(7).upper()
+    if serial.encode() in original:
+        raise ValueError('虚拟序列号重复')
+    i = rows[0]
+    field = list(re.finditer(rb'\S+', lines[i]))[1]
+    lines[i] = lines[i][:field.start()] + serial.encode() + lines[i][field.end():]
+    staged = stage / conf.name
+    staged.write_bytes(b''.join(lines))
+    shutil.copystat(conf, staged)
+    os.chown(staged, conf.stat().st_uid, conf.stat().st_gid)
+    return serial, imei, original
+
+
+def verify_phone_identity(name, data, serial, imei):
+    reported = reset_command(['docker', 'exec', name, 'getprop', 'ro.serialno'])
+    if reported != serial or virtual_imei(data / 'vendor/radio/modem.prop') != imei:
+        raise RuntimeError('新机序列号或虚拟通信配置验收失败')
+
+
+def prepare_clean_data(data, clean, deep=False):
+    import shutil
+    # Keep only boot assets and board-owned slot configuration. No app data.
+    images = data / 'local/apeximg'
+    if images.resolve(strict=True) != images:
+        raise ValueError('系统镜像目录异常')
+    files = ['pivot-init', 'local/apeximg/images.list']
+    files.extend('local/apeximg/' + p.name for p in images.glob('com.android.*.img'))
+    if len(files) != 15 or not os.access(data / 'pivot-init', os.X_OK):
+        raise ValueError('缺少启动程序或 13 个 APEX 镜像')
+    # No employee preferences, accounts, caches, media or extra metadata.
+    # Slot network and radio configuration is managed by the board.
+    for rel in (() if deep else ('local/tmp/g98-wifi.prop', 'vendor/radio/modem.prop')):
+        if (data / rel).exists():
+            files.append(rel)
+    for rel in files:
+        src, dst = data / rel, clean / rel
+        if src.resolve(strict=True) != src or not src.is_file() or not src.stat().st_size:
+            raise ValueError('启动文件异常 ' + rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        os.chown(dst, src.stat().st_uid, src.stat().st_gid)
+    shutil.copystat(data, clean)
+    os.chown(clean, data.stat().st_uid, data.stat().st_gid)
+
+
+WECHAT_PKG = 'com.tencent.mm'
+AGENT_PKG = 'com.salespartner.workphone.agent'
+PROBE_SUFFIX = '.wechatprobe'
+DATA_ROOT = Path('/srv/vmdata')
+
+
+def data_path(name, inside):
+    # 容器内 /data/... 对应宿主 DATA_ROOT/<实例>/...
+    if not inside.startswith('/data/'):
+        raise RuntimeError('应用安装路径异常 ' + inside)
+    return DATA_ROOT / name / inside[len('/data/'):]
+
+
+def apk_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def installed_apk(name, pkg):
+    # 已安装包的 base.apk 容器路径；未安装即抛错，避免把空结果当成功。
+    rc, paths, _ = dexec(name, ['pm', 'path', pkg])
+    if rc or not paths.startswith('package:'):
+        raise RuntimeError('应用未就绪 ' + pkg)
+    return paths.splitlines()[0].strip()[len('package:'):]
+
+
+def install_reset_apk(name, apk, grant=True):
+    # 清空 /data 后应用包一并消失，必须按板端安装包重装，装完立即删除临时副本。
+    tmp = '/data/local/tmp/g98-reset.apk'
+    reset_command(['docker', 'cp', str(apk), name + ':' + tmp], timeout=90)
+    try:
+        flags = ['-g'] if grant else []
+        reset_command(['docker', 'exec', name, 'pm', 'install'] + flags + [tmp], timeout=180)
+    finally:
+        dexec(name, ['rm', '-f', tmp])
+
+
+def verify_installed_apk(name, pkg, apk, inside=None):
+    # 按内容核对：容器内 base.apk 必须与板端安装包逐字节一致，防止装错版本。
+    inside = inside or installed_apk(name, pkg)
+    try:
+        host = data_path(name, inside)
+    except RuntimeError:
+        raise RuntimeError('应用安装路径异常 ' + pkg) from None
+    if not host.is_file() or not host.stat().st_size:
+        raise RuntimeError('无法核对已安装应用 ' + pkg)
+    if apk_sha256(host) != apk_sha256(apk):
+        raise RuntimeError('已安装应用与安装包不一致 ' + pkg)
+    return inside
+
+
+def probe_package(name):
+    # 探针包名带随机段，只能从设备上解析，不能在源码里写死。
+    rc, out, _ = dexec(name, ['pm', 'list', 'packages'], timeout=30)
+    names = [line.strip()[len('package:'):] for line in out.splitlines()
+             if line.strip().startswith('package:')]
+    found = [pkg for pkg in names if pkg.endswith(PROBE_SUFFIX)]
+    if rc or len(found) != 1:
+        raise RuntimeError('无法确定探针包名')
+    return found[0]
+
+
+def stage_probe_copy(name, inside, apk):
+    # 镜像内 hook 在包可见性受限时回退读这个副本，缺了等于没有探针。
+    reset_command(['docker', 'exec', name, 'sh', '-c',
+                   'mkdir -p /data/local/g98 && cp "$1" /data/local/g98/probe.apk'
+                   ' && chmod 0644 /data/local/g98/probe.apk', 'sh', inside], timeout=60)
+    staged = DATA_ROOT / name / 'local/g98/probe.apk'
+    if not staged.is_file() or apk_sha256(staged) != apk_sha256(apk):
+        raise RuntimeError('探针副本校验失败')
+    return staged
+
+
+def initialize_reset_phone(name, apk, values=None, probe_apk=None):
+    from cloudphone_api import restore_net_for, adopt_camera_for
+    values = phone_setup.validated(values or {})
+    reset_command(['env', 'G98_DEVICE_PROFILE=' + values['model'], 'G98_DISPLAY_FPS=' + values['display'][:-2],
+                   'bash', '/srv/redroid/wx-start.sh', name[2:]], timeout=650)
+    cmd = ['docker', 'exec', name]
+    if reset_command(cmd + ['getprop', 'sys.boot_completed']) != '1':
+        raise RuntimeError('Android 未完成启动')
+    if not restore_net_for(name).get('ok'):
+        raise RuntimeError('网络恢复失败')
+    if not adopt_camera_for(name).get('ok'):
+        raise RuntimeError('相机恢复失败')
+    grant = values['permissions'] == 'grant'
+    work = values['apps'] == 'work'
+    # 清空 /data 后三包都要重装：微信（仅 work）、Agent、微信通道探针。
+    if work and not dexec(name, ['pm', 'path', WECHAT_PKG])[1].startswith('package:'):
+        install_reset_apk(name, apk, grant)
+        verify_installed_apk(name, WECHAT_PKG, apk)
+    agent_apk = DATA_ROOT / 'apk/g98-agent.apk'
+    if (agent_apk.is_file() and agent_apk.stat().st_size
+            and not dexec(name, ['pm', 'path', AGENT_PKG])[1].startswith('package:')):
+        install_reset_apk(name, agent_apk, grant)
+        verify_installed_apk(name, AGENT_PKG, agent_apk)
+    if work and probe_apk is not None:
+        if PROBE_SUFFIX not in dexec(name, ['pm', 'list', 'packages'])[1]:
+            install_reset_apk(name, probe_apk, grant)
+        pkg = probe_package(name)
+        # 探针副本每次重置都重铺：rootfs 重建后 /data/local/g98 是空的。
+        stage_probe_copy(name, verify_installed_apk(name, pkg, probe_apk), probe_apk)
+    for pkg in ((WECHAT_PKG,) if work else ()) + (AGENT_PKG,):
+        installed_apk(name, pkg)
+    reset_command(cmd + ['input', 'keyevent', '224'])
+
+
+def setup_blocker():
+    # GET is non-mutating. Only the device-specific revocation API rejects
+    # a missing device with this exact response. Older gateways return 404.
+    if not OTA_PUBLIC:
+        return ''
+    req = urllib.request.Request(OTA_PUBLIC + '/api/remote/revoke-device',
+                                 headers={'X-G98-Token': api_token()})
+    try:
+        with urllib.request.urlopen(req, timeout=3):
+            pass
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400 and b'invalid device' in exc.read(1024):
+            return ''
+    except OSError:
+        pass
+    return '远控网关暂不能确认撤销旧授权，仅允许查看配置。'
+
+
+def revoke_reset_access(name, creating=False):
+    # The gateway owns both unused QR tokens and already connected clients.
+    if OTA_PUBLIC:
+        request = urllib.request.Request(OTA_PUBLIC + '/api/remote/revoke-device',
+            data=json.dumps({'device': name}).encode(),
+            headers={'X-G98-Token': api_token(), 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                result = json.load(response)
+            if result.get('ok') is not True or result.get('device') != name:
+                raise ValueError('gateway did not confirm revocation')
+        except Exception as exc:
+            raise RuntimeError('无法确认旧扫码授权已撤销，请检查远控网关版本与连接') from exc
+    if creating:
+        return
+    rtc_stop(name)
+    drop_stream(name)
+    drop_daemon(name)
+    with FMP4_LOCK:
+        stream = FMP4_SESSIONS.pop(name, None)
+    if stream:
+        stream.stop()
+    for node in cam_nodes_for(name):
+        CAM_SRC_SAVED.pop(node, None)
+    cam_do_stop(name, restore=False)
+    with CAM_STATE_LOCK:
+        CAM_STATE.pop(name, None)
+    with _GEO_LOCK:
+        _GEO_PERSONA.pop(name, None)
+
+
+def verify_clean_phone(name, wechat_required=True, probe_required=False):
+    # Check actual files too: a failed status query must not count as signed out.
+    for pkg in ('com.salespartner.workphone.agent', 'com.tencent.mm'):
+        if pkg == 'com.tencent.mm' and not wechat_required and not dexec(name, ['pm', 'path', pkg])[1].startswith('package:'):
+            continue
+        if reset_command(['docker', 'exec', name, 'pm', 'clear', '--user', '0', pkg]) != 'Success':
+            raise RuntimeError('无法确认应用数据已清理 ' + pkg)
+    for file in ('com.tencent.mm/shared_prefs/auth_info_key_prefs.xml',
+                 'com.salespartner.workphone.agent/shared_prefs/workphone_device_identity.xml',
+                 'com.salespartner.workphone.agent/shared_prefs/workphone_native_v4_enrollment.xml'):
+        reset_command(['docker', 'exec', name, 'sh', '-c', 'test ! -e "$1"', 'sh', '/data/data/' + file])
+    if probe_required:
+        # 探针副本必须与已安装探针同内容，否则微信进程注入会静默失效。
+        pkg = probe_package(name)
+        inside = installed_apk(name, pkg)
+        staged = DATA_ROOT / name / 'local/g98/probe.apk'
+        host = data_path(name, inside)
+        if not staged.is_file() or not host.is_file() or apk_sha256(staged) != apk_sha256(host):
+            raise RuntimeError('探针副本缺失或与已安装探针不一致')
+    agent, wechat = agent_state(name), wechat_state(name)
+    if (not agent.get('agent_version') or (wechat_required and not wechat.get('version'))
+            or any(agent.get(k) for k in ('device_id', 'credential_id', 'enrolled', 'api_base'))
+            or wechat.get('logged_in') or wechat.get('auth_key_present')):
+        raise RuntimeError('微信或 Agent 未通过未绑定状态检查')
+
+
+def factory_reset(name, progress, mode, expected, values):
+    import fcntl
+    from pathlib import Path
+    root = Path('/srv/vmdata')
+    with open('/run/g98-reset-' + name + '.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('实例有其他操作在执行，请稍后再试')
+        if mode == 'create':
+            require_empty(root, name)
+            cid, running = '', False
+        else:
+            cid, running = reset_target(name, root)
+        if cid[:12] != expected:
+            raise ValueError('云手机编号已变更，请刷新后重新选择')
+        apk = root / 'apk/wechat879.apk'
+        agent_apk = root / 'apk/g98-agent.apk'
+        probe_apk = root / 'apk/g98-probe.apk'
+        # 预检必须带上 Agent 与探针包：清空 /data 之后才发现缺包就来不及了。
+        if not (root.samefile('/srv/redroid') and (root / 'wx-start.sh').is_file()
+                and Path('/root/g98-netup.sh').is_file() and apk.is_file() and apk.stat().st_size
+                and agent_apk.is_file() and agent_apk.stat().st_size
+                and probe_apk.is_file() and probe_apk.stat().st_size):
+            raise ValueError('缺少启动脚本、网络脚本或安装包 wechat879.apk / g98-agent.apk / g98-probe.apk')
+        if not Path('/srv/rootfs', name, 'rootfs.ext4').is_file():
+            raise ValueError('缺少系统镜像，未清理数据')
+        if mode != 'simple':
+            # Check the exact image used by the installed startup script before removing anything.
+            script = (root / 'wx-start.sh').read_text(encoding='utf-8')
+            default = re.search(r'^IMG=[$][{]G98_IMAGE:-([^}]+)[}]$', script, re.M)
+            image = os.environ.get('G98_IMAGE') or (default.group(1) if default else None)
+            if not image:
+                raise ValueError('无法确定重建使用的镜像，未清理数据')
+            reset_command(['docker', 'image', 'inspect', '--format', '{{.Id}}', image])
+        with open('/run/g98-persona.lock', 'a') as identities:
+            fcntl.flock(identities, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return reset_transaction(name, progress, root, cid, running, apk, mode, values)
+
+
+def require_empty(root, name):
+    names = reset_command(['docker', 'ps', '-a', '--format', '{{.Names}}']).splitlines()
+    if not phone_setup.vacant(root, name, names) or not (root / (name + '.image_locked')).is_file():
+        raise ValueError('槽位已占用、存在原数据或镜像未锁定')
+
+
+def android_id(name):
+    value = reset_command(['docker', 'exec', name, 'settings', 'get', 'secure', 'android_id'])
+    if not re.fullmatch('[0-9a-fA-F]{1,16}', value):
+        raise RuntimeError('无法验证 Android ID')
+    return value.lower()
+
+
+def reset_transaction(name, progress, root, cid, running, apk, mode, values=None):
+    import shutil
+    data, stage = root / name, root / ('.reset-' + name)
+    if stage.exists():
+        raise ValueError('上次重置未清理完成，请先检查板端暂存目录')
+    stage.mkdir(mode=0o700)
+    clean = stage / name
+    deep = mode != 'simple'
+    creating = mode == 'create'
+    values = phone_setup.validated(values or {})
+    try:
+        clean.mkdir()
+        prepare_clean_data(root / '.phone-seed' if creating else data, clean, deep)
+        profile = phone_setup.prepare(root, name, stage, deep, values)
+        if not deep:
+            values = phone_setup.validated(profile.get('setup', {}))
+        if deep:
+            progress('正在准备新虚拟手机的序列号和通信配置')
+            serial, imei, original = stage_phone_identity(root, name, stage)
+        progress('正在撤销扫码授权并断开旧会话')
+        if creating:
+            require_empty(root, name)
+        revoke_reset_access(name, creating=creating)
+        old_android = None
+        if mode == 'deep' and running:
+            old_android = android_id(name)
+        progress('正在停止实例')
+        if running:
+            reset_command(['docker', 'stop', '-t', '30', cid], timeout=50)
+        if creating:
+            require_empty(root, name)
+        elif reset_target(name, root) != (cid, False):
+            raise RuntimeError('目标容器已变化')
+        if deep:
+            conf = root / 'wx-identities.conf'
+            if conf.read_bytes() != original:
+                raise RuntimeError('实例配置已变化，请重新检查')
+            exchange_data(conf, stage / conf.name)
+        registry = root / 'persona-registry.json'
+        staged = stage / registry.name
+        existed = registry.exists()
+        try:
+            if existed:
+                exchange_data(registry, staged)
+            else:
+                os.link(staged, registry)
+            try:
+                if creating:
+                    rename_new(clean, data)
+                else:
+                    exchange_data(data, clean)
+            except Exception:
+                if existed:
+                    exchange_data(registry, staged)
+                else:
+                    registry.unlink()
+                raise
+        except Exception:
+            if deep:
+                exchange_data(conf, stage / conf.name)
+            raise
+    except Exception:
+        shutil.rmtree(stage)
+        raise
+    # Once exchanged, never reconnect the outgoing employee's data, even on
+    # failed initialization. A failed reset must not be handed off as ready.
+    progress('正在清除原员工数据')
+    try:
+        shutil.rmtree(stage)
+    except OSError as exc:
+        raise RuntimeError('旧数据未清理完毕，禁止交付，请人工检查') from exc
+    if mode == 'deep':
+        progress('正在重建容器')
+        reset_command(['docker', 'rm', cid], timeout=60)
+    elif not creating:
+        reset_command(['docker', 'start', cid], timeout=90)
+    progress('正在初始化 Android、网络和应用')
+    initialize_reset_phone(name, apk, values, root / 'apk/g98-probe.apk')
+    new_id, online = reset_target(name, root)
+    if not online or (new_id != cid) != deep:
+        raise RuntimeError('容器编号或运行状态不符合预期')
+    progress('正在核验微信、Agent、探针和登录凭据')
+    verify_clean_phone(name, values['apps'] == 'work', values['apps'] == 'work')
+    if (phone_setup.read_record(data / 'persona.json') != profile or
+            phone_setup.read_record(registry)['personas'][name] != phone_setup.read_record_entry(name, profile)):
+        raise RuntimeError('人格档案或登记表验收失败')
+    if deep:
+        verify_phone_identity(name, data, serial, imei)
+        for key, desired in [('ro.product.model', phone_setup.MODELS[values['model']]),
+                             ('persist.sys.timezone', 'Asia/Shanghai'), ('persist.sys.locale', 'zh-CN')]:
+            if reset_command(['docker', 'exec', name, 'getprop', key]) != desired:
+                raise RuntimeError('系统配置验收失败 ' + key)
+    if deep or profile.get('setup'):
+        progress('正在应用并回读显示、网络和系统设置')
+        phone_setup.apply_settings(name, values, reset_command)
+    if values['apps'] == 'work' and values['app_version'] == 'v879':
+        if (wechat_state(name) or {}).get('version') != '8.0.79':
+            raise RuntimeError('微信版本未通过 8.0.79 验收')
+    if deep and android_id(name) == old_android:
+        raise RuntimeError('系统仍返回原 Android ID，请检查系统初始化配置')
+    if values['location'] == 'city':
+        geo = profile['geo']
+        rc, _, point = set_gnss_location(name, geo['lat'], geo['lon'], 0, manual=True, source='template')
+        if rc or reset_command(['docker', 'exec', name, 'cat', '/data/local/tmp/g98_gnss.txt']) != point:
+            raise RuntimeError('测试定位配置验收失败')
+    if values['apps'] == 'work' and values['launch'] == 'wechat':
+        reset_command(['docker', 'exec', name, 'am', 'start', '-W', '-n', 'com.tencent.mm/.ui.LauncherUI'])
+    return new_id[:12]
+
+
+def start_reset(name, confirm, mode, expected, values=None):
+    try:
+        values = phone_setup.validated({} if values is None else values)
+    except ValueError as exc:
+        return {'error': str(exc)}, 400
+    lock = LIFECYCLE_LOCKS.get(name)
+    if (not lock or mode not in ('simple', 'deep', 'create') or confirm != name
+            or not isinstance(expected, str) or not re.fullmatch('' if mode == 'create' else '[0-9a-f]{12}', expected)):
+        return {'error': '请确认清理方式和实例名'}, 400
+    if not lock.acquire(blocking=False):
+        return {'error': '实例正在执行其他操作'}, 409
+    label = {'create': '新建', 'deep': '深度清理', 'simple': '简单清理'}[mode]
+
+    def report(message, state='running', code=None):
+        with RESET_LOCK:
+            RESET_STATUS[name] = {'state': state, 'message': label + ' · ' + message,
+                                  'code': code, 'ts': time.time()}
+        _alog('reset %s %s %s %s' % (name, mode, state, message))
+
+    def run():
+        try:
+            code = factory_reset(name, report, mode, expected, values)
+            report('初始化完成，请核对后台解绑后再分配，Agent 需重新注册。', 'done', code)
+        except Exception as exc:
+            report('未完成，请勿交付：' + str(exc)[:160], 'failed')
+        finally:
+            lock.release()
+
+    report('正在检查启动资源')
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        lock.release()
+        report('无法启动重置任务', 'failed')
+        raise
+    return {'ok': True}, 202
 
 
 def cleanup_orphans():
@@ -7801,8 +8432,9 @@ def _boot_prewarm_input():
 
 
 def main():
-    cleanup_orphans()
-    threading.Thread(target=_boot_prewarm_input, daemon=True).start()
+    if not PASSIVE_START:
+        cleanup_orphans()
+        threading.Thread(target=_boot_prewarm_input, daemon=True).start()
     threading.Thread(target=refresh_loop, daemon=True).start()
     threading.Thread(target=rtc_janitor, daemon=True).start()
     try:
