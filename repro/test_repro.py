@@ -960,6 +960,17 @@ class SyncTests(unittest.TestCase):
         files = sorted(path.relative_to(dest).as_posix() for path in dest.rglob("*") if path.is_file())
         self.assertEqual(files, [".gitignore", "README.md", "build/wx.sh", "later/new.py"])
 
+    def test_site_identity_table_and_ssh_helpers_are_never_copied(self) -> None:
+        put(self.source, "build/wx-identities.conf", "wx1 aa:bb cc dd ee\n")
+        put(self.source, "repro/_getscreen3.py", "password = 'not-a-real-one'\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=sync", "-c", "user.email=sync@example.invalid",
+                 "commit", "-q", "-m", "site files")
+        dest = self.base / "mirror"
+        self.assertEqual(self.sync.main(["--source", str(self.source), "--dest", str(dest)]), 0)
+        self.assertFalse((dest / "build/wx-identities.conf").exists())
+        self.assertFalse((dest / "repro/_getscreen3.py").exists())
+
     def test_destination_inside_source_is_refused(self) -> None:
         dest = self.source / "mirror"
         self.assertEqual(self.sync.main(["--source", str(self.source), "--dest", str(dest)]), 2)
