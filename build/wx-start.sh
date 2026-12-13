@@ -128,8 +128,9 @@ ensure_regional_settings() {
   fi
   CURRENT=$(docker exec "$C" getprop persist.sys.locale 2>/dev/null | tr -d '\r' || true)
   [ "$CURRENT" = "$WANT_LOCALE" ] || docker exec "$C" setprop persist.sys.locale "$WANT_LOCALE"
-  CURRENT=$(docker exec "$C" settings get global system_locales 2>/dev/null | tr -d '\r' || true)
-  [ "$CURRENT" = "$WANT_LOCALE" ] || docker exec "$C" settings put global system_locales "$WANT_LOCALE"
+  # LocaleManager 只认 system 命名空间的 system_locales；写到 global 一直是 null 不生效。
+  CURRENT=$(docker exec "$C" settings get system system_locales 2>/dev/null | tr -d '\r' || true)
+  [ "$CURRENT" = "$WANT_LOCALE" ] || docker exec "$C" settings put system system_locales "$WANT_LOCALE"
   # 国内 Captive Portal 204 探测地址（替换被墙的 connectivitycheck.gstatic.com，确保 NET_CAPABILITY_VALIDATED）
   local WANT_CP_HTTPS="https://connect.rom.miui.com/generate_204"
   local WANT_CP_HTTP="http://connect.rom.miui.com/generate_204"
@@ -862,12 +863,76 @@ attach_tcp_keepalive() {
   fi
 }
 
+ensure_locked_hal() {
+  # 锁定镜像把传感器 HAL 拆成两半：launcher 与 init rc 在只读系统分区里，
+  # dex 与 SENC 轨迹在 /data/local/hal。数据盘被清空后（新建/简单清理），
+  # 系统分区那半仍指向 /data/local/hal，init 启动 sensors-hal-mtk 时找不到类，
+  # isensors 服务缺席，system_server 同步等待 ISensors 卡死，
+  # sys.boot_completed 永远为空（实测 wx4）。必须在等开机之前把数据盘这半补回来。
+  local D SRC cand alt f
+  D=${G98_SERVE_ROOT:-/srv/vmdata}/$C
+  SRC=${G98_HAL_SRC:-/srv/redroid/hal}
+  if [ ! -s "$SRC/sensors-hal.dex" ] || [ ! -s "$SRC/sensors_trace.bin.gz" ]; then
+    SRC=
+    for cand in wx1 wx2 wx3 wx4 wx5; do
+      [ "$cand" = "$C" ] && continue
+      alt=${G98_SERVE_ROOT:-/srv/vmdata}/$cand/local/hal
+      if [ -s "$alt/sensors-hal.dex" ] && [ -s "$alt/sensors_trace.bin.gz" ]; then
+        SRC=$alt
+        break
+      fi
+    done
+  fi
+  [ -n "$SRC" ] || { echo "$C sensor hal source missing" >&2; exit 1; }
+  mkdir -p "$D/local/hal"
+  for f in sensors-hal.dex sensors_trace.bin.gz; do
+    cp -f "$SRC/$f" "$D/local/hal/$f"
+    chmod 644 "$D/local/hal/$f"
+  done
+  chown root:root "$D/local/hal" "$D/local/hal/sensors-hal.dex" "$D/local/hal/sensors_trace.bin.gz" 2>/dev/null || true
+  echo "$C sensor hal restored from $SRC" >> /var/log/g98-wx-start.log
+}
+
+ensure_boot_props() {
+  # /data/property/persistent_properties 是 Android 13 的持久属性存储（protobuf，
+  # 每条记录 0a <len> 包一层 0a <klen> KEY 12 <vlen> VALUE）。首次开机时 system_server
+  # 从这里取 persist.sys.locale 决定系统语言；等到 boot_completed 之后再 setprop，
+  # 只改了属性、改不动已经渲染的系统 UI——数据盘被清空后（新建 / 简单清理 / 深度重建）
+  # 必须再重启一次才变中文，那时用户已经看到英文首屏了。所以在容器启动前先把这两条写进
+  # 属性文件，让第一帧就是中文。已有 locale 的实例直接跳过，不覆盖运行期改过的设置。
+  local D SRC_F
+  D=${G98_SERVE_ROOT:-/srv/vmdata}/$C/property
+  SRC_F=$D/persistent_properties
+  if [ -s "$SRC_F" ] && grep -aq 'persist\.sys\.locale' "$SRC_F"; then
+    return 0
+  fi
+  mkdir -p "$D"
+  chmod 700 "$D" 2>/dev/null || true
+  printf '\x0a\x1b\x0a\x12persist.sys.locale\x12\x05zh-CN\x0a\x25\x0a\x14persist.sys.timezone\x12\x0dAsia/Shanghai' > "$SRC_F"
+  chmod 600 "$SRC_F" 2>/dev/null || true
+  chown root:root "$SRC_F" 2>/dev/null || true
+  echo "$C boot props seeded (locale=zh-CN tz=Asia/Shanghai)" >> /var/log/g98-wx-start.log
+}
+
+ensure_bt_disabled() {
+  # 容器里没有蓝牙控制器，bluetooth 栈启动时 alarm 子系统拿不到 timerfd，
+  # alarm.cc(170) Check failed 后 SIGABRT，system_server 立刻再拉起、再崩，
+  # 桌面反复弹「蓝牙屡次停止运行」。关 bluetooth_on 开关没用（崩溃发生在开关读取之前），
+  # 只能把蓝牙应用包整个禁用。办公机不用蓝牙，代价是有业务依赖 BLE 时要回退这里。
+  docker exec "$C" settings put global bluetooth_on 0 >/dev/null 2>&1 || true
+  docker exec "$C" pm disable-user --user 0 com.android.bluetooth >/dev/null 2>&1 || true
+}
+
 image_locked=${G98_IMAGE_LOCKED:-0}
 [ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
 if [ "$image_locked" = 1 ]; then
   systemctl is-active --quiet g98-selinux-policy.service || { echo 'policy service unavailable' >&2; exit 1; }
   [ "$(cat /sys/fs/selinux/enforce)" = 1 ] || { echo 'SELinux not enforcing' >&2; exit 1; }
 fi
+# Start must not happen before the data-side HAL exists, or init races and wedges the boot.
+[ "$image_locked" = 1 ] && ensure_locked_hal
+# 首次开机的系统语言/时区取自 /data/property，必须在容器起来之前写好。
+ensure_boot_props
 if docker inspect "$C" >/dev/null 2>&1; then
   if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
     docker start "$C" >/dev/null 2>&1 || { docker rm -f "$C" >/dev/null 2>&1 || true; create; }
@@ -903,6 +968,8 @@ else
   ensure_fake_battery
 fi
 ensure_regional_settings
+# 蓝牙栈在容器里必然 abort，启动完成后立刻压住，避免桌面反复弹崩溃提示。
+ensure_bt_disabled
 if [ "$image_locked" != "1" ]; then
   # 可写维护模式才执行系统分区痕迹收敛；锁定镜像只做只读启动。
   cp_file /root/harden-vendor.sh /data/local/hal/harden-vendor.sh >/dev/null 2>&1 || true
