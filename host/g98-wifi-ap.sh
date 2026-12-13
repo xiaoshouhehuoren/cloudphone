@@ -74,10 +74,9 @@ pkill -f "g98-wifi-drift" 2>/dev/null || true
 pkill -f "dnsmasq.*g98-wifi" 2>/dev/null || true
 rmmod virt_wifi 2>/dev/null || true
 sleep 0.5
-CUR_RADIOS=0
-if [ -d /sys/devices/virtual/mac80211_hwsim ]; then
-  CUR_RADIOS=$(ls -d /sys/devices/virtual/mac80211_hwsim/hwsim* 2>/dev/null | wc -l || echo 0)
-fi
+# hwsim devices no longer live at a fixed /sys/devices/virtual path on this kernel.
+# debugfs exposes every hwsim phy even when its netdev is in another network namespace.
+CUR_RADIOS=$(ls -d /sys/kernel/debug/ieee80211/*/hwsim 2>/dev/null | wc -l)
 if [ "$CUR_RADIOS" -ne "$RADIOS" ]; then
   rmmod mac80211_hwsim 2>/dev/null || true
   modprobe mac80211_hwsim radios="$RADIOS" channels=2
@@ -124,7 +123,19 @@ if [ "$HOME_ENABLE" = "1" ]; then
     S_BAND=$(f band); S_CH=$(f channel); S_WID=$(f width)
     S_TXP=$(f txpower); S_RSSI=$(f rssi)
     S_TXP=${S_TXP:-12}; S_RSSI=${S_RSSI:--42}
-    HP=$(ls /sys/devices/virtual/mac80211_hwsim/$H_PHY/net 2>/dev/null | head -n1 || true)
+    H_NUM=$(printf '%s
+' "$H_PHY" | sed 's/^hwsim//')
+    HP=$(
+      for f in /sys/class/net/*; do
+        [ -e "$f/phy80211" ] || continue
+        # Kernel phy IDs keep increasing across module reloads: hwsim13 may be phy31.
+        # Match the stable hwsim device name, independent of its sysfs parent path.
+        dev=$(basename "$(readlink -f "$f/device")")
+        [ "$dev" = "hwsim$H_NUM" ] || [ "$dev" = "mtk_wifi$H_NUM" ] || continue
+        basename "$f"
+        break
+      done
+    )
     [ -n "$HP" ] || { echo "g98-wifi-ap: $H_PHY missing, need radios>=$RADIOS" >&2; continue; }
     PHYIDX=$(basename "$(readlink -f "/sys/class/net/$HP/phy80211")")
     echo "$H_GROUP" > "/sys/kernel/debug/ieee80211/$PHYIDX/hwsim/group" 2>/dev/null || true
