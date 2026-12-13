@@ -2,7 +2,7 @@
 
 This directory rebuilds a new G98/RK3588 ARM64 board from versioned source, a JSON manifest, and immutable GitHub Release assets. It does not publish a board backup and it does not adopt or erase an existing installation.
 
-The intended Release repository is the separate **private** `g98-repro` repository. Do not push the old working tree or its history into that repository.
+This directory ships inside the private `xiaoshouhehuoren/g98-repro` repository and is published from its `release/` folder. Keep board-specific material — live credentials, board backups, and the exporter's staging directory — out of this repository.
 
 ## Files
 
@@ -11,8 +11,9 @@ The intended Release repository is the separate **private** `g98-repro` reposito
 - `bootstrap.sh`: staged bootstrap for a real ARM64 board or an isolated `destdir` rehearsal.
 - `verify.sh`: static rehearsal checks and live Docker/kernel/Android checks.
 - `test_repro.py`: offline security tests and a complete five-instance rehearsal using tiny synthetic fixtures.
-
-`export-golden.sh` is a separate exporter responsibility; this bootstrap does not create or modify it.
+- `test_export.py`: offline tests for the golden-board exporter (archive contracts, redaction, and scan scope).
+- `build_manifest.py`: fills a complete `manifest.json` from the exporter's `SHA256SUMS`, refusing a missing or drifted asset.
+- `export-golden.sh`: the golden-board exporter that produced the v1.0.0 assets; the bootstrap never runs it.
 
 ## Safety and privacy boundary
 
@@ -24,7 +25,7 @@ The bootstrap rejects dangerous asset names, archive path traversal, escaping li
 
 ## Locked assets
 
-Copy `manifest.example.json` to `manifest.json` and replace every required `null` URL, SHA-256, and byte size with the exact Release values. Also replace `OWNER/g98-repro`, `REPLACE_RELEASE_TAG`, and `REPLACE_BUILD_TIMESTAMP`. Do not guess a size or reuse a hash from another image.
+`manifest.json` is generated rather than hand-edited: run `python3 build_manifest.py --export-dir <exported dir> --repository OWNER/g98-repro --tag TAG --revision <commit> --built-at <UTC>` against an exporter output directory that holds every asset plus `SHA256SUMS`. The tool refuses a missing required asset, an asset absent from `SHA256SUMS`, or a digest that does not match the bytes, and it takes each `size` from the file itself. Do not guess a size or reuse a hash from another image.
 
 | Role | Asset name | Full provisioning |
 | --- | --- | --- |
@@ -169,6 +170,10 @@ Kernel, runtime, template, and apps archives contain files at the archive root, 
 
 The kernel archive supplies raw `boot/*`, exactly one `lib/modules/KREL`, and `source/g98-linux.diff`, `.config`, and `source-commit`. The runtime supplies the actual root/etc/usr/srv payload, including `srv/redroid/wx-start.sh` and required systemd units. The template whitelist includes the actual five HAL files (including `android.hardware.thermal@2.0-service.mock`), three static tmp files, empty `.sysmeta/empty_hwsim`, and exactly 13 named APEX images whose block counts and hashes match `images.list`.
 
+All five archives use gzip: `tar --sort=name --mtime` with a fixed epoch and numeric owners, piped into `gzip -n`, so a rebuild embeds neither the current time nor the exporting user. The Android runtime template keeps its sparse ext4 extents through `tar --sparse`, and it is a gzip stream so a board without a `zstd` binary can still unpack it.
+
+The post-export secret scan is scope-aware. Every text file is scanned for PEM private-key bodies, JWTs, credential URLs, and hard-coded credential assignments. Binary payloads — the Android image, ELF binaries, and the ext4 template — are scanned only for real PEM private-key bodies, because an arbitrary byte run in a compiled file can otherwise look like an assignment. Site-specific Wi-Fi identities in `g98-wifi-attach.sh` are emptied in the exported copy and recorded in `provenance/sanitized.txt`; the live host keeps its own values.
+
 ## Tests
 
 ```sh
@@ -177,6 +182,8 @@ bash -n bootstrap.sh
 bash -n verify.sh
 ```
 
-The 22 offline tests cover SHA/size mismatch, traversal, private-key/name rejection, observed atomic replacement, HTTP resume, selectors/token receipt hygiene, manifest locks, archive validation, host-command isolation, complete destdir provisioning, same-owner resume, reboot-exit contract, manifest-change refusal, unowned-data refusal, real disk/RAM thresholds and parser boundaries, generated-property secrecy, and fully mocked live unit/WIFI/DNS/public-connectivity checks. Host package, service, Docker, reboot, and TLS operations are replaced with explicit test doubles; fixtures contain no real credentials or board data.
+The 28 offline bootstrap tests cover SHA/size mismatch, traversal, private-key/name rejection, observed atomic replacement, HTTP resume, selectors/token receipt hygiene, manifest locks, archive validation, host-command isolation, complete destdir provisioning, same-owner resume, reboot-exit contract, manifest-change refusal, unowned-data refusal, real disk/RAM thresholds and parser boundaries, generated-property secrecy, and fully mocked live unit/WIFI/DNS/public-connectivity checks. Host package, service, Docker, reboot, and TLS operations are replaced with explicit test doubles; fixtures contain no real credentials or board data.
+
+The 18 offline exporter tests cover kernel/runtime/template archive layout, deterministic mtime and owner handling, sparse ext4 packing, the three-APK contract, site Wi-Fi redaction and its drift failure, the credential-assignment detector against self-named placeholders and function calls, binary-versus-text scan scope, and manifest generation against `SHA256SUMS`.
 
 A green Windows/Linux rehearsal is not a substitute for the final live verification on the G98 board.

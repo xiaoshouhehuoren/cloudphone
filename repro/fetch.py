@@ -177,6 +177,38 @@ def asset_url(document: dict, asset: dict) -> str:
     return url
 
 
+def _api_asset_url(document: dict, asset: dict, token: str, timeout: int) -> str:
+    """Resolve a private-repository asset through the REST API when the browser path is not available."""
+    release = document.get("release") or {}
+    repository = release.get("repository")
+    tag = release.get("tag")
+    if not repository or not tag or not token:
+        return ""
+    endpoint = "https://api.github.com/repos/%s/releases/tags/%s" % (
+        repository,
+        urllib.parse.quote(tag, safe=""),
+    )
+    request = urllib.request.Request(
+        endpoint,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "g98-repro-fetch/1",
+            "Authorization": "Bearer " + token,
+        },
+    )
+    try:
+        with _open_response(request, timeout) as response:
+            payload = json.loads(response.read(4 << 20).decode("utf-8"))
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    for item in payload.get("assets") or ():
+        if isinstance(item, dict) and item.get("name") == asset.get("name") and item.get("id"):
+            return "https://api.github.com/repos/%s/releases/assets/%s" % (repository, item["id"])
+    return ""
+
+
 def _origin(url: str):
     parts = urllib.parse.urlsplit(url)
     default_port = {"https": 443, "http": 80}.get(parts.scheme)
@@ -304,7 +336,19 @@ def download_asset(document: dict, asset: dict, destination: Path, token="", tim
             result = _atomic_promote(part, final, sha256, expected_size)
             result.update({"role": asset["role"], "name": name, "path": str(final), "status": "resumed"})
             return result
-        raise FetchError(f"download failed for {name}: HTTP {exc.code}") from None
+        if exc.code not in (401, 403, 404) or not token or asset.get("url") is not None:
+            raise FetchError(f"download failed for {name}: HTTP {exc.code}") from None
+        # A private repository answers the browser download path with 404; the REST asset endpoint works with the token.
+        api_url = _api_asset_url(document, asset, token, timeout)
+        if not api_url:
+            raise FetchError(f"download failed for {name}: HTTP {exc.code}") from None
+        try:
+            response = _open_response(_request(api_url, token, offset), timeout)
+        except urllib.error.HTTPError as retry:
+            raise FetchError(f"download failed for {name}: HTTP {retry.code}") from None
+        except urllib.error.URLError as retry:
+            reason = getattr(retry, "reason", "network error")
+            raise FetchError(f"download failed for {name}: {reason}") from None
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", "network error")
         raise FetchError(f"download failed for {name}: {reason}") from None
@@ -366,7 +410,15 @@ def fetch_selected(manifest_path: Path, destination: Path, only=None, timeout=60
     selectors = set()
     for group in only or []:
         selectors.update(item for item in group.split(",") if item)
-    assets = document["assets"]
+    assets = [
+        asset
+        for asset in document["assets"]
+        if not (
+            asset.get("required") is False
+            and asset.get("sha256") is None
+            and asset.get("url") is None
+        )
+    ]
     if selectors:
         assets = [asset for asset in assets if asset["role"] in selectors or asset["name"] in selectors]
         matched = {item for asset in assets for item in (asset["role"], asset["name"])}

@@ -17,3 +17,6 @@ __pycache__/
 *.pyc
 *.lock
 artifacts/
+
+# One-off SSH helpers carry the live board password; never commit them.
+repro/_getscreen*.py

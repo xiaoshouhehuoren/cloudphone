@@ -20,6 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import fetch  # noqa: E402
+import sync_cloudphone  # noqa: E402
 
 ANDROID_IMAGE_ID = "sha256:8c550caddf867f10d172d44656d9f3efacbc6a1635182e18648088896f1b3d8f"
 ANDROID_ASSET_SHA256 = "349ac9602573137d0ca50eb0564a6489038994d062adf4d1fba81b511e927dd8"
@@ -152,9 +153,7 @@ def build_runtime(root: Path) -> None:
 def build_kernel(root: Path) -> None:
     for name in ("vmlinuz-", "uInitrd-", "System.map-", "config-"):
         put(root, "boot/" + name + KREL, "kernel fixture " + name + "\n")
-    # The kernel archive must ship the board DTB trees the boot menu references.
-    for family in ("rockchip",):
-        put(root, "boot/dtb/" + family + "/rk3588-bdy-g98.dtb", "dtb fixture " + family + "\n")
+    put(root, "boot/dtb/rockchip/rk3588-g98.dtb", "device-tree fixture\n")
     put(root, "lib/modules/" + KREL + "/modules.dep", "test module inventory\n")
     put(root, "source/g98-linux.diff", "test source diff\n")
     put(root, "source/.config", "CONFIG_TEST=y\n")
@@ -301,6 +300,62 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([item["role"] for item in results], ["test-asset"])
         self.assertFalse((self.destination / "other.bin").exists())
         self.assertNotIn("test-token-not-a-real-credential", json.dumps(results))
+
+    def test_private_release_falls_back_to_api_asset_endpoint(self) -> None:
+        payload = b"private release payload" * 32
+        asset = {
+            "role": "kernel", "name": "kernel.tar.gz", "url": None,
+            "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload), "required": True,
+        }
+        document = {"release": {"repository": "owner/g98-repro", "tag": "v1.0.0"}, "assets": [asset]}
+        calls = []
+
+        class Payload:
+            status = 200
+            headers = {}
+
+            def __init__(self, body: bytes) -> None:
+                self.stream = io.BytesIO(body)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def read(self, size=-1):
+                return self.stream.read(size)
+
+        def fake_open(request, timeout):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                raise fetch.urllib.error.HTTPError(request.full_url, 404, "not found", None, None)
+            if "/releases/tags/v1.0.0" in request.full_url:
+                return Payload(json.dumps({"assets": [{"id": 4242, "name": "kernel.tar.gz"}]}).encode("utf-8"))
+            return Payload(payload)
+
+        with mock.patch.object(fetch, "_open_response", side_effect=fake_open):
+            result = fetch.download_asset(document, asset, self.destination, token="test-token-not-a-real-credential")
+        self.assertEqual(calls[0], "https://github.com/owner/g98-repro/releases/download/v1.0.0/kernel.tar.gz")
+        self.assertIn("/releases/assets/4242", calls[-1])
+        self.assertEqual(result["status"], "downloaded")
+        self.assertEqual((self.destination / "kernel.tar.gz").read_bytes(), payload)
+        self.assertNotIn("test-token-not-a-real-credential", json.dumps(result))
+
+    def test_optional_asset_without_digest_is_skipped(self) -> None:
+        payload = b"kernel bytes"
+        self.source.write_bytes(payload)
+        required = {"role": "kernel", "name": "kernel.tar.gz", "url": self.source.as_uri(),
+                    "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload), "required": True}
+        optional = {"role": "base-os", "name": "g98-rk3588-armbian-arm64.img.gz", "url": None,
+                    "sha256": None, "size": None, "required": False}
+        manifest = self.base / "manifest.json"
+        manifest.write_text(json.dumps({"schema_version": 1, "assets": [optional, required]}), encoding="utf-8")
+        results = fetch.fetch_selected(manifest, self.destination, [])
+        self.assertEqual([item["role"] for item in results], ["kernel"])
 
 
 class ManifestTests(unittest.TestCase):
@@ -872,6 +927,48 @@ class ManifestBuildTests(unittest.TestCase):
                 self.template, root, "OWNER/REPO", "v1", "f8ef8b6", "2026-12-13T00:00:00Z")
         self.assertIn("does not match SHA256SUMS", str(caught.exception))
 
+
+@unittest.skipUnless(shutil.which("git"), "git is not available")
+class SyncTests(unittest.TestCase):
+    """release/sync_cloudphone.py mirrors exactly what the project would commit."""
+
+    def setUp(self) -> None:
+        self.sync = sync_cloudphone
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.source = self.base / "project"
+        self.source.mkdir()
+        put(self.source, ".gitignore", "*.log\nartifacts/\n")
+        put(self.source, "README.md", "readme\n")
+        put(self.source, "build/wx.sh", "#!/bin/sh\ntrue\n", 0o755)
+        put(self.source, "notes.log", "noise\n")
+        put(self.source, "artifacts/blob.bin", b"blob\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("-c", "user.name=sync", "-c", "user.email=sync@example.invalid",
+                 "commit", "-q", "-m", "baseline")
+        put(self.source, "later/new.py", "print('new')\n")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=str(self.source), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_copies_tracked_and_added_but_not_ignored(self) -> None:
+        dest = self.base / "mirror"
+        self.assertEqual(self.sync.main(["--source", str(self.source), "--dest", str(dest)]), 0)
+        files = sorted(path.relative_to(dest).as_posix() for path in dest.rglob("*") if path.is_file())
+        self.assertEqual(files, [".gitignore", "README.md", "build/wx.sh", "later/new.py"])
+
+    def test_destination_inside_source_is_refused(self) -> None:
+        dest = self.source / "mirror"
+        self.assertEqual(self.sync.main(["--source", str(self.source), "--dest", str(dest)]), 2)
+        self.assertFalse(dest.exists())
+
+    def test_non_git_source_is_refused(self) -> None:
+        plain = self.base / "plain"
+        put(plain, "file.txt", "text\n")
+        self.assertEqual(self.sync.main(["--source", str(plain), "--dest", str(self.base / "out")]), 2)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
