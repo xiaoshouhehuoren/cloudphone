@@ -155,6 +155,7 @@ def build_kernel(root: Path) -> None:
         put(root, "boot/" + name + KREL, "kernel fixture " + name + "\n")
     put(root, "boot/dtb/rockchip/rk3588-g98.dtb", "device-tree fixture\n")
     put(root, "lib/modules/" + KREL + "/modules.dep", "test module inventory\n")
+    put(root, "lib/modules/" + KREL + "/kernel/drivers/net/wireless/virtual/mac80211_hwsim.ko", b"\x7fELF fixture; platform parent mtk_wmt_wifi; " + bytes(64))
     put(root, "source/g98-linux.diff", "test source diff\n")
     put(root, "source/.config", "CONFIG_TEST=y\n")
     put(root, "source/source-commit", "f8ef8b6\n")
@@ -686,6 +687,16 @@ exit 99
                 self.assertIn(field, result.stderr)
                 self.assertNotIn(canary, result.stdout + result.stderr)
                 path.write_text(original, encoding="utf-8")
+
+    def test_unpatched_hwsim_module_is_fatal(self) -> None:
+        self.prepare_real_static_fixture()
+        self.assert_success(self.run_static_python(real_layout=True))
+        module = self.dest / "lib/modules" / KREL / "kernel/drivers/net/wireless/virtual/mac80211_hwsim.ko"
+        self.assertTrue(module.is_file())
+        module.write_bytes(b"\x7fELF unpatched fixture" + bytes(8))
+        result = self.run_static_python(real_layout=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lacks the platform-bus fix", result.stderr)
 
     def test_live_units_wifi_validated_and_bounded_network_offline(self) -> None:
         calls = self.run_live_python_double()

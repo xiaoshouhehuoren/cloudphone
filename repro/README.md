@@ -13,7 +13,8 @@ This directory ships inside the private `xiaoshouhehuoren/g98-repro` repository 
 - `test_repro.py`: offline security tests and a complete five-instance rehearsal using tiny synthetic fixtures.
 - `test_export.py`: offline tests for the golden-board exporter (archive contracts, redaction, and scan scope).
 - `build_manifest.py`: fills a complete `manifest.json` from the exporter's `SHA256SUMS`, refusing a missing or drifted asset.
-- `export-golden.sh`: the golden-board exporter that produced the v1.0.0 assets; the bootstrap never runs it.
+- `export-golden.sh`: the golden-board exporter that produced the v1.0.1 assets; the bootstrap never runs it.
+- `../docs/PITFALLS.zh-CN.md`: every trap hit on the golden board (kernel platform-bus fix, Wi-Fi restore order, container start path, exporter pins) with symptom, cause and fix.
 
 ## Safety and privacy boundary
 
@@ -182,7 +183,7 @@ bash -n bootstrap.sh
 bash -n verify.sh
 ```
 
-The 28 offline bootstrap tests cover SHA/size mismatch, traversal, private-key/name rejection, observed atomic replacement, HTTP resume, selectors/token receipt hygiene, manifest locks, archive validation, host-command isolation, complete destdir provisioning, same-owner resume, reboot-exit contract, manifest-change refusal, unowned-data refusal, real disk/RAM thresholds and parser boundaries, generated-property secrecy, and fully mocked live unit/WIFI/DNS/public-connectivity checks. Host package, service, Docker, reboot, and TLS operations are replaced with explicit test doubles; fixtures contain no real credentials or board data.
+The 33 offline bootstrap tests cover SHA/size mismatch, traversal, private-key/name rejection, observed atomic replacement, HTTP resume, selectors/token receipt hygiene, manifest locks, archive validation, host-command isolation, complete destdir provisioning, same-owner resume, reboot-exit contract, manifest-change refusal, unowned-data refusal, real disk/RAM thresholds and parser boundaries, generated-property secrecy, snapshot exclusions for the site identity table, and fully mocked live unit/WIFI/DNS/public-connectivity checks. Host package, service, Docker, reboot, and TLS operations are replaced with explicit test doubles; fixtures contain no real credentials or board data.
 
 The 18 offline exporter tests cover kernel/runtime/template archive layout, deterministic mtime and owner handling, sparse ext4 packing, the three-APK contract, site Wi-Fi redaction and its drift failure, the credential-assignment detector against self-named placeholders and function calls, binary-versus-text scan scope, and manifest generation against `SHA256SUMS`.
 

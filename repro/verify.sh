@@ -102,6 +102,16 @@ if not skip_kernel:
         if not any(path.is_file() and path.name.startswith(alternatives) for path in boot.iterdir()): fail(f"missing installed boot payload: {alternatives}")
     if not any((path.is_dir() and path.name.startswith("dtb")) or path.name.endswith((".dtb", ".dtbo")) for path in boot.iterdir()): fail("missing installed boot dtb payload")
     if not (root / "lib/modules" / release).is_dir(): fail("installed module directory does not match KREL")
+    # The platform-bus fix hangs mtk_wifiN off a platform device named mtk_wmt_wifi.
+    # An unpatched build leaves the radios under /sys/devices/virtual and the audit app scores them as fake NICs.
+    wireless = root / "lib/modules" / release / "kernel/drivers/net/wireless/virtual"
+    modules = sorted(wireless.glob("mac80211_hwsim.ko*")) if wireless.is_dir() else []
+    if not modules: fail("installed mac80211_hwsim module is missing")
+    payload = modules[0].read_bytes()
+    if modules[0].suffix == ".xz":
+        import lzma
+        payload = lzma.decompress(payload)
+    if b"mtk_wmt_wifi" not in payload: fail("installed mac80211_hwsim.ko lacks the platform-bus fix (rebuild from source/g98-linux.diff)")
 web = root / "root/webconsole"
 if (web / "server.py").is_file():
     boards_path, env_path = web / "boards.json", web / "env"
