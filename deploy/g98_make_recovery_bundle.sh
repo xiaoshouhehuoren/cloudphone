@@ -37,6 +37,8 @@ for f in   /root/camera_v7.so   /root/g98-camd.py   /root/g98-camd-prep.sh   /ro
 done
 cp -a /root/mediamtx_dir/mediamtx /root/mediamtx_dir/mediamtx.yml "$OUT_DIR/host-runtime/mediamtx/" 2>/dev/null || true
 cp -a /root/artifacts/. "$OUT_DIR/host-runtime/artifacts/" 2>/dev/null || true
+mkdir -p "$OUT_DIR/host-runtime/g98-hwsim"
+cp -a /root/g98-hwsim/. "$OUT_DIR/host-runtime/g98-hwsim/" 2>/dev/null || true
 cp -a /root/tests/. "$OUT_DIR/host-runtime/tests/" 2>/dev/null || true
 for f in /usr/local/bin/g98-memlimit.sh /usr/local/bin/g98-trim.sh /usr/local/sbin/g98-load-selinux /usr/local/sbin/selinux_load /usr/local/sbin/g98-nic-mac-fix.sh; do
   if [ -e "$f" ]; then cp -a "$f" "$OUT_DIR/host-runtime/usr-local/"; fi

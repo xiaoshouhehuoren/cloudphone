@@ -8142,6 +8142,8 @@ def initialize_reset_phone(name, apk, values=None, probe_apk=None):
         raise RuntimeError('Android 未完成启动')
     if not restore_net_for(name).get('ok'):
         raise RuntimeError('网络恢复失败')
+    # 网络恢复后立刻验收 wlan0 的总线归属，避免交付一台风控判 HIGH 的手机。
+    verify_wifi_phy(name)
     if not adopt_camera_for(name).get('ok'):
         raise RuntimeError('相机恢复失败')
     grant = values['permissions'] == 'grant'
@@ -8241,6 +8243,66 @@ def verify_clean_phone(name, wechat_required=True, probe_required=False):
         raise RuntimeError('微信或 Agent 未通过未绑定状态检查')
 
 
+HWSIM_DIR = '/root/g98-hwsim'
+
+
+def hwsim_state():
+    # 平台总线补丁版 mac80211_hwsim 的可用性。风控 hx.phys.net.phy 读容器里的
+    # /sys/class/net/wlan0/device：挂在 /sys/devices/platform 才是 OK，落到
+    # /sys/devices/virtual 就判 HIGH。g98-wifi-ap 每次开机都 rmmod+modprobe，只有
+    # 补丁版（deploy/hwsim/）在第二次加载后仍能把 mtk_wifiN 留在 platform 总线。
+    manifest_path = os.path.join(HWSIM_DIR, 'manifest.json')
+    try:
+        with open(manifest_path) as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError):
+        return False, '缺少补丁模块清单 ' + manifest_path
+    artifact = os.path.join(HWSIM_DIR, os.path.basename(str(manifest.get('file') or '')))
+    try:
+        digest = apk_sha256(artifact)
+    except OSError:
+        return False, '缺少补丁模块 ' + os.path.basename(artifact)
+    if digest != manifest.get('sha256'):
+        return False, '补丁模块校验失败 ' + os.path.basename(artifact)
+    installed = '/lib/modules/%s/kernel/%s' % (manifest.get('kernel'), manifest.get('relpath'))
+    if not os.path.isfile(installed):
+        return False, '板端未安装补丁模块（先跑 install-hwsim.sh --install）'
+    if apk_sha256(installed) != manifest.get('sha256'):
+        return False, '板端模块与补丁包不一致（先跑 install-hwsim.sh --install）'
+    # 运行时：所有 mtk_wifi 网卡必须挂在 platform 总线；出现 virtual 就说明当前
+    # 加载的是未打补丁的模块，重置出来的手机在风控里会掉分。
+    seen = False
+    virtual = []
+    try:
+        devices = sorted(os.listdir('/sys/class/net'))
+    except OSError:
+        devices = []
+    for dev in devices:
+        try:
+            link = os.path.realpath('/sys/class/net/%s/device' % dev)
+        except OSError:
+            continue
+        if '/mtk_wifi/' not in link:
+            continue
+        seen = True
+        if not link.startswith('/sys/devices/platform/'):
+            virtual.append(dev)
+    if not seen:
+        return False, '未检测到 hwsim 无线设备，无法确认补丁生效'
+    if virtual:
+        return False, '无线设备落在 virtual 总线（' + ','.join(virtual[:3]) + '），需要安装补丁模块后重启'
+    return True, ''
+
+
+def verify_wifi_phy(name):
+    # 重置验收：容器里的 wlan0 必须挂 platform 总线，否则风控 hx.phys.net.phy 判 HIGH。
+    rc, out, _ = dexec(name, ['readlink', '-f', '/sys/class/net/wlan0/device'], timeout=20)
+    path = (out or '').strip()
+    if rc == 0 and path.startswith('/sys/') and not path.startswith('/sys/devices/platform/'):
+        raise RuntimeError('网卡未挂在 platform 总线（' + path + '）')
+    return path
+
+
 def factory_reset(name, progress, mode, expected, values):
     import fcntl
     from pathlib import Path
@@ -8266,6 +8328,11 @@ def factory_reset(name, progress, mode, expected, values):
                 and agent_apk.is_file() and agent_apk.stat().st_size
                 and probe_apk.is_file() and probe_apk.stat().st_size):
             raise ValueError('缺少启动脚本、网络脚本或安装包 wechat879.apk / g98-agent.apk / g98-probe.apk')
+        # 内核无线模块必须是平台总线补丁版，否则重置出来的手机 wlan0 会掉回
+        # /sys/devices/virtual，风控 hx.phys.net.phy 直接 HIGH。必须在清数据之前拦。
+        hwsim_ok, hwsim_reason = hwsim_state()
+        if not hwsim_ok:
+            raise ValueError('内核无线模块未就绪：' + hwsim_reason)
         if not Path('/srv/rootfs', name, 'rootfs.ext4').is_file():
             raise ValueError('缺少系统镜像，未清理数据')
         if mode != 'simple':

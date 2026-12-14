@@ -59,3 +59,37 @@ done
 ```
 
 五台都应输出 `/sys/devices/platform/mtk_wmt_wifi/mtk_wifi/mtk_wifiN`。
+
+## 并入部署与重置流程（必读）
+
+打补丁不是「在板子上手工生效一次」就完事：`g98-wifi-ap.service` 每次开机都会
+`rmmod + modprobe`，重置（简单/深度）同样会停容器、重建网络，所以这个模块必须作为
+部署产物的一部分，随交付流程一起落地，否则新板子/重置后的手机又会掉回 virtual 总线。
+
+仓库里的固定位置：
+
+```
+cloudphone/deploy/hwsim/
+├── mac80211_hwsim-6.18.48-ophub-g98.ko   # 补丁版模块（sha256 见 manifest.json）
+├── manifest.json                        # 内核/vermagic/sha256/安装相对路径
+├── install-hwsim.sh                     # --check / --install / --reload
+└── README.md
+```
+
+接线：
+
+1. `deploy/install.sh`：部署板端时把目录装到 `/root/g98-hwsim/` 并执行
+   `install-hwsim.sh --install`（幂等安装 + depmod，不重载）。
+2. `host/console3.board.py`：
+   - `hwsim_state()` 在 `factory_reset()` 的预检阶段执行，模块文件缺失、板端安装不一致、
+     或运行时出现 virtual 总线，都会在**清数据之前**抛错，不会产出带病手机。
+   - `verify_wifi_phy()` 在 `initialize_reset_phone()` 的 `restore_net_for()` 之后验收
+     容器 `wlan0` 的总线归属，非 platform 直接判失败。
+3. `deploy/g98_make_recovery_bundle.sh`：恢复包带上 `/root/g98-hwsim`。
+
+板端自检：
+
+```sh
+/root/g98-hwsim/install-hwsim.sh --check   # installed=ok running=platform 才算通过
+```
+
