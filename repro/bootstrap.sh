@@ -462,6 +462,20 @@ for name in candidates:
     if (root / name).is_file(): print(name)
 PY
 }
+reload_kernel_modules() {
+  # systemd ships this helper outside PATH on Debian and Ubuntu images; a bare
+  # call would abort the whole bootstrap under "set -e".
+  if command -v systemd-modules-load >/dev/null 2>&1; then
+    systemd-modules-load
+  elif [[ -x /usr/lib/systemd/systemd-modules-load ]]; then
+    /usr/lib/systemd/systemd-modules-load
+  elif [[ -x /lib/systemd/systemd-modules-load ]]; then
+    /lib/systemd/systemd-modules-load
+  else
+    echo "bootstrap: systemd-modules-load unavailable; module autoload left to systemd"
+  fi
+}
+
 install_runtime() {
   stage install-runtime
   local archive unpacked unit directory
@@ -476,7 +490,7 @@ install_runtime() {
   if [[ "$NO_PROVISION" = 0 ]]; then generate_local_material; else generate_webconsole_config; fi
   if [[ -z "$DESTROOT" ]]; then
     ensure_packages docker.io openssl hostapd dnsmasq iw iptables iproute2 iputils-ping ca-certificates curl kmod util-linux e2fsprogs python3 procps
-    systemd-modules-load
+    reload_kernel_modules
     sysctl --system
     if systemctl is-active --quiet NetworkManager.service; then
       systemctl reload NetworkManager.service
@@ -669,6 +683,10 @@ for index in range(1, 6):
     with marker.open("xb"): pass
     os.chmod(marker, 0o644)
     records.append({"name": name, "rootfs_sha256": copied_hash, "apps_staged": staged, "apps_installed": False, "packages_installed": [], "seed_path": "local/tmp/g98-sensors-seed.txt"})
+hal_source = source / "boot-data/local/hal"
+hal_target = root / "srv/redroid/hal"
+if hal_source.is_dir() and not (hal_target.exists() and any(hal_target.iterdir())):
+    copy_entry(hal_source, hal_target)
 if len(seeds) != 5: fail("sensor seeds are not unique")
 payload = {"owner_id": owner["install_id"], "manifest_sha256": manifest_digest.hexdigest(), "instances": records, "template_sha256_verified": True, "metadata_copied_to_data": False}
 temporary_record = record + ".tmp"

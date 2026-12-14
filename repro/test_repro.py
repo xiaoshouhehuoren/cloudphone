@@ -740,6 +740,13 @@ exit 99
         self.assertEqual(owner["manifest_sha256"], digest(self.manifest))
         self.assertEqual(provision["owner_id"], owner["install_id"])
         self.assertEqual(len(provision["instances"]), 5)
+        # A fresh board has no /srv/redroid/hal; wx-start.sh needs it as the HAL source
+        # before the first container boots, so provisioning seeds it from the template.
+        for name in ("sensors-hal.dex", "sensors_trace.bin.gz"):
+            self.assertEqual(
+                (self.dest / "srv/redroid/hal" / name).read_text(),
+                (self.dest / "srv/vmdata/wx1/local/hal" / name).read_text(),
+            )
         token_path = self.dest / "etc/g98/cloudphone.token"
         token = token_path.read_text(encoding="ascii")
         tls = (self.dest / "etc/g98/tls/console.key").read_bytes()
@@ -768,7 +775,7 @@ exit 99
     def test_runtime_host_initialization_precedes_services(self) -> None:
         source = (ROOT / "bootstrap.sh").read_text(encoding="utf-8")
         copy_at = source.index("  for directory in root etc usr srv; do")
-        modules_at = source.index("    systemd-modules-load\n")
+        modules_at = source.index("    reload_kernel_modules\n")
         sysctl_at = source.index("    sysctl --system\n")
         enable_at = source.index("    systemctl enable docker.service")
         self.assertLess(copy_at, modules_at)
