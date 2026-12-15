@@ -32,9 +32,10 @@ FPS = max(1, int(sys.argv[4]))
 SEED = sys.argv[5] if len(sys.argv) > 5 else None
 FS = W * H * 3
 
-# A healthy guest emits >= ~1 frame/s even when idle (SurfaceFlinger only emits
-# on damage). 20s without a single frame means the child is wedged, not idle.
-STALL_KILL = float(os.environ.get("CAPD_STALL_KILL", "20"))
+# screenrecord 自带 180s 上限，到点自己退出由 reader 拉起；静态画面期间不出帧是正常的。
+# 超过 200s 仍活着且无帧才判 wedge，避免静态画面下每 20s 杀一次导致容器内 screenrecord 堆积。
+STALL_KILL = float(os.environ.get("CAPD_STALL_KILL", "200"))
+STALL_LIMIT = int(os.environ.get("CAPD_STALL_LIMIT", "5"))
 
 stop = threading.Event()
 
@@ -54,9 +55,33 @@ signal.signal(signal.SIGINT, on_sig)
 # is always the docker exec screenrecord line.
 if os.environ.get("CAPD_CMD"):
     cmd = shlex.split(os.environ["CAPD_CMD"])
+    CLEAN_CMD = shlex.split(os.environ["CAPD_CLEAN_CMD"]) if os.environ.get("CAPD_CLEAN_CMD") else None
 else:
     cmd = ["docker", "exec", NAME, "screenrecord", "--output-format=raw-frames",
            "--size", "%dx%d" % (W, H), "-"]
+    # 杀掉 docker exec 客户端不会带走容器里的 screenrecord，必须在容器内显式清理。
+    CLEAN_CMD = ["docker", "exec", NAME, "pkill", "-9", "-f",
+                 "screenrecord --output-format=raw-frames --size %dx%d" % (W, H)]
+
+
+clean_lock = threading.Lock()
+last_clean = [0.0]
+
+
+def clean_container_child(force=False):
+    if not CLEAN_CMD:
+        return
+    now = time.time()
+    with clean_lock:
+        if not force and now - last_clean[0] < 1.0:
+            return
+        last_clean[0] = now
+    try:
+        subprocess.run(CLEAN_CMD, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=3)
+    except Exception:
+        pass
 
 latest = [None]
 last_frame_at = [time.time()]
@@ -65,6 +90,8 @@ written = [0]
 restarts = [0]
 dropped = [0]
 stalls = [0]
+stall_streak = [0]
+stall_killed = [False]
 
 
 def reader():
@@ -78,7 +105,10 @@ def reader():
             time.sleep(0.5)
             continue
         proc_ref[0] = p
+        last_frame_at[0] = time.time()
+        stall_killed[0] = False
         got = [0]
+        was_stall = False
         try:
             buf = bytearray()
             while not stop.is_set():
@@ -99,6 +129,8 @@ def reader():
                 del buf[:]
         finally:
             proc_ref[0] = None
+            was_stall = stall_killed[0]
+            stall_killed[0] = False
             try:
                 p.kill()
             except Exception:
@@ -107,11 +139,24 @@ def reader():
                 p.wait(timeout=5)
             except Exception:
                 pass
+            if was_stall or stop.is_set():
+                clean_container_child(force=was_stall)
             restarts[0] += 1
         if not stop.is_set():
             # A child that produced nothing is a broken spawn, not the 180s cap;
             # back off so a stuck container cannot turn into a spawn storm.
-            backoff = 0.05 if got[0] else min(3.0, 0.2 * (2 ** min(restarts[0], 4)))
+            if was_stall:
+                stall_streak[0] += 1
+                if stall_streak[0] >= STALL_LIMIT:
+                    log("capd: %d consecutive silent kills, giving up" % stall_streak[0])
+                    stop.set()
+                    break
+                backoff = min(30.0, 0.5 * (2 ** min(stall_streak[0] - 1, 6)))
+            elif got[0]:
+                stall_streak[0] = 0
+                backoff = 0.05
+            else:
+                backoff = min(3.0, 0.2 * (2 ** min(restarts[0], 4)))
             log("capd: child exited frames=%d (restart %d), respawn in %.2fs"
                 % (got[0], restarts[0], backoff))
             time.sleep(backoff)
@@ -128,6 +173,7 @@ def watchdog():
         idle = time.time() - last_frame_at[0]
         if idle > STALL_KILL:
             stalls[0] += 1
+            stall_killed[0] = True
             log("capd: child silent for %.0fs, killing it" % idle)
             try:
                 p.kill()
@@ -190,6 +236,7 @@ try:
         p.kill()
 except Exception:
     pass
+clean_container_child(force=True)
 try:
     sys.stdout.buffer.flush()
 except Exception:
