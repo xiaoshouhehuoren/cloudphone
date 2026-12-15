@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -100,7 +101,7 @@ def put(root: Path, relative: str, data: bytes | str, mode: int = 0o644) -> None
 
 
 def build_template(root: Path) -> None:
-    rootfs = b"G98 rootfs test fixture\x00" * 64
+    rootfs = b"\x00" * 1080 + b"\x53\xef" + b"G98 rootfs test fixture\x00" * 64
     put(root, "rootfs.ext4", rootfs)
     put(root, "boot-data/pivot-init", "#!/bin/sh\n# test fixture\n", 0o755)
     put(root, "boot-data/image_locked", b"")
@@ -288,6 +289,104 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result["status"], "resumed")
         self.assertEqual((self.destination / "asset.bin").read_bytes(), payload)
 
+    def test_transient_read_timeout_is_retried(self) -> None:
+        payload = b"flaky-link" * 500
+        asset = self.asset(payload)
+
+        class Response:
+            status = 200
+            headers = {}
+
+            def __init__(self) -> None:
+                self.stream = io.BytesIO(payload)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def read(self, size=-1):
+                return self.stream.read(size)
+
+        attempts = []
+
+        def fake_open(request, timeout):
+            attempts.append(request.full_url)
+            if len(attempts) == 1:
+                raise fetch.socket.timeout("timed out")
+            return Response()
+
+        with mock.patch.object(fetch, "_open_response", side_effect=fake_open), \
+                mock.patch.object(fetch.time, "sleep", lambda *_: None):
+            result = fetch.download_asset({}, asset, self.destination)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(result["status"], "downloaded")
+        self.assertEqual((self.destination / "asset.bin").read_bytes(), payload)
+
+    def test_broken_transfer_keeps_part_and_resumes(self) -> None:
+        payload = b"resume-after-drop" * 400
+        asset = self.asset(payload)
+        cut = 300
+
+        class Broken:
+            status = 200
+            headers = {}
+
+            def __init__(self) -> None:
+                self.stream = io.BytesIO(payload[:cut])
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def read(self, size=-1):
+                chunk = self.stream.read(size)
+                if not chunk:
+                    raise fetch.socket.timeout("read timed out")
+                return chunk
+
+        class Resumed:
+            status = 206
+            headers = {"Content-Range": "bytes %d-%d/%d" % (cut, len(payload) - 1, len(payload))}
+
+            def __init__(self) -> None:
+                self.stream = io.BytesIO(payload[cut:])
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def getcode(self):
+                return self.status
+
+            def read(self, size=-1):
+                return self.stream.read(size)
+
+        queue = [Broken(), Resumed()]
+        requests = []
+
+        def fake_open(request, timeout):
+            requests.append(request.get_header("Range"))
+            return queue.pop(0)
+
+        with mock.patch.object(fetch, "_open_response", side_effect=fake_open), \
+                mock.patch.object(fetch.time, "sleep", lambda *_: None):
+            result = fetch.download_asset({}, asset, self.destination)
+        self.assertEqual(requests, [None, "bytes=%d-" % cut])
+        self.assertEqual(result["status"], "resumed")
+        self.assertEqual((self.destination / "asset.bin").read_bytes(), payload)
+
     def test_only_selectors_and_receipt_do_not_leak_token(self) -> None:
         payload = b"selected"
         asset = self.asset(payload)
@@ -360,6 +459,11 @@ class FetchTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The published reproduction tree ships only manifest.example.json and no release lock.
+        if not (ROOT / "manifest.json").is_file() or not (ROOT / "lock.json").is_file():
+            self.skipTest("release lock is only present in the release tree")
+
     def test_example_locks_android_and_actual_asset_names(self) -> None:
         document = json.loads((ROOT / "manifest.example.json").read_text(encoding="utf-8"))
         android = next(item for item in document["assets"] if item["role"] == "android-image")
@@ -371,6 +475,44 @@ class ManifestTests(unittest.TestCase):
             "base-os", "android-image", "android-runtime-template", "kernel", "runtime", "apps", "provenance",
         })
         self.assertEqual([item["archive_name"] for item in document["apps"]["packages"]], APKS)
+
+    def test_lock_pins_every_manifest_asset_and_the_base_os(self) -> None:
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        lock = json.loads((ROOT / "lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["schema_version"], 1)
+        self.assertEqual(lock["kind"], "g98-rebuild-lock")
+        self.assertEqual(lock["release"]["tag"], manifest["release"]["tag"])
+        self.assertEqual(lock["android"]["image_id"], manifest["android"]["image_id"])
+        locked = {asset["role"]: asset for asset in lock["artifacts"]}
+        pinned_roles = {asset["role"] for asset in manifest["assets"]} - {"base-os"}
+        self.assertEqual(set(locked), pinned_roles)
+        for asset in manifest["assets"]:
+            if asset["role"] == "base-os":
+                continue
+            self.assertEqual(locked[asset["role"]]["name"], asset["name"])
+            self.assertEqual(locked[asset["role"]]["sha256"], asset["sha256"])
+            self.assertEqual(locked[asset["role"]]["size"], asset["size"])
+        base_os = lock["base_os"]
+        self.assertEqual(base_os["name"], "g98-rk3588-armbian-arm64.img.gz")
+        self.assertRegex(base_os["sha256"], r"^[0-9a-f]{64}$")
+        self.assertIsInstance(base_os["size"], int)
+        # The base image is flashed separately, so it must not claim a Release URL.
+        self.assertFalse(base_os["published"])
+        self.assertIsNone(base_os["url"])
+        pinned = next(item for item in manifest["assets"] if item["role"] == "base-os")
+        self.assertEqual(pinned["sha256"], base_os["sha256"])
+        self.assertEqual(pinned["size"], base_os["size"])
+
+    def test_lock_records_a_verified_live_rebuild(self) -> None:
+        lock = json.loads((ROOT / "lock.json").read_text(encoding="utf-8"))
+        verified = lock["verified"]
+        self.assertEqual(verified["verify"], "LIVE PASS")
+        self.assertEqual(verified["instances"], 5)
+        self.assertRegex(verified["log"]["sha256"], r"^[0-9a-f]{64}$")
+        started = datetime.fromisoformat(verified["wipe_started_utc"].replace("Z", "+00:00"))
+        finished = datetime.fromisoformat(verified["finished_utc"].replace("Z", "+00:00"))
+        self.assertGreater(finished, started)
+        self.assertEqual(verified["duration_seconds"], int((finished - started).total_seconds()))
 
 
 @unittest.skipUnless(find_bash(), "a working Bash is required for shell rehearsal tests")
@@ -441,6 +583,21 @@ exit 99
             asset["sha256"] = digest(destination)
             asset["size"] = destination.stat().st_size
         self.manifest.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        # Exercise verify.sh's lock.json cross-check: the rehearsal manifest ships a lock in the
+        # same directory, and the base image lives in its own lock section, not among artifacts.
+        lock = {
+            "schema_version": 1,
+            "kind": "g98-rebuild-lock",
+            "release": document["release"],
+            "android": document["android"],
+            "artifacts": [
+                {key: asset[key] for key in ("role", "name", "sha256", "size")}
+                for asset in document["assets"] if asset["role"] != "base-os"
+            ],
+            "base_os": {"name": "fixture-base.img.gz", "sha256": "ab" * 32, "size": 4096,
+                        "published": False, "url": None},
+        }
+        (self.base / "lock.json").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def run_bootstrap(self, *extra: str, dest: Path | None = None, manifest: Path | None = None) -> subprocess.CompletedProcess:
         destination = dest or self.dest
@@ -558,6 +715,10 @@ exit 99
                         return "inactive\n"
                     return "active\n"
                 if args[1] == "show":
+                    if args[2] == "--property=ActiveState":
+                        if failure == "unsettled-unit" and args[4] == "g98-wx1-ap-recovery.service":
+                            return "failed\n"
+                        return "inactive\n" if args[4].endswith("-ap-recovery.service") else "active\n"
                     return "loaded\n"
             if args[:2] == ["docker", "inspect"]:
                 return json.dumps([{"State": {"Running": True}, "Image": expected_id}])
@@ -566,8 +727,6 @@ exit 99
                 command = args[3:]
                 if command == ["cat", "/proc/1/mountinfo"]:
                     return "\n".join(mountinfo) + "\n"
-                if command[:3] == ["ip", "route", "show"]:
-                    return "default via 192.168.99.1 dev wlan0\n"
                 if command[:2] == ["ip", "-o"]:
                     return "2: wlan0    inet 192.168.99.%d/24 scope global wlan0\n" % (10 + int(name[2:]))
                 if command == ["dumpsys", "connectivity"]:
@@ -581,6 +740,10 @@ exit 99
                     )
                 if command[:2] == ["sh", "-c"]:
                     script = command[2]
+                    if "ip route get 223.5.5.5" in script:
+                        if failure == "no-route":
+                            raise subprocess.CalledProcessError(1, args)
+                        return "223.5.5.5 via 192.168.99.1 dev wlan0 src 192.168.99.11\n"
                     if "nslookup www.baidu.com 223.5.5.5" in script:
                         if failure == "dns":
                             raise subprocess.CalledProcessError(1, args)
@@ -599,8 +762,9 @@ exit 99
             if failure:
                 expected = {
                     "disabled-managed": "managed unit is not enabled",
-                    "inactive-unit": "present per-instance unit is not active",
+                    "unsettled-unit": "present per-instance unit is not settled: g98-wx1-ap-recovery.service (failed)",
                     "invalid-network": "default network is not WIFI+VALIDATED",
+                    "no-route": "has no Wi-Fi default route",
                     "dns": "domestic DNS check failed or timed out",
                     "public": "public connectivity check failed or timed out",
                 }[failure]
@@ -688,6 +852,27 @@ exit 99
                 self.assertNotIn(canary, result.stdout + result.stderr)
                 path.write_text(original, encoding="utf-8")
 
+    def test_booted_instance_rootfs_may_drift_but_never_change_size(self) -> None:
+        self.prepare_real_static_fixture()
+        self.assert_success(self.run_static_python(real_layout=True))
+        state = self.dest / "var/lib/g98-repro"
+        provision_path = state / "provision.json"
+        provision = json.loads(provision_path.read_text(encoding="utf-8"))
+        for entry in provision["instances"]:
+            entry["rootfs_booted"] = True
+        provision_path.write_text(json.dumps(provision, indent=2) + "\n", encoding="utf-8")
+        image = self.dest / "srv/rootfs/wx1/rootfs.ext4"
+        payload = bytearray(image.read_bytes())
+        payload[-1] ^= 0xFF
+        image.write_bytes(bytes(payload))
+        # Android rewrote a block after first boot: the template hash no longer applies.
+        self.assert_success(self.run_static_python(real_layout=True))
+        image.write_bytes(bytes(payload) + b"grown")
+        result = self.run_static_python(real_layout=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("booted rootfs size mismatch: wx1", result.stderr)
+
+
     def test_unpatched_hwsim_module_is_fatal(self) -> None:
         self.prepare_real_static_fixture()
         self.assert_success(self.run_static_python(real_layout=True))
@@ -706,16 +891,18 @@ exit 99
             for unit in ("g98-wx%d-ap-recovery.service" % index, "g98-wx%d-rescan.timer" % index):
                 self.assertIn(["systemctl", "show", "--property=LoadState", "--value", unit], commands)
                 self.assertIn(["systemctl", "is-enabled", unit], commands)
-                self.assertIn(["systemctl", "is-active", unit], commands)
+                # The recovery helper legitimately exits after one restore; verify reads ActiveState
+                # and only rejects states that are neither active nor inactive.
+                self.assertIn(["systemctl", "show", "--property=ActiveState", "--value", unit], commands)
         self.assertTrue(any(args[3:] == ["dumpsys", "connectivity"] for args in commands if args[:2] == ["docker", "exec"]))
         bounded = [
             (args, kwargs) for args, kwargs in calls
-            if args[:4] == ["docker", "exec", "wx1", "sh"] and "223.5.5.5" in args[-1]
+            if args[:4] == ["docker", "exec", "wx1", "sh"] and "223.5.5.5" in args[-1] and "route get" not in args[-1]
         ]
         self.assertEqual(len(bounded), 2)
         self.assertTrue(all(kwargs.get("timeout") == 12 for _, kwargs in bounded))
         self.assertTrue(all("timeout 8" in args[-1] for args, _ in bounded))
-        for failure in ("disabled-managed", "inactive-unit", "invalid-network", "dns", "public"):
+        for failure in ("disabled-managed", "unsettled-unit", "invalid-network", "no-route", "dns", "public"):
             with self.subTest(failure=failure):
                 self.run_live_python_double(failure)
 
@@ -783,11 +970,29 @@ exit 99
         self.assertLess(sysctl_at, enable_at)
         self.assertIn(
             "    if systemctl is-active --quiet NetworkManager.service; then\n"
-            "      systemctl reload NetworkManager.service\n"
+            "      # The unmanaged-wlan drop-in only matters where NM owns the radio; a refused reload must not abort the rebuild.\n"
+            '      systemctl reload NetworkManager.service || echo "bootstrap: NetworkManager reload failed; continuing" >&2\n'
             "    fi",
             source,
         )
         self.assertNotRegex(source, r"systemctl\s+(?:restart|try-restart)\s+NetworkManager")
+        self.assertIn(
+            "    # The host Wi-Fi stack creates a per-instance g98-wifi.prop under /srv/vmdata as soon as it runs,\n"
+            "    # and provisioning reads that tree as unrecorded instance data. Hold it back until wx1..5 exist.\n"
+            "    systemctl stop g98-wifi-ap.service g98-netup.service 2>/dev/null || true\n",
+            source,
+        )
+        self.assertIn('        case "$unit" in g98-wifi-ap.service | g98-netup.service) continue ;; esac\n', source)
+        self.assertIn("  systemctl start g98-netup.service 2>/dev/null || true\n", source)
+        self.assertIn("  if [[ -n \"${G98_REPRO_ASSET_CACHE:-}\" && -d \"${G98_REPRO_ASSET_CACHE}\" ]]; then\n", source)
+        self.assertIn(
+            "      # Only enable here: the recovery unit needs g98-wifi-ap.service to be up (Requisite=), and the\n"
+            "      # AP is deliberately held back until every instance exists. attach_wifi_network starts them.\n"
+            '      [[ -f "/etc/systemd/system/$unit" ]] && systemctl enable "$unit"\n',
+            source,
+        )
+        self.assertIn('      systemctl is-active --quiet "$unit" || systemctl start "$unit" || echo "bootstrap: $unit did not start; continuing" >&2\n', source)
+        self.assertLess(source.index("G98_REPRO_ASSET_CACHE"), source.index('"$SCRIPT_DIR/fetch.py" --manifest'))
         verifier = (ROOT / "verify.sh").read_text(encoding="utf-8")
         for name in (
             "etc/NetworkManager/conf.d/99-g98-unmanaged-wlan.conf",

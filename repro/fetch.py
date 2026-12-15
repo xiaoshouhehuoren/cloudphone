@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import socket
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -303,7 +305,27 @@ def _atomic_promote(part: Path, final: Path, sha256: str, size) -> dict:
     return result
 
 
-def download_asset(document: dict, asset: dict, destination: Path, token="", timeout=60) -> dict:
+TRANSIENT_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, socket.timeout)
+
+
+def download_asset(document: dict, asset: dict, destination: Path, token="", timeout=120, attempts=8) -> dict:
+    """Download an asset, resuming after a broken link instead of aborting the run."""
+    name = str(asset.get("name") or "asset")
+    last = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return _download_asset_once(document, asset, destination, token=token, timeout=timeout)
+        except FetchError:
+            raise
+        except TRANSIENT_ERRORS as exc:
+            last = exc
+            if attempt == attempts:
+                break
+            time.sleep(min(5 * attempt, 30))
+    raise FetchError(f"download failed for {name}: {last}") from None
+
+
+def _download_asset_once(document: dict, asset: dict, destination: Path, token="", timeout=120) -> dict:
     name = _validate_asset_name(asset.get("name"))
     sha256 = _validate_sha256(asset.get("sha256"), name)
     expected_size = _validate_size(asset.get("size"), name)
@@ -380,8 +402,9 @@ def download_asset(document: dict, asset: dict, destination: Path, token="", tim
                     handle.write(chunk)
                 handle.flush()
                 os.fsync(handle.fileno())
-        except Exception:
-            if mode == "wb":
+        except Exception as exc:
+            # Keep a partial body so the retry can resume; only a proven oversize is discarded.
+            if isinstance(exc, FetchError):
                 try:
                     part.unlink()
                 except FileNotFoundError:
@@ -405,7 +428,7 @@ def download_asset(document: dict, asset: dict, destination: Path, token="", tim
     return result
 
 
-def fetch_selected(manifest_path: Path, destination: Path, only=None, timeout=60) -> list:
+def fetch_selected(manifest_path: Path, destination: Path, only=None, timeout=120) -> list:
     document = load_manifest(manifest_path)
     selectors = set()
     for group in only or []:
@@ -443,7 +466,7 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path, default=Path("manifest.json"))
     parser.add_argument("--dest", type=Path, default=Path("downloads"))
     parser.add_argument("--only", action="append", help="asset role/name; repeat or comma-separate")
-    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--json", action="store_true", help="print a machine-readable receipt")
     args = parser.parse_args(argv)
     if args.timeout <= 0:

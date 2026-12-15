@@ -7,10 +7,17 @@ ignores) into --dest, preserving the relative layout. Build output, caches and
 secrets the project ignores never enter the repository.
 """
 import argparse
+import fnmatch
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+
+# Paths the project tracks or leaves untracked but that must never enter a
+# published snapshot: the board identity table and the one-off SSH helpers
+# that carry the live root passphrase.
+DEFAULT_EXCLUDES = ("build/wx-identities.conf", "repro/_getscreen*.py")
 
 
 def inventory(source: Path):
@@ -36,7 +43,14 @@ def main(argv=None) -> int:
     if dest == source or source in dest.parents:
         print("sync: destination must live outside the source tree", file=sys.stderr)
         return 2
-    paths = inventory(source)
+    kept, skipped = [], []
+    for item in inventory(source):
+        rel = item.decode("utf-8", "surrogateescape")
+        if any(fnmatch.fnmatchcase(rel, pattern) for pattern in DEFAULT_EXCLUDES):
+            skipped.append(rel)
+            continue
+        kept.append(item)
+    paths = kept
     if dest.exists():
         shutil.rmtree(dest)
     copied, missing, failed = 0, [], []
@@ -53,7 +67,7 @@ def main(argv=None) -> int:
             copied += 1
         except OSError as exc:
             failed.append(f"{rel}: {exc}")
-    print(f"sync: copied={copied} missing={len(missing)} failed={len(failed)}")
+    print(f"sync: copied={copied} missing={len(missing)} failed={len(failed)} skipped={len(skipped)}")
     for name in missing[:10]:
         print(f"sync: missing {name}", file=sys.stderr)
     for name in failed[:10]:

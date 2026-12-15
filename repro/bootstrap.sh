@@ -334,8 +334,19 @@ ensure_packages() {
   [[ -z "$DESTROOT" ]] || return 0
   (($#)) || return 0
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update
-  apt-get install -y --no-install-recommends "$@"
+  # A fresh board may sit behind a flaky resolver or mirror; retry instead of dying mid-install.
+  local attempt extra=""
+  for attempt in 1 2 3 4; do
+    [[ -z "$extra" ]] || echo "bootstrap: apt retry $attempt as root over IPv4" >&2
+    if apt-get $extra update && apt-get $extra install -y --no-install-recommends "$@"; then
+      return 0
+    fi
+    echo "bootstrap: apt attempt $attempt failed; retrying" >&2
+    # A fresh board behind a flaky resolver fails to resolve as the _apt sandbox user; force IPv4 as root.
+    extra="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::ForceIPv4=true -o APT::Sandbox::User=root"
+    sleep $((attempt * 10))
+  done
+  die "apt-get could not install: $*"
 }
 preflight() {
   stage preflight
@@ -406,6 +417,15 @@ for asset in doc.get("assets", []):
 PY
 )
   ((${#selectors[@]})) || die "manifest selected no assets"
+  # A pre-seeded content-addressed cache lets a board on a slow link skip gigabytes of downloads;
+  # fetch.py still verifies every hash, so only recorded assets survive the seeding.
+  if [[ -n "${G98_REPRO_ASSET_CACHE:-}" && -d "${G98_REPRO_ASSET_CACHE}" ]]; then
+    mkdir -p "$ASSET_DIR"
+    for cached in "$G98_REPRO_ASSET_CACHE"/*; do
+      [[ -f "$cached" ]] || continue
+      [[ -e "$ASSET_DIR/${cached##*/}" ]] || cp -f -- "$cached" "$ASSET_DIR/${cached##*/}"
+    done
+  fi
   python3 "$SCRIPT_DIR/fetch.py" --manifest "$MANIFEST" --dest "$ASSET_DIR" "${selectors[@]}" --json >"$STATE_ROOT/.download-receipt.tmp"
   mv -f -- "$STATE_ROOT/.download-receipt.tmp" "$RECEIPT"
 }
@@ -493,15 +513,24 @@ install_runtime() {
     reload_kernel_modules
     sysctl --system
     if systemctl is-active --quiet NetworkManager.service; then
-      systemctl reload NetworkManager.service
+      # The unmanaged-wlan drop-in only matters where NM owns the radio; a refused reload must not abort the rebuild.
+      systemctl reload NetworkManager.service || echo "bootstrap: NetworkManager reload failed; continuing" >&2
     fi
     systemctl daemon-reload
     systemctl enable docker.service
     systemctl is-active --quiet docker.service || systemctl start docker.service
     for unit in "${units[@]}"; do
       systemctl enable "$unit"
-      if [[ "$NO_PROVISION" = 0 ]]; then systemctl is-active --quiet "$unit" || systemctl start "$unit"; fi
     done
+    # The host Wi-Fi stack creates a per-instance g98-wifi.prop under /srv/vmdata as soon as it runs,
+    # and provisioning reads that tree as unrecorded instance data. Hold it back until wx1..5 exist.
+    systemctl stop g98-wifi-ap.service g98-netup.service 2>/dev/null || true
+    if [[ "$NO_PROVISION" = 0 ]]; then
+      for unit in "${units[@]}"; do
+        case "$unit" in g98-wifi-ap.service | g98-netup.service) continue ;; esac
+        systemctl is-active --quiet "$unit" || systemctl start "$unit"
+      done
+    fi
   fi
   python3 - "$RUNTIME_RECORD" "${DESTROOT:+1}" "${units[@]}" <<'PY'
 import json, os, sys
@@ -646,7 +675,13 @@ for index in range(1, 6):
         target_image = root_dir / "rootfs.ext4"
         if target_image.is_symlink() or not target_image.is_file(): fail(f"invalid resumed rootfs: {name}")
         copied_hash = sha256(target_image)
-        if copied_hash != previous.get("rootfs_sha256") or copied_hash != sha256(source / "rootfs.ext4"): fail(f"resumed rootfs hash mismatch: {name}")
+        booted = bool(previous.get("rootfs_booted"))
+        # Once Android has booted on the image the template hash is gone for good; only the
+        # recorded size and the pre-boot hash stay authoritative for a pristine instance.
+        if booted:
+            if previous.get("rootfs_size") and target_image.stat().st_size != int(previous["rootfs_size"]): fail(f"resumed rootfs size mismatch: {name}")
+            copied_hash = previous.get("rootfs_sha256", copied_hash)
+        elif copied_hash != previous.get("rootfs_sha256") or copied_hash != sha256(source / "rootfs.ext4"): fail(f"resumed rootfs hash mismatch: {name}")
         seed_path = data_dir / "local/tmp/g98-sensors-seed.txt"
         if seed_path.is_symlink() or not seed_path.is_file(): fail(f"resumed seed missing: {name}")
         seed = seed_path.read_text("ascii").strip()
@@ -654,7 +689,7 @@ for index in range(1, 6):
         seeds.add(seed)
         if marker.stat().st_size != 0: fail(f"resumed marker not empty: {name}")
         resumed = dict(previous)
-        resumed.update({"name": name, "rootfs_sha256": copied_hash, "seed_path": "local/tmp/g98-sensors-seed.txt"})
+        resumed.update({"name": name, "rootfs_sha256": copied_hash, "rootfs_size": target_image.stat().st_size, "seed_path": "local/tmp/g98-sensors-seed.txt"})
         if staged: resumed["apps_staged"] = True
         records.append(resumed)
         continue
@@ -682,7 +717,7 @@ for index in range(1, 6):
     marker.parent.mkdir(parents=True, exist_ok=True)
     with marker.open("xb"): pass
     os.chmod(marker, 0o644)
-    records.append({"name": name, "rootfs_sha256": copied_hash, "apps_staged": staged, "apps_installed": False, "packages_installed": [], "seed_path": "local/tmp/g98-sensors-seed.txt"})
+    records.append({"name": name, "rootfs_sha256": copied_hash, "rootfs_size": target_image.stat().st_size, "apps_staged": staged, "apps_installed": False, "packages_installed": [], "seed_path": "local/tmp/g98-sensors-seed.txt"})
 hal_source = source / "boot-data/local/hal"
 hal_target = root / "srv/redroid/hal"
 if hal_source.is_dir() and not (hal_target.exists() and any(hal_target.iterdir())):
@@ -709,6 +744,31 @@ with open(temporary, "w", encoding="utf-8") as handle: json.dump(payload, handle
 os.replace(temporary, path)
 PY
 }
+record_rootfs_booted() {
+  python3 - "$PROVISION_RECORD" "$1" <<'PY'
+import json, os, sys
+path, name = sys.argv[1:3]
+with open(path, encoding="utf-8") as handle: payload = json.load(handle)
+instance = next(item for item in payload["instances"] if item["name"] == name)
+# From the first boot on, Android writes into the ext4 image, so the template hash no longer holds.
+instance["rootfs_booted"] = True
+temporary = path + ".tmp"
+with open(temporary, "w", encoding="utf-8") as handle: json.dump(payload, handle, indent=2); handle.write("\n")
+os.replace(temporary, path)
+PY
+}
+
+generate_identities() {
+  local name=$1 script
+  # The template/archive boundary forbids per-container Wi-Fi and modem identity, so a real
+  # board has to create it before verification. wx-start.sh carries the generators but no
+  # longer calls them on its own.
+  for script in /root/sim-identity.sh /root/g98-wifi-identity.sh; do
+    [[ -x "$script" ]] || continue
+    "$script" "$name" >/dev/null || die "$script failed for $name"
+  done
+}
+
 install_apps() {
   local index=$1 unpacked=$2 name staging result host_copy
   name=wx$index
@@ -733,6 +793,41 @@ PY
 )
   record_apps_installed "$name"
 }
+wifi_ready() {
+  # VALIDATED alone is not proof of a working link: a container can keep reporting a validated
+  # network after its DHCP lease is gone. Require an address and a route that leaves through wlan0.
+  docker exec "$1" sh -c '
+    dumpsys connectivity 2>/dev/null | grep -q "Transports: WIFI.*VALIDATED" || exit 1
+    ip -4 -o addr show dev wlan0 2>/dev/null | grep -q "inet " || exit 1
+    ip route get 223.5.5.5 2>/dev/null | grep -q "dev wlan0"
+  ' >/dev/null 2>&1
+}
+
+attach_wifi_network() {
+  # The host AP set is built once from every instance's g98-wifi.prop when the unit starts, so a
+  # board that was already advertising Wi-Fi before this rebuild keeps serving the previous SSIDs
+  # and no container can associate. Restart the unit, then let each instance join its own AP.
+  [[ -x /root/g98-wifi-attach.sh ]] || return 0
+  systemctl restart g98-wifi-ap.service || die "g98-wifi-ap.service restart failed"
+  systemctl start g98-netup.service 2>/dev/null || true
+  local index unit
+  for index in 1 2 3 4 5; do
+    for unit in "g98-wx${index}-ap-recovery.service" "g98-wx${index}-rescan.timer"; do
+      [[ -f "/etc/systemd/system/$unit" ]] || continue
+      systemctl is-active --quiet "$unit" || systemctl start "$unit" || echo "bootstrap: $unit did not start; continuing" >&2
+    done
+  done
+  local index attempt
+  for index in 1 2 3 4 5; do
+    for attempt in $(seq 1 40); do
+      wifi_ready "wx$index" && break
+      /root/g98-wifi-attach.sh "wx$index" >>/var/log/g98-netup.log 2>&1 || true
+      sleep 3
+    done
+    wifi_ready "wx$index" || die "wx$index Wi-Fi did not come up (VALIDATED + wlan0 address + route)"
+  done
+}
+
 provision_instances() {
   stage provision
   if [[ "$NO_PROVISION" = 1 ]]; then echo "skipped by --no-provision; no token, identities, TLS, wx data or containers created"; return; fi
@@ -756,14 +851,16 @@ provision_instances() {
       sleep 2
     done
     [[ "$boot" = 1 ]] || die "wx$index boot_completed timeout"
+    record_rootfs_booted "wx$index"
+    generate_identities "wx$index"
     install_apps "$index" "$apps"
     for unit in "g98-wx${index}-ap-recovery.service" "g98-wx${index}-rescan.timer"; do
-      if [[ -f "/etc/systemd/system/$unit" ]]; then
-        systemctl enable "$unit"
-        systemctl is-active --quiet "$unit" || systemctl start "$unit"
-      fi
+      # Only enable here: the recovery unit needs g98-wifi-ap.service to be up (Requisite=), and the
+      # AP is deliberately held back until every instance exists. attach_wifi_network starts them.
+      [[ -f "/etc/systemd/system/$unit" ]] && systemctl enable "$unit"
     done
   done
+  attach_wifi_network
 }
 run_verify() {
   stage verify

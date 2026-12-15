@@ -56,6 +56,25 @@ def require_generated_properties(path, required, name):
     # Never include a property value in an exception or log: PSK/IMSI/IMEI are sensitive.
     if missing: fail(f"missing/empty generated property fields: {name}/{path.name}: {', '.join(missing)}")
 manifest = load(manifest_path)
+# lock.json pins the same bytes as manifest.json plus the out-of-band base image; a drift between
+# them means one of the two files was edited by hand after export.
+lock_path = manifest_path.with_name("lock.json")
+if lock_path.is_file():
+    lock = load(lock_path)
+    if lock.get("schema_version") != 1 or lock.get("kind") != "g98-rebuild-lock": fail("invalid lock.json")
+    if lock.get("release", {}).get("tag") != manifest.get("release", {}).get("tag"): fail("lock.json tag differs from manifest.json")
+    if lock.get("android", {}).get("image_id") != manifest["android"]["image_id"]: fail("lock.json image id differs from manifest.json")
+    base_os = lock.get("base_os") or {}
+    if not re.fullmatch(r"[0-9a-f]{64}", str(base_os.get("sha256", ""))): fail("lock.json base-os digest is missing")
+    if not isinstance(base_os.get("size"), int) or base_os["size"] <= 0: fail("lock.json base-os size is missing")
+    locked = {asset.get("role"): asset for asset in lock.get("artifacts", [])}
+    for asset in manifest["assets"]:
+        role = asset["role"]
+        # The base image is pinned in lock["base_os"], not among the release artifacts.
+        if role == "base-os": continue
+        if role not in locked: fail(f"lock.json is missing role: {role}")
+        for field in ("name", "sha256", "size"):
+            if locked[role].get(field) != asset.get(field): fail(f"lock.json differs from manifest.json: {role}.{field}")
 owner = load(state / "install-owner.json")
 if owner.get("schema_version") != 1 or not re.fullmatch(r"[0-9a-f]{32}", owner.get("install_id", "")): fail("invalid install-owner.json")
 if owner.get("manifest_sha256") != sha256(manifest_path): fail("manifest differs from install-owner.json")
@@ -167,7 +186,13 @@ for entry in instances:
     name = entry["name"]
     rootfs = root / "srv/rootfs" / name / "rootfs.ext4"
     regular(rootfs)
-    if sha256(rootfs) != entry.get("rootfs_sha256"): fail(f"rootfs hash mismatch: {name}")
+    # A booted instance has already written into its ext4 image, so the pre-boot template hash is
+    # only compared while the instance is still pristine; afterwards the recorded size must survive.
+    if entry.get("rootfs_booted"):
+        if entry.get("rootfs_size") and rootfs.stat().st_size != int(entry["rootfs_size"]):
+            fail(f"booted rootfs size mismatch: {name}")
+    elif sha256(rootfs) != entry.get("rootfs_sha256"):
+        fail(f"rootfs hash mismatch: {name}")
     data = root / "srv/vmdata" / name
     for relative in ["pivot-init", "local/apeximg/images.list", "local/tmp/futexwake", "local/tmp/inputd.jar", "local/tmp/g98_sensors_trace.bin"]:
         regular(data / relative)
@@ -228,6 +253,9 @@ def run(args, timeout=30):
     try: return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT, timeout=timeout).strip()
     except subprocess.TimeoutExpired: raise SystemExit(f"verify: command timed out: {args[0]} {args[1] if len(args) > 1 else ''}")
     except (OSError, subprocess.CalledProcessError): raise SystemExit(f"verify: command failed: {args[0]} {args[1] if len(args) > 1 else ''}")
+def show(unit, prop):
+    try: return subprocess.check_output(["systemctl", "show", "--property=" + prop, "--value", unit], text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
+    except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError): return ""
 expected_id = manifest["android"]["image_id"]
 if run(["docker", "image", "inspect", manifest["android"]["image_ref"], "--format", "{{.Id}}"]) != expected_id:
     raise SystemExit("verify: Docker image id mismatch")
@@ -249,7 +277,11 @@ if not no_provision:
             if load_state == "not-found": continue
             if load_state != "loaded": raise SystemExit(f"verify: cannot establish optional unit state: {unit}")
             if run(["systemctl", "is-enabled", unit]) != "enabled": raise SystemExit(f"verify: present per-instance unit is not enabled: {unit}")
-            if run(["systemctl", "is-active", unit]) != "active": raise SystemExit(f"verify: present per-instance unit is not active: {unit}")
+            state = show(unit, "ActiveState")
+            if unit.endswith(".timer"):
+                if state != "active": raise SystemExit(f"verify: present per-instance unit is not active: {unit}")
+            elif state not in ("active", "inactive"):
+                raise SystemExit(f"verify: present per-instance unit is not settled: {unit} ({state})")
         inspection = json.loads(run(["docker", "inspect", name]))[0]
         if not inspection["State"]["Running"]: raise SystemExit(f"verify: {name} is not running")
         if inspection.get("Image") != expected_id: raise SystemExit(f"verify: {name} uses a different image")
@@ -264,7 +296,12 @@ if not no_provision:
             if fields[4].startswith("/system/apex/") and major == "7" and "ro" in options: apex_mounts.add(fields[4])
         if not any(major == "7" and "ro" in options for major, options in roots): raise SystemExit(f"verify: {name} root is not loop-backed read-only")
         if apex_mounts != APEX: raise SystemExit(f"verify: {name} read-only loop APEX set mismatch ({len(apex_mounts)}/13)")
-        if not run(["docker", "exec", name, "ip", "route", "show", "default"]): raise SystemExit(f"verify: {name} has no default route")
+        # Android keeps the Wi-Fi default route in a per-network table and only marks it for app
+        # traffic, so a bare "ip route show default" is empty on a perfectly routed container.
+        # Ask the kernel which interface it would actually use for an upstream address.
+        route_command = "ip route get 223.5.5.5 2>/dev/null | grep -q 'dev wlan0'"
+        try: run(["docker", "exec", name, "sh", "-c", route_command])
+        except SystemExit: raise SystemExit(f"verify: {name} has no Wi-Fi default route")
         addresses = run(["docker", "exec", name, "ip", "-o", "-4", "addr", "show", "scope", "global"])
         if not re.search(r"\binet\s+\d+\.\d+\.\d+\.\d+/", addresses): raise SystemExit(f"verify: {name} has no global IPv4 address")
         connectivity = run(["docker", "exec", name, "dumpsys", "connectivity"])

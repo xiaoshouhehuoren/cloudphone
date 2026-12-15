@@ -91,10 +91,11 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     template = json.loads(args.template.read_text(encoding="utf-8"))
     base_os = None
-    if args.base_os_url:
+    if args.base_os_url or args.base_os_sha256 or args.base_os_size is not None:
+        # The base image may be distributed out of band: pin its digest without a URL.
         base_os = {"url": args.base_os_url, "sha256": args.base_os_sha256, "size": args.base_os_size}
         if not base_os["sha256"] or not base_os["size"]:
-            die("base-os url needs --base-os-sha256 and --base-os-size")
+            die("base-os needs --base-os-sha256 and --base-os-size (url optional)")
     manifest = build(template, args.export_dir, args.repository, args.tag, args.revision, args.built_at, base_os)
     out = args.out or (args.export_dir / "manifest.json")
     out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

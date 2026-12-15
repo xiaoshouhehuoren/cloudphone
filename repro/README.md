@@ -13,7 +13,8 @@ This directory ships inside the private `xiaoshouhehuoren/g98-repro` repository 
 - `test_repro.py`: offline security tests and a complete five-instance rehearsal using tiny synthetic fixtures.
 - `test_export.py`: offline tests for the golden-board exporter (archive contracts, redaction, and scan scope).
 - `build_manifest.py`: fills a complete `manifest.json` from the exporter's `SHA256SUMS`, refusing a missing or drifted asset.
-- `export-golden.sh`: the golden-board exporter that produced the v1.0.1 assets; the bootstrap never runs it.
+- `lock.json`: the pinned digest of every release asset, the out-of-band base image, and the last unattended live rebuild that passed `verify: LIVE PASS`. `verify.sh` refuses to run when it drifts from `manifest.json`. It is also published as an extra asset of the current release, so `gh release download` fetches it together with the archives; that copy is informational and the cross-check always uses the one next to `manifest.json`.
+- `export-golden.sh`: the golden-board exporter that produced the v1.0.2 assets; the bootstrap never runs it.
 - `../docs/PITFALLS.zh-CN.md`: every trap hit on the golden board (kernel platform-bus fix, Wi-Fi restore order, container start path, exporter pins) with symptom, cause and fix.
 
 ## Safety and privacy boundary
@@ -30,7 +31,7 @@ The bootstrap rejects dangerous asset names, archive path traversal, escaping li
 
 | Role | Asset name | Full provisioning |
 | --- | --- | --- |
-| `base-os` | `g98-rk3588-armbian-arm64.img.gz` | Optional/reserved; never flashed by these scripts |
+| `base-os` | `g98-rk3588-armbian-arm64.img.gz` | Optional/reserved; pinned by `lock.json`, never flashed by these scripts |
 | `android-image` | `android-13-fuxi-v14-arm64.tar.gz` | Required |
 | `android-runtime-template` | `android-runtime-template.tar.gz` | Required |
 | `kernel` | `kernel.tar.gz` | Required unless `--skip-kernel` |
@@ -46,7 +47,7 @@ The Android asset is fixed to:
 
 The Docker export alone is **not** the complete Android v14 runtime. A full rebuild also requires the locked runtime template, including `rootfs.ext4`, `pivot-init`, the 13 APEX images, and the permitted static `local` payload.
 
-Optional `base-os` and `provenance` entries may remain `null` when they are not selected. Every selected asset must have an HTTPS/HTTP/`file://` URL, a 64-character lowercase SHA-256, and an exact integer byte size.
+Optional `provenance` may remain `null` when it is not selected. `base-os` keeps a pinned SHA-256 and byte size in `lock.json` without a URL: the Armbian base image is flashed to a blank board out of band, so the Release does not serve it. Every selected asset must have an HTTPS/HTTP/`file://` URL, a 64-character lowercase SHA-256, and an exact integer byte size.
 
 ## Private GitHub authentication
 
@@ -72,6 +73,8 @@ python3 fetch.py --manifest manifest.json --dest ./assets --only kernel --only r
 Downloads use `NAME.part`. A valid HTTP 206 response with a matching `Content-Range` resumes the partial file; other responses safely restart it. Only a complete file that passes byte size, SHA-256, and private-material checks is promoted with atomic `os.replace`. Existing valid final files are reused; an existing invalid or unexpected final file is not silently overwritten.
 
 For offline use, point asset URLs at `file:///path/to/NAME`. File inputs do not support append resume, but use the same verification and atomic final promotion.
+
+The fetch stage can reuse a local content-addressed cache on a slow link: export `G98_REPRO_ASSET_CACHE=/path/to/assets` and the bootstrap copies any missing recorded file in before running the downloader. Every hash is still verified against the manifest, and the cache lives outside the installation state root so it never counts as installation data.
 
 ## Real ARM64 installation
 
@@ -115,6 +118,45 @@ sudo ./bootstrap.sh --manifest manifest.json --provision
 - The same owner and same manifest permit an idempotent resume; local token, TLS, identities, sensor seeds, and completed rootfs copies are preserved.
 - A changed manifest, mismatched owner, missing provision record for existing data, partial unsafe state, or unexpected container causes refusal.
 - The scripts never convert an existing board into an owned installation and never solve refusal by deleting data. Use a genuinely clean target for a different manifest.
+
+### Rebuilding an already-provisioned board
+
+A board that was provisioned once is not clean, even after the containers are removed. The supported way to rebuild it from scratch destroys everything under these paths, so take any needed copy first:
+
+```sh
+for i in 1 2 3 4 5; do
+  systemctl stop "g98-wx@$i.service"; systemctl disable "g98-wx@$i.service"
+done
+docker rm -f wx1 wx2 wx3 wx4 wx5 t1 || true
+systemctl stop g98-wifi-ap.service
+for path in /srv/redroid /srv/rootfs /srv/vmdata; do
+  for _ in 1 2 3; do mountpoint -q "$path" && umount -l "$path"; done
+done
+rm -rf /srv/vmdata /srv/rootfs /srv/redroid /var/lib/g98-repro
+mkdir -p /srv/redroid
+rm -rf /run/g98-wifi /run/g98-netup-wx1.pid /run/g98-netup-wx2.pid \
+       /run/g98-netup-wx3.pid /run/g98-netup-wx4.pid /run/g98-netup-wx5.pid
+rm -f /etc/g98/cloudphone.token /etc/g98/tls/console.key /etc/g98/tls/console.crt
+rm -rf /root/webconsole
+rm -f /etc/systemd/system/g98-wx@.service
+systemctl daemon-reload
+systemctl reset-failed
+```
+
+Each removal is load-bearing:
+
+- `/srv/redroid`, `/srv/rootfs`, and `/srv/vmdata` must be unmounted before deletion; a container overlay can leave `/srv/redroid` busy and make every later copy fail.
+- `/root/webconsole` must be removed as a whole directory. Deleting only the files the bootstrap regenerates leaves the previous console TLS material behind, and verification rejects a restored console key and certificate.
+- `/run/g98-wifi` holds the host access-point config generated from the previous instances' `g98-wifi.prop` files. It is regenerated on the next `g98-wifi-ap.service` start, so leaving it in place makes all five instances broadcast SSIDs that no longer match their stored credentials.
+- The instance unit template, the console token, and the console TLS pair are created by the bootstrap and must not survive into the new installation.
+
+Then rerun the same command:
+
+```sh
+sudo ./bootstrap.sh --manifest ./manifest.json
+```
+
+The bootstrap restarts `g98-wifi-ap.service` after provisioning and re-attaches each instance until its default network reports `WIFI` with `VALIDATED`; the stage fails instead of leaving an instance without connectivity. Use `systemd-run --unit=rebuild --collect --property=KillMode=none` with `script -f` when the rebuild must survive an SSH disconnect.
 
 ## Isolated destdir rehearsal
 
