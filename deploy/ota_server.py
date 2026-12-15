@@ -26,9 +26,18 @@ MAX_MANIFEST_BYTES = 256 * 1024
 DEFAULT_DEVICE_PROFILE = 'oneplus9-lemonade-v1'
 DEFAULT_FINGERPRINT = 'OnePlus/OnePlus9/OnePlus9:13/TP1A.220905.001/R.159cc58-4e9e-182b9f:user/release-keys'
 
-PORTAL_HOST = ('127.0.0.1', 18889)
+def _portal_host():
+    raw = os.environ.get('G98_PORTAL_HOST', '127.0.0.1:18889').strip()
+    host, sep, port = raw.rpartition(':')
+    if not sep or not port.isdigit() or not host:
+        host, port = '127.0.0.1', '18889'
+    return host, int(port)
+
+
+PORTAL_HOST = _portal_host()
 PORTAL_PATH = Path(__file__).resolve().parent / 'portal.html'
 DASH_TOKEN_FILE = '/etc/g98/dash.token'
+PUBLIC_BASE = os.environ.get('G98_PUBLIC_BASE', '').rstrip('/')
 REMOTE_STATE = os.path.join(str(ROOT), 'state', 'remote_state.json')
 REMOTE_TOKEN_TTL = 300
 REMOTE_TOKEN_USES = 2
@@ -574,7 +583,7 @@ class OtaHandler(SimpleHTTPRequestHandler):
             _plog('mint device=%s node=%s facing=%s ip=%s' % (device, node, facing, self.client_address[0]))
             host = (self.headers.get('Host') or 'sales-ck.kuaihuoyun.com').split(':')[0]
             return self._json_plain(200, {'ok': True, 'token': token,
-                                          'url': 'https://%s/r/%s' % (host, token),
+                                          'url': '%s/r/%s' % (PUBLIC_BASE or ('https://%s' % host), token),
                                           'expires_in': REMOTE_TOKEN_TTL,
                                           'device': device, 'node': node, 'facing': facing})
         if path == '/api/remote/revoke-device':
