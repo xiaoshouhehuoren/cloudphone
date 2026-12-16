@@ -1,0 +1,209 @@
+G98 console3 + wx-touchd uinput candidate isolated validation (wx6)
+Date: 2026-12-17 03:13-03:20 +08:00
+Host: bdy-g98, kernel 6.18.48-ophub-g98
+Scope: isolated wx6 only (image g98/redroid-panthor-rt:13-fuxi-v14); production wx1-wx5 and production units/files were not switched.
+
+Candidate artifacts:
+- console3.py SHA-256: 46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27 (production snapshot 82012b... + console3-uinput-only.patch)
+- wx-touchd.py SHA-256: f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9 (production snapshot 8684f7... + wx-touchd-uinput-only.patch)
+- g98-texthelper.apk SHA-256: 7f7a4f02e4c8e3d4e389fc89f3be41eacfed4a32d8299eb7f88f1dfdeadff12c
+- stage archive SHA-256: 58ac8a6856d6a6346b13bd84989633aa48a9d2e667cf0964b8593a1ebc549f78
+
+Console3 environment in the isolated test:
+  G98_TOUCH_BACKEND=inputd
+  G98_TOUCH_BACKEND_BY_INSTANCE=wx6=uinput
+  G98_TOUCH_CLIPBOARD_HELPER=1
+
+Result: candidate console3 routed touch/key/text for wx6 through its per-instance uinput socket. `touch_send` produced T/K events through wx-touchd/uinput without spawning inputd; `type_text` pasted Chinese + emoji into Settings SearchAutoComplete via the clipboard helper; focus and screenshot verified. Isolated service/container/config/helper/socket/nodes/manifest were cleaned up; production baseline hashes and states remained unchanged.
+
+== Successful probe JSON (m05266) ==
+{
+  "backend_wx1_default": "inputd",
+  "backend_wx6": "uinput",
+  "clipboard_helper": true,
+  "focus_after_paste": [
+    "mCurFocusedWindow=android.os.BinderProxy@f9d5d6d softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{3433887 uid=10045 pid=6210 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@c033860 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{2264ba9 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@99183bf finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2264ba9 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "focus_before_paste": [
+    "mCurFocusedWindow=android.os.BinderProxy@f9d5d6d softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{3433887 uid=10045 pid=6210 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@c033860 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{2264ba9 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@99183bf finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2264ba9 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "input_daemon_wx6_is_none": true,
+  "input_ready_wx6": true,
+  "inputd_processes": "",
+  "key_back_via_uinput": true,
+  "screencap_rc": 0,
+  "settings_after_back": true,
+  "settings_visible": true,
+  "subsettings_via_uinput": true,
+  "top_after_back": "topResumedActivity=ActivityRecord{23956f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t10}",
+  "top_after_focus_tap": "topResumedActivity=ActivityRecord{b04ec89 u0 com.android.settings.intelligence/.search.SearchActivity} t10}",
+  "top_after_touch": "topResumedActivity=ActivityRecord{309a75b u0 com.android.settings/.SubSettings} t10}",
+  "top_final": "topResumedActivity=ActivityRecord{b04ec89 u0 com.android.settings.intelligence/.search.SearchActivity} t10}",
+  "top_initial": "topResumedActivity=ActivityRecord{23956f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t10}",
+  "touch_settings_row": true,
+  "type_text": [
+    true,
+    ""
+  ]
+}
+
+== Pre-cleanup service, manifest and production baseline ==
+captured_at: 2026-12-17T03:19:31+08:00
+host: bdy-g98
+kernel: 6.18.48-ophub-g98
+
+== isolated service ==
+MainPID=2440209
+Result=success
+NRestarts=0
+Id=g98-console3-poc-touchd@6.service
+ActiveState=active
+SubState=running
+FragmentPath=/etc/systemd/system/g98-console3-poc-touchd@.service
+DropInPaths=/etc/systemd/system/g98-console3-poc-touchd@6.service.d/10-g98-uinput.conf
+
+== isolated journal (tail) ==
+Dec 17 03:13:49 bdy-g98 systemd[1]: Starting g98-console3-poc-touchd@6.service - G98 isolated console3 uinput validation...
+Dec 17 03:13:50 bdy-g98 python3[2440209]: [wx-touchd wx6] screen 1080x2400
+Dec 17 03:13:50 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: READY
+Dec 17 03:13:50 bdy-g98 python3[2440209]: [wx-touchd wx6] uinput ready pid=2440632
+Dec 17 03:13:50 bdy-g98 python3[2440209]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6.sock.ready
+Dec 17 03:13:55 bdy-g98 python3[2440210]: provisioned wx6: nodes=2 configs=2 helper=managed
+Dec 17 03:13:55 bdy-g98 python3[2440210]: ready file: /run/g98/wx-touch-6.sock.ready
+Dec 17 03:13:55 bdy-g98 python3[2440209]: [wx-touchd wx6] provisioning ready
+Dec 17 03:13:55 bdy-g98 python3[2440209]: [wx-touchd wx6] unix /run/g98/wx-touch-6.sock
+Dec 17 03:13:55 bdy-g98 python3[2440209]: [wx-touchd wx6] tcp 127.0.0.1:18196
+Dec 17 03:13:55 bdy-g98 systemd[1]: Started g98-console3-poc-touchd@6.service - G98 isolated console3 uinput validation.
+Dec 17 03:14:20 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 860", "w": 1080, "h": 2400}
+Dec 17 03:14:30 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "K 4", "w": 1080, "h": 2400}
+Dec 17 03:14:42 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IGNvbnNvbGUzIHVpbnB1dCDinIU=", "w": 1080, "h": 2400}
+Dec 17 03:15:26 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 860", "w": 1080, "h": 2400}
+Dec 17 03:15:36 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "K 4", "w": 1080, "h": 2400}
+Dec 17 03:15:48 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IGNvbnNvbGUzIHVpbnB1dCDinIU=", "w": 1080, "h": 2400}
+Dec 17 03:16:29 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 860", "w": 1080, "h": 2400}
+Dec 17 03:16:37 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 760", "w": 1080, "h": 2400}
+Dec 17 03:16:37 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "K 4", "w": 1080, "h": 2400}
+Dec 17 03:16:47 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IGNvbnNvbGUzIHVpbnB1dCDinIU=", "w": 1080, "h": 2400}
+Dec 17 03:17:09 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 860", "w": 1080, "h": 2400}
+Dec 17 03:17:09 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "K 4", "w": 1080, "h": 2400}
+Dec 17 03:17:13 bdy-g98 python3[2440209]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IGNvbnNvbGUzIHVpbnB1dCDinIU=", "w": 1080, "h": 2400}
+
+== ready markers ==
+srw-------. 1 root root   0 Dec 17 03:13 /run/g98/wx-touch-6.sock
+-rw-------. 1 root root 199 Dec 17 03:13 /run/g98/wx-touch-6.sock.ready
+-- ready --
+{"container": "wx6", "container_id": "950fdabd7b926600a74d0916e62a7cdb127f627504a62f8e89f7e72f6d60cb9d", "device_suffix": "-c3poc", "instance": 6, "managed_by": "g98-uinput-provision", "version": 1}
+
+== isolated manifest ==
+{
+  "configs": {
+    "idc": "/data/system/devices/idc/Vendor_6770_Product_7574.idc",
+    "keylayout": "/data/system/devices/keylayout/Vendor_6770_Product_756b.kl"
+  },
+  "container": "wx6",
+  "container_id": "950fdabd7b926600a74d0916e62a7cdb127f627504a62f8e89f7e72f6d60cb9d",
+  "created_dirs": [
+    "/data/system/devices",
+    "/data/system/devices/idc",
+    "/data/system/devices/keylayout"
+  ],
+  "device_suffix": "-c3poc",
+  "helper": {
+    "installed_by_us": true,
+    "package": "com.g98.texthelper",
+    "preexisting": false
+  },
+  "instance": 6,
+  "nodes": {
+    "keyboard": "/dev/input/event-g98-wx6-keyboard",
+    "touch": "/dev/input/event-g98-wx6-touch"
+  },
+  "version": 1
+}
+
+== isolated container config ==
+/data/system/devices/idc:
+total 4
+-rw-r--r-- 1 root root 124 2026-12-16 19:13 Vendor_6770_Product_7574.idc
+
+/data/system/devices/keylayout:
+total 4
+-rw-r--r-- 1 root root 2676 2026-12-16 19:13 Vendor_6770_Product_756b.kl
+package:com.g98.texthelper
+com.android.inputmethod.latin/.LatinIME
+
+== production containers ==
+wx1 Up 12 hours
+wx2 Up 12 hours
+wx3 Up 12 hours
+wx4 Up 12 hours
+wx5 Up 12 hours
+wx6 Up 7 minutes
+
+== production units ==
+MainPID=1352104
+Id=g98-dashboard.service
+ActiveState=active
+SubState=running
+FragmentPath=/etc/systemd/system/g98-dashboard.service
+    PID COMMAND
+1352104 /usr/bin/python3 /root/console3.py
+-- production touchd template instance --
+g98-dashboard.service                                                         enabled         enabled
+g98-wx-touchd@.service                                                        disabled        enabled
+g98-wx@.service                                                               indirect        enabled
+
+== production files ==
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+
+== production wx1 sanity ==
+com.android.inputmethod.latin/.LatinIME
+no-device-config-dir
+
+== Cleanup verification ==
+== uninstall isolated drop-in ==
+{"path": "/etc/systemd/system/g98-console3-poc-touchd@6.service.d/10-g98-uinput.conf", "removed": true}
+== remove isolated template ==
+== remove isolated container and data ==
+wx6
+== final cleanup verification ==
+-- containers --
+wx1 Up 12 hours
+wx2 Up 12 hours
+wx3 Up 12 hours
+wx4 Up 12 hours
+wx5 Up 12 hours
+-- leftover units --
+  system-g98\x2dconsole3\x2dpoc\x2dtouchd.slice                                                                                                                          loaded    active     active          Slice /system/g98-console3-poc-touchd
+-- leftover files --
+-- residual devices --
+ls: cannot access '/dev/input/event-g98-wx6-*': No such file or directory
+-- production units --
+MainPID=1352104
+ActiveState=active
+SubState=running
+g98-dashboard.service                                                         enabled         enabled
+g98-wx-touchd@.service                                                        disabled        enabled
+g98-wx@.service                                                               indirect        enabled
+-- production hashes --
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+-- wx1 sanity --
+com.android.inputmethod.latin/.LatinIME
+no-device-config-dir
+
+== Final follow-up cleanup verification ==
+The systemd-created slice system-g98\x2dconsole3\x2dpoc\x2dtouchd.slice was stopped after the main cleanup; follow-up query showed:
+  ActiveState=inactive
+  SubState=dead
+No g98-console3-poc or g98-restart-poc units remained running; no matching wx-touchd/uinput_bridge processes remained; containers were wx1-wx5 only.
+Screenshot SHA-256: f9e223b1d48322a249d71f0c60259e485524b74e1a3b0e4a848537c4e860d8be
