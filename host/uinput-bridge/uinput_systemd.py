@@ -95,6 +95,7 @@ def render_dropin(
     unit_template: str = DEFAULT_UNIT_TEMPLATE,
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
+    ready_file: Optional[str] = None,
 ) -> str:
     """Return the drop-in text without writing or touching systemd."""
     instance = _instance(instance)
@@ -116,6 +117,10 @@ def render_dropin(
     socket_arg = ""
     if socket is not None:
         socket_arg = " --socket %s" % _abs_path(socket, "socket path")
+    if ready_file is None:
+        ready_file = ((socket + ".ready") if socket is not None
+                      else "/run/g98/wx-touch-%d.ready" % instance)
+    ready_file = _abs_path(ready_file, "ready file")
     suffix_arg = "--device-suffix=%s" % device_suffix
     uinput_suffix_arg = "--uinput-device-suffix=%s" % device_suffix
     tcp = "127.0.0.1:%d" % port
@@ -123,12 +128,12 @@ def render_dropin(
         "# Managed by G98 uinput_systemd.py for %s. Do not edit by hand." % unit_name,
         "[Service]",
         "ExecStart=",
-        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper %s" % (
-            python, touchd, tcp, socket_arg, bridge, uinput_suffix_arg),
-        "ExecStartPost=%s %s up %%i %s --helper-apk %s --state-dir %s --wait %s" % (
-            python, provision, suffix_arg, helper_apk, state_dir, ("%g" % wait)),
-        "ExecStopPost=%s %s down %%i %s --state-dir %s" % (
-            python, provision, suffix_arg, state_dir),
+        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper %s --ready-file %s" % (
+            python, touchd, tcp, socket_arg, bridge, uinput_suffix_arg, ready_file),
+        "ExecStartPost=%s %s up %%i %s --helper-apk %s --state-dir %s --wait %s --ready-file %s" % (
+            python, provision, suffix_arg, helper_apk, state_dir, ("%g" % wait), ready_file),
+        "ExecStopPost=%s %s down %%i %s --state-dir %s --ready-file %s" % (
+            python, provision, suffix_arg, state_dir, ready_file),
         "TimeoutStartSec=180",
         "TimeoutStopSec=120",
         "",
@@ -209,6 +214,7 @@ def install_dropin(
     unit_template: str = DEFAULT_UNIT_TEMPLATE,
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
+    ready_file: Optional[str] = None,
 ) -> Dict[str, object]:
     """Install one managed drop-in, refusing unmanaged or modified files."""
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
@@ -224,7 +230,8 @@ def install_dropin(
         state_dir=state_dir, python=python, touchd=paths["touchd"],
         bridge=paths["bridge"], provision=paths["provision"],
         device_suffix=device_suffix, wait=wait,
-        unit_template=unit_template, socket=socket, tcp_port=tcp_port).encode("utf-8")
+        unit_template=unit_template, socket=socket, tcp_port=tcp_port,
+        ready_file=ready_file).encode("utf-8")
     digest = _digest(content)
     directory, conf, sidecar = _paths(
         systemd_dir, _instance(instance), unit_template)
@@ -336,6 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="optional explicit wx-touchd Unix socket path (for isolated validation)")
     parser.add_argument("--tcp-port", type=int, default=None,
                         help="optional control TCP port; default is 18100 + instance")
+    parser.add_argument("--ready-file", default="",
+                        help="provisioning marker path; default is the socket path plus .ready")
     parser.add_argument("--replace", action="store_true",
                         help="replace a changed drop-in only if its marker verifies")
     parser.add_argument("--no-reload", action="store_true",
@@ -352,7 +361,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 helper_apk=args.helper_apk or None, state_dir=args.state_dir,
                 python=args.python, device_suffix=args.device_suffix,
                 wait=args.wait, unit_template=args.unit_template,
-                socket=args.socket or None, tcp_port=args.tcp_port), end="")
+                socket=args.socket or None, tcp_port=args.tcp_port,
+                ready_file=args.ready_file or None), end="")
         elif args.action == "install":
             result = install_dropin(
                 args.instance, systemd_dir=args.systemd_dir,
@@ -361,7 +371,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 device_suffix=args.device_suffix, wait=args.wait,
                 replace=args.replace, reload=not args.no_reload,
                 unit_template=args.unit_template, socket=args.socket or None,
-                tcp_port=args.tcp_port)
+                tcp_port=args.tcp_port, ready_file=args.ready_file or None)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         elif args.action == "uninstall":
             result = uninstall_dropin(

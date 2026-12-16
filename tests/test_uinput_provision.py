@@ -96,13 +96,14 @@ class ProvisionTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.sys_input = self.base / "sys-input"
         self.state_dir = self.base / "state"
+        self.ready_file = self.base / "run" / "wx-touch-1.ready"
         self.runner = FakeRunner()
         self.add_device("event6", "g98-wx1-touch-poc", 13, 70)
         self.add_device("event7", "g98-wx1-keyboard-poc", 13, 71)
         self.provisioner = up.Provisioner(
             1, runner=self.runner, sys_input=str(self.sys_input),
             state_dir=str(self.state_dir), sleeper=lambda _: None,
-            clock=lambda: 0.0)
+            clock=lambda: 0.0, ready_file=str(self.ready_file))
 
     def add_device(self, event, name, major, minor):
         entry = self.sys_input / event / "device"
@@ -143,6 +144,11 @@ class ProvisionTests(unittest.TestCase):
         saved = json.loads(self.provisioner.state_path.read_text(encoding="utf-8"))
         self.assertEqual(saved["container_id"], "a" * 64)
         self.assertEqual(saved["nodes"]["touch"], paths["touch_node"])
+        marker = json.loads(self.ready_file.read_text(encoding="utf-8"))
+        self.assertEqual(marker["managed_by"], up.READY_MARKER_KIND)
+        self.assertEqual(marker["instance"], 1)
+        self.assertEqual(marker["container"], "wx1")
+        self.assertEqual(marker["container_id"], "a" * 64)
 
     def test_up_installs_helper_and_down_uninstalls_only_owned_helper(self):
         state = self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
@@ -152,6 +158,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(result["removed"])
         self.assertFalse(self.runner.helper)
         self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
         self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
@@ -173,6 +180,7 @@ class ProvisionTests(unittest.TestCase):
             self.provisioner.up(wait=0)
         self.assertFalse(self.runner.nodes)
         self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
         self.assertFalse(any("mknod" in argv for argv, _ in self.runner.calls))
 
     def test_failed_mknod_rolls_back_configs_nodes_and_manifest(self):
@@ -181,6 +189,7 @@ class ProvisionTests(unittest.TestCase):
             self.provisioner.up(wait=0)
         self.assertFalse(self.runner.nodes)
         self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
         self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
@@ -225,6 +234,7 @@ class ProvisionTests(unittest.TestCase):
         # Only the inspect probe is allowed; never exec into the new container.
         self.assertEqual(self.runner.calls, [(["docker", "inspect", "-f",
                                               "{{.Id}}", "wx1"], None)])
+        self.assertFalse(self.ready_file.exists())
         self.assertIn(self.provisioner.paths["idc"], self.runner.existing)
 
     def test_down_discards_stale_manifest_when_container_is_missing(self):
@@ -238,6 +248,31 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(self.provisioner.state_path.exists())
         self.assertEqual(self.runner.calls, [(["docker", "inspect", "-f",
                                               "{{.Id}}", "wx1"], None)])
+        self.assertFalse(self.ready_file.exists())
+
+    def test_ready_file_validation_and_ownership(self):
+        for bad in ("relative.ready", "/run/g98/../wx1.ready",
+                    "/run/g98/has space.ready", "/run/g98/x;id"):
+            with self.assertRaises(ValueError):
+                up.Provisioner(1, runner=self.runner,
+                               sys_input=str(self.sys_input),
+                               state_dir=str(self.state_dir), ready_file=bad)
+        self.ready_file.parent.mkdir(parents=True)
+        self.ready_file.write_text(json.dumps({
+            "version": 1, "managed_by": up.READY_MARKER_KIND,
+            "instance": 2, "container": "wx2"}), encoding="utf-8")
+        with self.assertRaisesRegex(up.ProvisionError, "not owned by this instance"):
+            self.provisioner.up(wait=0)
+        self.assertFalse(self.runner.nodes)
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertTrue(self.ready_file.is_file())
+
+    def test_helper_failure_does_not_publish_ready_marker(self):
+        self.runner.fail_install = True
+        with self.assertRaises(up.ProvisionError):
+            self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
+        self.assertFalse(self.ready_file.exists())
+        self.assertFalse(self.provisioner.state_path.exists())
 
 
 if __name__ == "__main__":

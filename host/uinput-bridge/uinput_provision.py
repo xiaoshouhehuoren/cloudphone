@@ -34,6 +34,8 @@ DEVICES_DIR = "/data/system/devices"
 IDC_DIR = "/data/system/devices/idc"
 KEYLAYOUT_DIR = "/data/system/devices/keylayout"
 CONTAINER_RE = re.compile(r"^wx[1-9][0-9]?$")
+READY_FILE_RE = re.compile(r"^/[A-Za-z0-9._/@+-]+$")
+READY_MARKER_KIND = "g98-uinput-provision"
 
 
 class ProvisionError(RuntimeError):
@@ -55,6 +57,16 @@ def _container_for(instance: int) -> str:
     if not CONTAINER_RE.match(name):
         raise ValueError("invalid container instance: %r" % (instance,))
     return name
+
+
+def _ready_file(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    text = str(value)
+    if not READY_FILE_RE.fullmatch(text) or ".." in Path(text).parts:
+        raise ValueError(
+            "ready file must be an absolute path without whitespace or '..'")
+    return text
 
 
 def container_paths(instance: int, suffix: str = ub.DEFAULT_DEVICE_SUFFIX) -> Dict[str, str]:
@@ -127,6 +139,7 @@ class Provisioner:
                  sys_input: str = DEFAULT_SYS_INPUT,
                  state_dir: str = DEFAULT_STATE_DIR,
                  device_suffix: str = ub.DEFAULT_DEVICE_SUFFIX,
+                 ready_file: str = "",
                  sleeper: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic):
         self.instance = _instance(instance)
@@ -135,6 +148,7 @@ class Provisioner:
         self.runner = runner or CommandRunner()
         self.sys_input = sys_input
         self.state_dir = state_dir
+        self.ready_file = _ready_file(ready_file)
         self.sleeper = sleeper
         self.clock = clock
         self.paths = container_paths(self.instance, self.device_suffix)
@@ -255,6 +269,10 @@ class Provisioner:
 
     def _cleanup(self, state: Dict[str, Any]) -> None:
         errors = []
+        try:
+            self._remove_ready_file()
+        except ProvisionError as exc:
+            errors.append(str(exc))
         paths = []
         paths.extend(state.get("nodes", {}).values())
         for path in state.get("configs", {}).values():
@@ -286,6 +304,67 @@ class Provisioner:
         except OSError as exc:
             raise ProvisionError("cannot remove manifest %s: %s" % (self.state_path, exc)) from exc
 
+    def _remove_ready_file(self) -> None:
+        if not self.ready_file:
+            return
+        path = Path(self.ready_file)
+        if not path.exists() and not path.is_symlink():
+            return
+        if path.is_symlink() or not path.is_file():
+            raise ProvisionError(
+                "refusing to remove unmanaged ready file: %s" % path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ProvisionError(
+                "refusing to remove unreadable ready file %s: %s" % (path, exc)) from exc
+        if (not isinstance(data, dict)
+                or data.get("managed_by") != READY_MARKER_KIND
+                or data.get("instance") != self.instance):
+            raise ProvisionError(
+                "refusing to remove ready file not owned by this instance: %s" % path)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ProvisionError("cannot remove ready file %s: %s" % (path, exc)) from exc
+
+    def _write_ready_file(self, state: Dict[str, Any]) -> None:
+        if not self.ready_file:
+            return
+        path = Path(self.ready_file)
+        if path.exists() or path.is_symlink():
+            raise ProvisionError("ready file appeared unexpectedly: %s" % path)
+        marker = {
+            "version": 1,
+            "managed_by": READY_MARKER_KIND,
+            "instance": self.instance,
+            "container": self.container,
+            "container_id": state.get("container_id"),
+            "device_suffix": self.device_suffix,
+        }
+        try:
+            path.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".%s." % path.name, dir=str(path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(marker, handle, ensure_ascii=False, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(temp_name, 0o600)
+                os.replace(temp_name, str(path))
+            except Exception:
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError as exc:
+            raise ProvisionError("cannot write ready file %s: %s" % (path, exc)) from exc
+
     def up(self, helper_apk: str = "", wait: float = 20.0,
            poll: float = 0.25) -> Dict[str, Any]:
         if wait < 0 or poll <= 0:
@@ -308,7 +387,9 @@ class Provisioner:
                     "touch": self.paths["touch_node"],
                     "keyboard": self.paths["keyboard_node"]}:
                 raise ProvisionError("manifest node paths do not match this version")
+            self._remove_ready_file()
         else:
+            self._remove_ready_file()
             for key in ("touch_node", "keyboard_node", "idc", "keylayout"):
                 if self._exists(self.paths[key]):
                     raise ProvisionError(
@@ -360,6 +441,7 @@ class Provisioner:
                 raise ProvisionError(
                     "previously managed helper is missing; pass --helper-apk to restore it")
             self._write_state(state)
+            self._write_ready_file(state)
             return state
         except BaseException as exc:
             try:
@@ -373,6 +455,7 @@ class Provisioner:
     def down(self) -> Dict[str, Any]:
         state = self._load_state()
         if state is None:
+            self._remove_ready_file()
             return {"removed": False, "container": self.container}
         try:
             cid = self._container_id()
@@ -380,12 +463,14 @@ class Provisioner:
             # The owning container is already gone. Its namespaced paths died
             # with it, so only the stale manifest remains; never touch a
             # different container that might have reused this wxN name.
+            self._remove_ready_file()
             self._remove_state()
             return {"removed": True, "stale_manifest": True,
                     "container": self.container, "reason": "container unavailable"}
         if state.get("container_id") != cid:
             # The name now belongs to a different container. Do not run any
             # cleanup inside it; discard only our stale ownership record.
+            self._remove_ready_file()
             self._remove_state()
             return {"removed": True, "stale_manifest": True,
                     "container": self.container, "reason": "container ID changed"}
@@ -411,6 +496,9 @@ class Provisioner:
             "container_paths": {key: self._exists(value)
                                 for key, value in self.paths.items()},
             "helper_installed": self._helper_installed(),
+            "ready_file": self.ready_file or None,
+            "ready_marker": bool(
+                self.ready_file and Path(self.ready_file).is_file()),
         }
 
 
@@ -427,6 +515,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--poll", type=float, default=0.25)
     parser.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     parser.add_argument("--sys-input", default=DEFAULT_SYS_INPUT)
+    parser.add_argument("--ready-file", default="",
+                        help="after helper provisioning write this owned marker so wx-touchd can bind its socket")
     return parser
 
 
@@ -435,7 +525,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         provisioner = Provisioner(
             args.instance, sys_input=args.sys_input, state_dir=args.state_dir,
-            device_suffix=args.device_suffix)
+            device_suffix=args.device_suffix, ready_file=args.ready_file)
         if args.action == "up":
             state = provisioner.up(args.helper_apk, wait=args.wait, poll=args.poll)
             helper = state["helper"]
@@ -443,6 +533,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             "preexisting" if helper["preexisting"] else "absent")
             print("provisioned %s: nodes=2 configs=2 helper=%s" % (
                 provisioner.container, helper_state))
+            if provisioner.ready_file:
+                print("ready file: %s" % provisioner.ready_file)
         elif args.action == "down":
             result = provisioner.down()
             print("%s %s" % ("removed" if result["removed"] else "nothing to remove",

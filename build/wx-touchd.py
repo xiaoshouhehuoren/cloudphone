@@ -46,6 +46,7 @@ UINPUT_DEVICE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{0,24}$")
 BACKENDS = ("inputd", "uinput")
 UINPUT_RESPONSE_TIMEOUT = 25.0
 CLIPBOARD_MAX_BYTES = 32 * 1024
+READY_MARKER_KIND = "g98-uinput-provision"
 
 
 def _valid_clipboard_payload(payload):
@@ -67,6 +68,36 @@ def _valid_raw(line, allow_clipboard=False):
         return False
     parts = line.split()
     return len(parts) == 2 and parts[0] in ("P", "C") and _valid_clipboard_payload(parts[1])
+
+
+def _valid_ready_marker(path, instance):
+    try:
+        if os.path.getsize(path) > 65536:
+            return False
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return (isinstance(data, dict)
+            and data.get("version") == 1
+            and data.get("managed_by") == READY_MARKER_KIND
+            and data.get("instance") == instance
+            and data.get("container") == "wx%d" % instance)
+
+
+def _wait_for_ready_marker(path, instance, timeout, alive, stop):
+    deadline = time.monotonic() + timeout
+    while not _valid_ready_marker(path, instance):
+        if not alive():
+            stop()
+            raise RuntimeError(
+                "uinput bridge exited before provisioning became ready")
+        if time.monotonic() >= deadline:
+            stop()
+            raise RuntimeError(
+                "uinput provisioning did not become ready: %s" % path)
+        time.sleep(0.05)
+    return True
 
 
 class Bridge:
@@ -403,6 +434,10 @@ def main():
     parser.add_argument("--clipboard-helper", action="store_true",
                         help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
     parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")
+    parser.add_argument("--ready-file", default="",
+                        help="uinput only: wait for this provisioning marker before binding the Unix socket")
+    parser.add_argument("--ready-timeout", type=float, default=120.0,
+                        help="seconds to wait for --ready-file (default 120)")
     args = parser.parse_args()
     if not 1 <= args.n <= 99:
         parser.error("n must be 1..99")
@@ -410,6 +445,12 @@ def main():
         parser.error("--clipboard-helper requires --backend uinput")
     if not UINPUT_DEVICE_SUFFIX_RE.match(args.uinput_device_suffix):
         parser.error("--uinput-device-suffix must match [A-Za-z0-9_.-]{0,24}")
+    if args.ready_file and args.backend != "uinput":
+        parser.error("--ready-file requires --backend uinput")
+    if args.ready_file and not os.path.isabs(args.ready_file):
+        parser.error("--ready-file must be an absolute path")
+    if args.ready_timeout <= 0:
+        parser.error("--ready-timeout must be > 0")
 
     bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script,
                     clipboard_helper=args.clipboard_helper, sock_path=args.socket,
@@ -422,6 +463,13 @@ def main():
         pass
 
     bridge.start()
+    if args.ready_file:
+        bridge.log("waiting for provisioning marker %s" % args.ready_file)
+        _wait_for_ready_marker(
+            args.ready_file, args.n, args.ready_timeout,
+            lambda: bridge.proc is not None and bridge.proc.poll() is None,
+            bridge.stop)
+        bridge.log("provisioning ready")
     server = _UnixServer(bridge.sock_path, _Handler)
     os.chmod(bridge.sock_path, 0o600)
     bridge.log("unix %s" % bridge.sock_path)

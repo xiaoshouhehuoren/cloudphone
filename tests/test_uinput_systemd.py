@@ -44,14 +44,16 @@ class SystemdDropinTests(unittest.TestCase):
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
             "--tcp 127.0.0.1:18101 --uinput-script /srv/redroid/uinput_bridge.py "
             "--backend uinput --clipboard-helper "
-            "--uinput-device-suffix=", lines)
+            "--uinput-device-suffix= --ready-file /run/g98/wx-touch-1.ready", lines)
         self.assertIn(
             "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
             "--device-suffix= --helper-apk /srv/redroid/g98-texthelper.apk "
-            "--state-dir /var/lib/g98/uinput-provision --wait 30", lines)
+            "--state-dir /var/lib/g98/uinput-provision --wait 30 "
+            "--ready-file /run/g98/wx-touch-1.ready", lines)
         self.assertIn(
             "ExecStopPost=/usr/bin/python3 /srv/redroid/uinput_provision.py down %i "
-            "--device-suffix= --state-dir /var/lib/g98/uinput-provision", lines)
+            "--device-suffix= --state-dir /var/lib/g98/uinput-provision "
+            "--ready-file /run/g98/wx-touch-1.ready", lines)
         self.assertIn("TimeoutStartSec=180", lines)
         self.assertIn("TimeoutStopSec=120", lines)
         self.assertNotIn("G98_TOUCH_BACKEND", text)
@@ -72,7 +74,8 @@ class SystemdDropinTests(unittest.TestCase):
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
             "--tcp 127.0.0.1:18191 --socket /run/g98/wx-touch-10-poc.sock "
             "--uinput-script /srv/redroid/uinput_bridge.py "
-            "--backend uinput --clipboard-helper --uinput-device-suffix=", text)
+            "--backend uinput --clipboard-helper --uinput-device-suffix= "
+            "--ready-file /run/g98/wx-touch-10-poc.sock.ready", text)
         # Ports must remain valid five-digit ports for instances >= 10.
         self.assertIn("127.0.0.1:18110", sd.render_dropin(10))
 
@@ -88,6 +91,8 @@ class SystemdDropinTests(unittest.TestCase):
             {"unit_template": "g98-wx-touchd@.service"},
             {"unit_template": "g98-wx-touchd@%i.service;rm"},
             {"socket": "relative.sock"},
+            {"ready_file": "relative.ready"},
+            {"ready_file": "/run/g98/x;rm"},
             {"tcp_port": 0},
             {"tcp_port": 65536},
             {"tcp_port": True},
@@ -108,6 +113,11 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertTrue(status["managed"])
         self.assertTrue(status["matches_marker"])
         self.assertEqual(status["path"], str(self.conf))
+
+    def test_render_uses_explicit_ready_file(self):
+        text = sd.render_dropin(2, ready_file="/run/g98/custom-ready.json")
+        self.assertEqual(text.count("--ready-file /run/g98/custom-ready.json"), 3)
+        self.assertNotIn("/run/g98/wx-touch-2.ready", text)
 
     def test_install_refuses_unmanaged_dropin(self):
         self.conf.parent.mkdir(parents=True)

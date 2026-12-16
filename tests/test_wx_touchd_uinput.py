@@ -211,6 +211,26 @@ class UinputBackendTests(unittest.TestCase):
             finally:
                 bridge.stop()
 
+    def test_ready_marker_must_match_managed_instance_and_bridge_lifecycle(self):
+        marker = self.base / "wx-touch-1.ready"
+        marker.write_text(json.dumps({
+            "version": 1, "managed_by": self.mod.READY_MARKER_KIND,
+            "instance": 1, "container": "wx1"}), encoding="utf-8")
+        self.assertTrue(self.mod._valid_ready_marker(str(marker), 1))
+        self.assertFalse(self.mod._valid_ready_marker(str(marker), 2))
+        self.assertTrue(self.mod._wait_for_ready_marker(
+            str(marker), 1, 0.1, lambda: True, lambda: None))
+        stopped = []
+        with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+            self.mod._wait_for_ready_marker(
+                str(self.base / "missing.ready"), 1, 0.01,
+                lambda: True, lambda: stopped.append(True))
+        self.assertTrue(stopped)
+        marker.write_text("not json", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "bridge exited"):
+            self.mod._wait_for_ready_marker(
+                str(marker), 1, 1.0, lambda: False, lambda: None)
+
 
 if __name__ == "__main__":
     unittest.main()
