@@ -102,13 +102,17 @@ def _wait_for_ready_marker(path, instance, timeout, alive, stop):
 
 class Bridge:
     def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT,
-                 clipboard_helper=False, sock_path="",
+                 clipboard_helper=False, clipboard_token_file="", sock_path="",
                  uinput_device_suffix=DEFAULT_UINPUT_DEVICE_SUFFIX,
                  response_timeout=UINPUT_RESPONSE_TIMEOUT):
         if backend not in BACKENDS:
             raise ValueError("unknown touch backend: %s" % backend)
         if clipboard_helper and backend != "uinput":
             raise ValueError("clipboard helper requires uinput backend")
+        if clipboard_helper and not clipboard_token_file:
+            raise ValueError("clipboard helper requires a token file")
+        if clipboard_token_file and not clipboard_helper:
+            raise ValueError("clipboard token file requires clipboard helper")
         self.n = n
         self.backend = backend
         self.uinput_script = uinput_script
@@ -117,6 +121,7 @@ class Bridge:
             raise ValueError("uinput device suffix must match [A-Za-z0-9_.-]{0,24}")
         self.uinput_device_suffix = uinput_device_suffix
         self.clipboard_helper = bool(clipboard_helper)
+        self.clipboard_token_file = clipboard_token_file
         self.response_timeout = response_timeout
         self.name = "wx%d" % n
         self.sock_path = sock_path or os.path.join(SOCK_DIR, "wx-touch-%d.sock" % n)
@@ -268,6 +273,7 @@ class Bridge:
                 ]
                 if self.clipboard_helper:
                     cmd.append("--clipboard-helper")
+                    cmd.extend(["--clipboard-token-file", self.clipboard_token_file])
             else:
                 cmd = [
                     "docker", "exec", "-i", "--env-file", self.env_path,
@@ -433,6 +439,8 @@ def main():
         help="suffix for host uinput device names (default -poc; use --uinput-device-suffix=-poc or --uinput-device-suffix= for values starting with '-')")
     parser.add_argument("--clipboard-helper", action="store_true",
                         help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
+    parser.add_argument("--clipboard-token-file", default="",
+                        help="with --clipboard-helper, host-side per-instance text-helper auth token file")
     parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")
     parser.add_argument("--ready-file", default="",
                         help="uinput only: wait for this provisioning marker before binding the Unix socket")
@@ -443,6 +451,12 @@ def main():
         parser.error("n must be 1..99")
     if args.clipboard_helper and args.backend != "uinput":
         parser.error("--clipboard-helper requires --backend uinput")
+    if args.clipboard_helper and not args.clipboard_token_file:
+        parser.error("--clipboard-helper requires --clipboard-token-file")
+    if args.clipboard_token_file and not args.clipboard_helper:
+        parser.error("--clipboard-token-file requires --clipboard-helper")
+    if args.clipboard_token_file and not os.path.isabs(args.clipboard_token_file):
+        parser.error("--clipboard-token-file must be an absolute path")
     if not UINPUT_DEVICE_SUFFIX_RE.match(args.uinput_device_suffix):
         parser.error("--uinput-device-suffix must match [A-Za-z0-9_.-]{0,24}")
     if args.ready_file and args.backend != "uinput":
@@ -453,7 +467,8 @@ def main():
         parser.error("--ready-timeout must be > 0")
 
     bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script,
-                    clipboard_helper=args.clipboard_helper, sock_path=args.socket,
+                    clipboard_helper=args.clipboard_helper,
+                    clipboard_token_file=args.clipboard_token_file, sock_path=args.socket,
                     uinput_device_suffix=args.uinput_device_suffix)
     os.makedirs(os.path.dirname(bridge.sock_path) or ".", exist_ok=True)
     _Handler.bridge = bridge

@@ -9,23 +9,23 @@
     "host_path": "/srv/redroid/wx-touchd.py"
   },
   "patch": {
-    "sha256": "a7b623ea8ca4ec0f2ab76176c98795ef3d14fc7208650ddcb670e9ffaaaf558a",
-    "bytes": 15010,
-    "line_count": 339,
+    "sha256": "cf3c7c0c20f9504d8a1bca2c91db521ffacdc0167a6544cd1f2645fdcec81e0a",
+    "bytes": 16130,
+    "line_count": 354,
     "path": "host/uinput-bridge/wx-touchd-uinput-only.patch",
     "hunks": 12
   },
   "patched_candidate_wx_touchd": {
-    "sha256": "f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9",
-    "bytes": 20371,
-    "line_count": 506,
+    "sha256": "a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e",
+    "bytes": 21476,
+    "line_count": 521,
     "host_path": "/tmp/g98-uinput-candidate/wx-touchd.py",
     "py_compile": "passed"
   },
   "repo_wx_touchd_reference": {
-    "sha256": "0f223689145c947ba9825ec6c2678743fc6c35011aee7d745fefe4a0a13d0d5a",
-    "bytes": 20506,
-    "line_count": 506,
+    "sha256": "54c7c3a1e8b404d9b6dfd04fdfb4c0cb262003474d759be9ae0c9144302ee3d0",
+    "bytes": 21611,
+    "line_count": 521,
     "path": "build/wx-touchd.py"
   },
   "excluded_repo_changes": {

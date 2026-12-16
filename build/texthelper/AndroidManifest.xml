@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.g98.texthelper">
+    package="com.g98.texthelper"
+    android:versionCode="2"
+    android:versionName="0.2">
 
     <!-- Deliberately tiny PoC: only public SDK APIs, no system UID or hidden API. -->
     <uses-sdk

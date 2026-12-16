@@ -20,7 +20,7 @@
  import re
  import signal
  import socket
-@@ -35,17 +40,91 @@
+@@ -35,17 +40,96 @@
  DEFAULT_SCREEN = (1080, 2400)
  ENV_KEYS = ("ANDROID_", "BOOTCLASSPATH=", "SYSTEMSERVERCLASSPATH=")
  RAW_RE = re.compile(r"^[DMTUK](?:\s+-?\d+(?:\.\d+)?){1,2}$")
@@ -87,13 +87,17 @@
  class Bridge:
 -    def __init__(self, n):
 +    def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT,
-+                 clipboard_helper=False, sock_path="",
++                 clipboard_helper=False, clipboard_token_file="", sock_path="",
 +                 uinput_device_suffix=DEFAULT_UINPUT_DEVICE_SUFFIX,
 +                 response_timeout=UINPUT_RESPONSE_TIMEOUT):
 +        if backend not in BACKENDS:
 +            raise ValueError("unknown touch backend: %s" % backend)
 +        if clipboard_helper and backend != "uinput":
 +            raise ValueError("clipboard helper requires uinput backend")
++        if clipboard_helper and not clipboard_token_file:
++            raise ValueError("clipboard helper requires a token file")
++        if clipboard_token_file and not clipboard_helper:
++            raise ValueError("clipboard token file requires clipboard helper")
          self.n = n
 +        self.backend = backend
 +        self.uinput_script = uinput_script
@@ -102,6 +106,7 @@
 +            raise ValueError("uinput device suffix must match [A-Za-z0-9_.-]{0,24}")
 +        self.uinput_device_suffix = uinput_device_suffix
 +        self.clipboard_helper = bool(clipboard_helper)
++        self.clipboard_token_file = clipboard_token_file
 +        self.response_timeout = response_timeout
          self.name = "wx%d" % n
 -        self.sock_path = os.path.join(SOCK_DIR, "wx-touch-%d.sock" % n)
@@ -114,7 +119,7 @@
          self.screen = DEFAULT_SCREEN
          self.stop_event = threading.Event()
  
-@@ -134,7 +213,7 @@
+@@ -134,7 +218,7 @@
              pass
          self.log("screen %dx%d" % self.screen)
  
@@ -123,7 +128,7 @@
          try:
              for raw in proc.stdout:
                  line = raw.decode("utf-8", "replace").strip()
-@@ -142,10 +221,19 @@
+@@ -142,10 +226,19 @@
                      self.ready.set()
                  if line:
                      self.log("inputd: " + line[:300])
@@ -143,7 +148,7 @@
  
      def start(self):
          with self.proc_lock:
-@@ -155,29 +243,46 @@
+@@ -155,29 +248,47 @@
                  self._kill_locked()
              if not self.wait_container():
                  raise RuntimeError("container %s not booted" % self.name)
@@ -183,6 +188,7 @@
 +                ]
 +                if self.clipboard_helper:
 +                    cmd.append("--clipboard-helper")
++                    cmd.extend(["--clipboard-token-file", self.clipboard_token_file])
 +            else:
 +                cmd = [
 +                    "docker", "exec", "-i", "--env-file", self.env_path,
@@ -204,7 +210,7 @@
  
      def _kill_locked(self):
          p, self.proc = self.proc, None
-@@ -191,6 +296,13 @@
+@@ -191,6 +302,13 @@
                  p.kill()
              except Exception:
                  pass
@@ -218,7 +224,7 @@
  
      def stop(self):
          self.stop_event.set()
-@@ -216,7 +328,7 @@
+@@ -216,7 +334,7 @@
          a = str(req.get("a", "")).lower()
          if a == "raw":
              line = str(req.get("line", "")).strip()
@@ -227,7 +233,7 @@
                  return {"ok": False, "error": "invalid raw command"}
          elif a in ("t", "tap", "d", "down", "m", "move", "u", "up"):
              code = {"t": "T", "tap": "T", "d": "D", "down": "D",
-@@ -228,6 +340,15 @@
+@@ -228,6 +346,15 @@
              if not 0 <= code <= 1000:
                  return {"ok": False, "error": "bad key code"}
              line = "K %d" % code
@@ -243,7 +249,7 @@
          else:
              return {"ok": False, "error": "unknown action"}
  
-@@ -243,10 +364,26 @@
+@@ -243,10 +370,26 @@
              except Exception as exc:
                  self._kill_locked()
                  return {"ok": False, "error": str(exc)}
@@ -271,7 +277,7 @@
      daemon_threads = True
      allow_reuse_address = True
  
-@@ -272,7 +409,9 @@
+@@ -272,7 +415,9 @@
                  else:
                      req = {"a": "raw", "line": text}
              try:
@@ -282,7 +288,7 @@
                      resp = {"ok": False, "error": "invalid raw command"}
                  else:
                      resp = self.bridge.dispatch(req)
-@@ -286,12 +425,37 @@
+@@ -286,12 +431,46 @@
      parser = argparse.ArgumentParser()
      parser.add_argument("n", type=int, help="container number, e.g. 1 for wx1")
      parser.add_argument("--tcp", default="", help="optional loopback TCP bind, e.g. 127.0.0.1:18101")
@@ -294,6 +300,8 @@
 +        help="suffix for host uinput device names (default -poc; use --uinput-device-suffix=-poc or --uinput-device-suffix= for values starting with '-')")
 +    parser.add_argument("--clipboard-helper", action="store_true",
 +                        help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
++    parser.add_argument("--clipboard-token-file", default="",
++                        help="with --clipboard-helper, host-side per-instance text-helper auth token file")
 +    parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")
 +    parser.add_argument("--ready-file", default="",
 +                        help="uinput only: wait for this provisioning marker before binding the Unix socket")
@@ -307,6 +315,12 @@
 -    bridge = Bridge(args.n)
 +    if args.clipboard_helper and args.backend != "uinput":
 +        parser.error("--clipboard-helper requires --backend uinput")
++    if args.clipboard_helper and not args.clipboard_token_file:
++        parser.error("--clipboard-helper requires --clipboard-token-file")
++    if args.clipboard_token_file and not args.clipboard_helper:
++        parser.error("--clipboard-token-file requires --clipboard-helper")
++    if args.clipboard_token_file and not os.path.isabs(args.clipboard_token_file):
++        parser.error("--clipboard-token-file must be an absolute path")
 +    if not UINPUT_DEVICE_SUFFIX_RE.match(args.uinput_device_suffix):
 +        parser.error("--uinput-device-suffix must match [A-Za-z0-9_.-]{0,24}")
 +    if args.ready_file and args.backend != "uinput":
@@ -317,13 +331,14 @@
 +        parser.error("--ready-timeout must be > 0")
 +
 +    bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script,
-+                    clipboard_helper=args.clipboard_helper, sock_path=args.socket,
++                    clipboard_helper=args.clipboard_helper,
++                    clipboard_token_file=args.clipboard_token_file, sock_path=args.socket,
 +                    uinput_device_suffix=args.uinput_device_suffix)
 +    os.makedirs(os.path.dirname(bridge.sock_path) or ".", exist_ok=True)
      _Handler.bridge = bridge
      try:
          os.unlink(bridge.sock_path)
-@@ -299,6 +463,13 @@
+@@ -299,6 +478,13 @@
          pass
  
      bridge.start()

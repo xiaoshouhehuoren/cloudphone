@@ -12,19 +12,28 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.Arrays;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 
 /**
  * Narrow PoC adapter: set the primary clipboard using only public SDK APIs.
  *
  * This is deliberately not an input method and does not request any permission.
- * It never logs or returns the text. The only extra is strict Base64 text; the
+ * It never logs or returns the text. The caller must present a per-install
+ * token provisioned by the host in this app's private files directory. The
  * broadcast result is a numeric byte count or a short error class.
  */
 public final class ClipboardReceiver extends BroadcastReceiver {
     public static final String ACTION_SET_CLIPBOARD =
             "com.g98.texthelper.action.SET_CLIPBOARD";
     public static final String EXTRA_TEXT_B64 = "text_b64";
+    public static final String EXTRA_AUTH_TOKEN = "auth_token";
+    private static final String TOKEN_FILE_NAME = "uinput_auth.token";
+    private static final int MAX_TOKEN_BYTES = 128;
     /**
      * At most 32 KiB of UTF-8 text. The host bridge's 64 KiB line budget also
      * includes the raw-command prefix and Base64 expansion.
@@ -36,6 +45,10 @@ public final class ClipboardReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION_SET_CLIPBOARD.equals(intent.getAction())) {
             return; // not ours; do not consume/touch the clipboard
+        }
+        if (!isAuthorized(context, intent)) {
+            deliverResult(Activity.RESULT_CANCELED, "ERR:Unauthorized");
+            return;
         }
         try {
             String encoded = intent.getStringExtra(EXTRA_TEXT_B64);
@@ -70,6 +83,32 @@ public final class ClipboardReceiver extends BroadcastReceiver {
         } catch (RuntimeException exc) {
             deliverResult(Activity.RESULT_CANCELED, "ERR:" + exc.getClass().getSimpleName());
             Log.w(TAG, "clipboard write failed: " + exc.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean isAuthorized(Context context, Intent intent) {
+        String provided = intent.getStringExtra(EXTRA_AUTH_TOKEN);
+        if (provided == null) {
+            return false;
+        }
+        try {
+            File tokenFile = new File(context.getFilesDir(), TOKEN_FILE_NAME);
+            if (!tokenFile.isFile() || tokenFile.length() > MAX_TOKEN_BYTES) {
+                return false;
+            }
+            byte[] stored = Files.readAllBytes(tokenFile.toPath());
+            int end = stored.length;
+            while (end > 0 && (stored[end - 1] == '\n' || stored[end - 1] == '\r')) {
+                end--;
+            }
+            stored = Arrays.copyOf(stored, end);
+            if (stored.length == 0) {
+                return false;
+            }
+            byte[] supplied = provided.getBytes(StandardCharsets.UTF_8);
+            return MessageDigest.isEqual(stored, supplied);
+        } catch (IOException | RuntimeException exc) {
+            return false;
         }
     }
 

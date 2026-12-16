@@ -124,6 +124,8 @@ def render_dropin(
         ready_file = ((socket + ".ready") if socket is not None
                       else "/run/g98/wx-touch-%d.ready" % instance)
     ready_file = _abs_path(ready_file, "ready file")
+    token_file = _abs_path(
+        str(Path(state_dir) / ("wx%d.token" % instance)), "helper token file")
     suffix_arg = "--device-suffix=%s" % device_suffix
     uinput_suffix_arg = "--uinput-device-suffix=%s" % device_suffix
     tcp = "127.0.0.1:%d" % port
@@ -137,8 +139,8 @@ def render_dropin(
         "",
         "[Service]",
         "ExecStart=",
-        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper %s --ready-file %s" % (
-            python, touchd, tcp, socket_arg, bridge, uinput_suffix_arg, ready_file),
+        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper --clipboard-token-file %s %s --ready-file %s" % (
+            python, touchd, tcp, socket_arg, bridge, token_file, uinput_suffix_arg, ready_file),
         "ExecStartPost=%s %s up %%i %s --helper-apk %s --state-dir %s --wait %s --ready-file %s" % (
             python, provision, suffix_arg, helper_apk, state_dir, ("%g" % wait), ready_file),
         "ExecStopPost=%s %s down %%i %s --state-dir %s --ready-file %s" % (

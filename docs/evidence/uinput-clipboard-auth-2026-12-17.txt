@@ -1,0 +1,115 @@
+captured_at: 2026-12-17T03:45:08+08:00
+host: bdy-g98
+
+== isolated service ==
+MainPID=3293847
+Result=success
+NRestarts=0
+Id=g98-console3-poc-touchd@6.service
+ActiveState=active
+SubState=running
+FragmentPath=/etc/systemd/system/g98-console3-poc-touchd@.service
+DropInPaths=/etc/systemd/system/g98-console3-poc-touchd@6.service.d/10-g98-uinput.conf
+
+== current instance journal ==
+provisioned wx6: nodes=2 configs=2 helper=managed
+ready file: /run/g98/wx-touch-6.sock.ready
+[wx-touchd wx6] provisioning ready
+[wx-touchd wx6] unix /run/g98/wx-touch-6.sock
+[wx-touchd wx6] tcp 127.0.0.1:18196
+Started g98-console3-poc-touchd@6.service - G98 isolated console3 uinput validation.
+[wx-touchd wx6] inputd: {"ok": true, "line": "T 540 860", "w": 1080, "h": 2400}
+[wx-touchd wx6] inputd: {"ok": true, "line": "K 4", "w": 1080, "h": 2400}
+[wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IGNvbnNvbGUzIHVpbnB1dCDinIU=", "w": 1080, "h": 2400}
+
+== ready markers ==
+srw-------. 1 root root   0 Dec 17 03:41 /run/g98/wx-touch-6.sock
+-rw-------. 1 root root 199 Dec 17 03:41 /run/g98/wx-touch-6.sock.ready
+{"container": "wx6", "container_id": "d84581cba1aa3664d7790a8ece5d87f3fd74cb84a2c1728677dab8707fb97c98", "device_suffix": "-c3poc", "instance": 6, "managed_by": "g98-uinput-provision", "version": 1}
+
+== manifest ==
+{
+  "configs": {
+    "idc": "/data/system/devices/idc/Vendor_6770_Product_7574.idc",
+    "keylayout": "/data/system/devices/keylayout/Vendor_6770_Product_756b.kl"
+  },
+  "container": "wx6",
+  "container_id": "d84581cba1aa3664d7790a8ece5d87f3fd74cb84a2c1728677dab8707fb97c98",
+  "created_dirs": [
+    "/data/system/devices",
+    "/data/system/devices/idc",
+    "/data/system/devices/keylayout"
+  ],
+  "device_suffix": "-c3poc",
+  "helper": {
+    "auth_token_container_path": "/data/user/0/com.g98.texthelper/files/uinput_auth.token",
+    "auth_token_managed": true,
+    "auth_token_sha256": "d67043463077c7a233d15be1b616041c6b9f00e63e1a50ecc11ae02888523341",
+    "installed_by_us": true,
+    "package": "com.g98.texthelper",
+    "preexisting": false
+  },
+  "instance": 6,
+  "nodes": {
+    "keyboard": "/dev/input/event-g98-wx6-keyboard",
+    "touch": "/dev/input/event-g98-wx6-touch"
+  },
+  "version": 1
+}
+
+== token metadata and helper ==
+host_token mode=600 uid=0 gid=0 bytes=65
+container_token mode=600 uid=10079 gid=10079 bytes=65
+987cac9164f08daff236e1d43f6bbb4df2bfd4f05b6205d59c2da3f2bec7892c  /var/lib/g98/uinput-console3-poc/wx6.token
+987cac9164f08daff236e1d43f6bbb4df2bfd4f05b6205d59c2da3f2bec7892c  /data/user/0/com.g98.texthelper/files/uinput_auth.token
+    userId=10079
+    versionCode=2 minSdk=26 targetSdk=33
+
+== auth probe ==
+host token chars=64
+host_token mode=600 uid=0 gid=0 bytes=65
+container_token mode=600 uid=10079 gid=10079 bytes=65
+    userId=10079
+    versionCode=2 minSdk=26 targetSdk=33
+== missing token ==
+Broadcasting: Intent { act=com.g98.texthelper.action.SET_CLIPBOARD flg=0x400020 cmp=com.g98.texthelper/.ClipboardReceiver (has extras) }
+Broadcast completed: result=0, data="ERR:Unauthorized"
+== wrong token ==
+Broadcasting: Intent { act=com.g98.texthelper.action.SET_CLIPBOARD flg=0x400020 cmp=com.g98.texthelper/.ClipboardReceiver (has extras) }
+Broadcast completed: result=0, data="ERR:Unauthorized"
+== valid token ==
+Broadcasting: Intent { act=com.g98.texthelper.action.SET_CLIPBOARD flg=0x400020 cmp=com.g98.texthelper/.ClipboardReceiver (has extras) }
+Broadcast completed: result=-1, data="OK:4"
+
+== container config ==
+/data/system/devices/idc:
+total 4
+-rw-r--r-- 1 root root 124 2026-12-16 19:41 Vendor_6770_Product_7574.idc
+
+/data/system/devices/keylayout:
+total 4
+-rw-r--r-- 1 root root 2676 2026-12-16 19:41 Vendor_6770_Product_756b.kl
+com.android.inputmethod.latin/.LatinIME
+
+== production containers ==
+wx1 Up 12 hours
+wx2 Up 13 hours
+wx3 Up 13 hours
+wx4 Up 13 hours
+wx5 Up 13 hours
+wx6 Up 4 minutes
+
+== production units ==
+MainPID=1352104
+Id=g98-dashboard.service
+ActiveState=active
+SubState=running
+FragmentPath=/etc/systemd/system/g98-dashboard.service
+
+== production hashes ==
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+
+== production wx1 sanity ==
+com.android.inputmethod.latin/.LatinIME
+no-device-config-dir

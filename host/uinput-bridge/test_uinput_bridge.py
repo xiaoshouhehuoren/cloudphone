@@ -3,7 +3,9 @@
 import base64
 import signal
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import uinput_bridge as ub
@@ -369,6 +371,13 @@ class DeviceNameTests(unittest.TestCase):
 
 
 class TextHelperClipboardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="g98-helper-token-")
+        self.addCleanup(self.temp.cleanup)
+        self.token = "a" * 64
+        self.token_file = Path(self.temp.name) / "wx1.token"
+        self.token_file.write_text(self.token + "\n", encoding="ascii")
+
     def fake_runner(self, stdout="", returncode=0, error=None):
         calls = []
 
@@ -385,7 +394,8 @@ class TextHelperClipboardTests(unittest.TestCase):
         raw = text.encode("utf-8")
         ack = 'Broadcast completed: result=-1, data="OK:%d"\n' % len(raw)
         runner, calls = self.fake_runner(stdout=ack)
-        helper = ub.TextHelperClipboard(1, timeout=7, runner=runner)
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), timeout=7, runner=runner)
         self.assertIs(helper(text), True)
         command, kwargs = calls[0]
         self.assertEqual(command[:3], ["docker", "exec", "wx1"])
@@ -396,12 +406,15 @@ class TextHelperClipboardTests(unittest.TestCase):
             "-a", "com.g98.texthelper.action.SET_CLIPBOARD"])
         self.assertEqual(command[13:15], ["--es", "text_b64"])
         self.assertEqual(base64.b64decode(command[15]).decode("utf-8"), text)
+        self.assertEqual(command[16:18], ["--es", "auth_token"])
+        self.assertEqual(command[18], self.token)
         self.assertEqual(kwargs["timeout"], 7)
         self.assertEqual(kwargs["text"], True)
 
     def test_helper_rejects_oversize_text_without_running_docker(self):
         runner, calls = self.fake_runner()
-        helper = ub.TextHelperClipboard(2, runner=runner)
+        helper = ub.TextHelperClipboard(
+            2, token_file=str(self.token_file), runner=runner)
         self.assertIs(helper("x" * (ub.HELPER_MAX_TEXT_BYTES + 1)), False)
         self.assertEqual(calls, [])
 
@@ -416,7 +429,8 @@ class TextHelperClipboardTests(unittest.TestCase):
             with self.subTest(runner=runner):
                 bridge = ub.InputBridge(
                     FakeDevice(), FakeDevice(),
-                    clipboard=ub.TextHelperClipboard(1, runner=runner),
+                    clipboard=ub.TextHelperClipboard(
+                        1, token_file=str(self.token_file), runner=runner),
                 )
                 response = bridge.handle_line("P dGV4dA==")
                 self.assertFalse(response["ok"])
@@ -427,6 +441,33 @@ class TextHelperClipboardTests(unittest.TestCase):
         parser = ub.build_parser()
         self.assertFalse(parser.parse_args(["1"]).clipboard_helper)
         self.assertTrue(parser.parse_args(["1", "--clipboard-helper"]).clipboard_helper)
+        self.assertEqual(parser.parse_args([
+            "1", "--clipboard-helper", "--clipboard-token-file", "/run/t.json"
+        ]).clipboard_token_file, "/run/t.json")
+
+    def test_helper_reads_token_lazily_and_rejects_invalid_token_file(self):
+        runner, calls = self.fake_runner(stdout='Broadcast completed: result=-1, data="OK:1"\n')
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), runner=runner)
+        self.assertTrue(helper("x"))
+        self.assertEqual(calls[0][0][-1], self.token)
+        rotated = "b" * 64
+        self.token_file.write_text(rotated, encoding="ascii")
+        self.assertTrue(helper("x"))
+        self.assertEqual(calls[1][0][-1], rotated)
+        for value in ("", "not-hex\n", "a" * 63 + "\n", "A" * 64):
+            with self.subTest(value=value):
+                self.token_file.write_text(value, encoding="ascii")
+                with self.assertRaisesRegex(RuntimeError, "invalid format"):
+                    helper("x")
+        self.token_file.unlink()
+        with self.assertRaisesRegex(RuntimeError, "cannot read"):
+            helper("x")
+        self.assertEqual(len(calls), 2)
+
+    def test_helper_requires_token_file_argument(self):
+        with self.assertRaisesRegex(ValueError, "token_file is required"):
+            ub.TextHelperClipboard(1, token_file="")
 
 
 class ShutdownSignalTests(unittest.TestCase):

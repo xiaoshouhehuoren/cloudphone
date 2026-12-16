@@ -2,7 +2,9 @@
 """Portable tests for per-instance uinput container provisioning."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,11 @@ class FakeRunner:
         self.booted = "1"
         self.existing = set()
         self.helper = False
+        self.helper_version = 2
+        self.helper_uid = 10123
+        self.install_version = 2
+        self.token_input = None
+        self.fail_token_write = False
         self.nodes = {}
         self.calls = []
         self.configs = {}
@@ -55,13 +62,23 @@ class FakeRunner:
                             self.existing.add(str(path))
                             path = path.parent
             elif cmd == "sh":
-                path = args[-1]
-                self.existing.add(path)
-                self.configs[path] = input
+                script = args[2] if len(args) > 2 else ""
+                if up.HELPER_TOKEN_FILE in script:
+                    if self.fail_token_write:
+                        rc, err = 1, "token write injected failure"
+                    else:
+                        self.existing.add(up.HELPER_TOKEN_CONTAINER_PATH)
+                        self.token_input = input
+                else:
+                    path = args[-1]
+                    self.existing.add(path)
+                    self.configs[path] = input
             elif cmd == "rm":
                 for path in args[1:]:
                     if not path.startswith("-"):
                         self.existing.discard(path)
+                        if path == up.HELPER_TOKEN_CONTAINER_PATH:
+                            self.token_input = None
             elif cmd == "rmdir":
                 self.existing.discard(args[1])
             elif cmd == "mknod":
@@ -80,10 +97,23 @@ class FakeRunner:
                         rc, err = 1, "install injected failure"
                     else:
                         self.helper = True
+                        self.helper_version = self.install_version
                         out = "Success\n"
                 elif sub == "uninstall":
                     self.helper = False
+                    self.token_input = None
                     out = "Success\n"
+            elif cmd == "dumpsys" and args[1:] == ["package", up.HELPER_PACKAGE]:
+                if self.helper:
+                    out = (
+                        "Packages:\n  Package [%s]:\n"
+                        "    versionCode=%d minSdk=26 targetSdk=35\n"
+                        "    userId=%d\n" % (
+                            up.HELPER_PACKAGE, self.helper_version,
+                            self.helper_uid)
+                    )
+                else:
+                    rc, err = 1, "Unknown package"
         if rc and check:
             raise up.ProvisionError("fake command failed: %s" % " ".join(argv[:4]))
         return subprocess.CompletedProcess(argv, rc, out, err)
@@ -154,9 +184,24 @@ class ProvisionTests(unittest.TestCase):
         state = self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
         self.assertTrue(self.runner.helper)
         self.assertTrue(state["helper"]["installed_by_us"])
+        self.assertTrue(state["helper"]["auth_token_managed"])
+        token = state["helper"]["auth_token_sha256"]
+        self.assertEqual(len(token), 64)
+        self.assertEqual(
+            state["helper"]["auth_token_sha256"],
+            hashlib.sha256(self.runner.token_input.strip().encode()).hexdigest())
+        self.assertRegex(self.runner.token_input, r"^[0-9a-f]{64}\n$")
+        self.assertEqual(self.provisioner.token_path.read_text(encoding="ascii"),
+                         self.runner.token_input)
+        self.assertEqual(self.provisioner.token_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(state["helper"]["auth_token_container_path"],
+                         up.HELPER_TOKEN_CONTAINER_PATH)
+        self.assertIn(up.HELPER_TOKEN_CONTAINER_PATH, self.runner.existing)
         result = self.provisioner.down()
         self.assertTrue(result["removed"])
         self.assertFalse(self.runner.helper)
+        self.assertIsNone(self.runner.token_input)
+        self.assertFalse(self.provisioner.token_path.exists())
         self.assertFalse(self.provisioner.state_path.exists())
         self.assertFalse(self.ready_file.exists())
         for path in self.provisioner.paths.values():
@@ -170,8 +215,87 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(state["helper"]["installed_by_us"])
         self.assertFalse(any("pm" in argv and "install" in argv
                              for argv, _ in self.runner.calls))
+        self.assertRegex(self.runner.token_input, r"^[0-9a-f]{64}\n$")
+        self.assertTrue(self.provisioner.token_path.is_file())
         self.provisioner.down()
         self.assertTrue(self.runner.helper)
+        self.assertIsNone(self.runner.token_input)
+        self.assertFalse(self.provisioner.token_path.exists())
+
+    def test_old_preexisting_helper_is_refused_and_left_untouched(self):
+        self.runner.helper = True
+        self.runner.helper_version = 1
+        with self.assertRaisesRegex(up.ProvisionError, "text-helper version 1"):
+            self.provisioner.up(wait=0)
+        self.assertTrue(self.runner.helper)
+        self.assertFalse(self.provisioner.token_path.exists())
+        self.assertFalse(self.runner.token_input)
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
+        for path in self.provisioner.paths.values():
+            self.assertNotIn(path, self.runner.existing)
+
+    def test_installed_old_helper_is_uninstalled_on_rollback(self):
+        self.runner.install_version = 1
+        with self.assertRaisesRegex(up.ProvisionError, "installed text-helper version 1"):
+            self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
+        self.assertFalse(self.runner.helper)
+        self.assertFalse(self.provisioner.token_path.exists())
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
+
+    def test_refuses_unmanaged_host_token_and_keeps_it(self):
+        self.runner.helper = True
+        self.provisioner.token_path.parent.mkdir(parents=True, mode=0o700)
+        self.provisioner.token_path.write_text("not-ours\n", encoding="ascii")
+        with self.assertRaisesRegex(up.ProvisionError, "unmanaged host helper token"):
+            self.provisioner.up(wait=0)
+        self.assertEqual(self.provisioner.token_path.read_text(encoding="ascii"),
+                         "not-ours\n")
+        self.assertFalse(self.runner.token_input)
+        self.assertTrue(self.runner.helper)
+        self.assertFalse(self.provisioner.state_path.exists())
+        for path in self.provisioner.paths.values():
+            self.assertNotIn(path, self.runner.existing)
+
+    def test_reup_rotates_token_and_updates_manifest(self):
+        first = self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
+        first_token = self.runner.token_input
+        second = self.provisioner.up(wait=0)
+        second_token = self.runner.token_input
+        self.assertNotEqual(first_token, second_token)
+        self.assertEqual(self.provisioner.token_path.read_text(encoding="ascii"),
+                         second_token)
+        self.assertNotEqual(first["helper"]["auth_token_sha256"],
+                            second["helper"]["auth_token_sha256"])
+        self.assertEqual(
+            second["helper"]["auth_token_sha256"],
+            hashlib.sha256(second_token.strip().encode()).hexdigest())
+        self.assertRegex(second_token, r"^[0-9a-f]{64}\n$")
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", second_token.strip()))
+
+    def test_failed_container_token_write_rolls_back_both_copies_and_helper(self):
+        self.runner.fail_token_write = True
+        with self.assertRaises(up.ProvisionError):
+            self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
+        self.assertFalse(self.runner.helper)
+        self.assertIsNone(self.runner.token_input)
+        self.assertNotIn(up.HELPER_TOKEN_CONTAINER_PATH, self.runner.existing)
+        self.assertFalse(self.provisioner.token_path.exists())
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
+
+    def test_stale_down_removes_only_host_token_and_never_touches_new_container(self):
+        self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
+        self.assertTrue(self.provisioner.token_path.is_file())
+        self.runner.cid = "b" * 64
+        self.runner.calls.clear()
+        result = self.provisioner.down()
+        self.assertTrue(result["stale_manifest"])
+        self.assertFalse(self.provisioner.token_path.exists())
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertEqual(self.runner.calls, [(["docker", "inspect", "-f",
+                                              "{{.Id}}", "wx1"], None)])
 
     def test_refuses_unmanaged_target_without_modifying_container(self):
         target = self.provisioner.paths["idc"]

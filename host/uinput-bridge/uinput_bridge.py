@@ -41,6 +41,9 @@ MAX_LINE_BYTES = 64 * 1024
 HELPER_COMPONENT = "com.g98.texthelper/.ClipboardReceiver"
 HELPER_ACTION = "com.g98.texthelper.action.SET_CLIPBOARD"
 HELPER_EXTRA = "text_b64"
+HELPER_AUTH_EXTRA = "auth_token"
+HELPER_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
+HELPER_TOKEN_MAX_BYTES = 128
 HELPER_MAX_TEXT_BYTES = 32 * 1024
 HELPER_TIMEOUT_SECONDS = 20.0
 
@@ -109,16 +112,37 @@ class TextHelperClipboard:
     """
 
     def __init__(self, instance: int,
+                 token_file: str,
                  timeout: float = HELPER_TIMEOUT_SECONDS,
                  runner: Callable[..., object] = subprocess.run):
         if not 1 <= instance <= 99:
             raise ValueError("instance must be 1..99")
+        if not token_file:
+            raise ValueError("token_file is required")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         self.instance = instance
         self.container = "wx%d" % instance
+        self.token_file = token_file
         self.timeout = timeout
         self._runner = runner
+
+    def _read_token(self) -> str:
+        try:
+            with open(self.token_file, "rb") as handle:
+                data = handle.read(HELPER_TOKEN_MAX_BYTES + 1)
+        except OSError as exc:
+            raise RuntimeError(
+                "cannot read text-helper auth token: %s" % exc) from exc
+        if len(data) > HELPER_TOKEN_MAX_BYTES:
+            raise RuntimeError("text-helper auth token is too large")
+        try:
+            token = data.decode("ascii").strip()
+        except UnicodeDecodeError as exc:
+            raise RuntimeError("text-helper auth token is not ASCII") from exc
+        if not HELPER_TOKEN_RE.fullmatch(token):
+            raise RuntimeError("text-helper auth token has an invalid format")
+        return token
 
     def command(self, text: str) -> List[str]:
         raw = text.encode("utf-8")
@@ -131,6 +155,7 @@ class TextHelperClipboard:
             "am", "broadcast", "--user", "0", "-f", "0x20",
             "-n", HELPER_COMPONENT, "-a", HELPER_ACTION,
             "--es", HELPER_EXTRA, encoded,
+            "--es", HELPER_AUTH_EXTRA, self._read_token(),
         ]
 
     def __call__(self, text: str) -> bool:
@@ -826,6 +851,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--clipboard-helper", action="store_true",
         help="route P/C through the separately installed G98 text-helper APK on wxN")
+    parser.add_argument(
+        "--clipboard-token-file", default="",
+        help="host-side per-instance text-helper auth token file (required with --clipboard-helper)")
     parser.add_argument("--print-key-layout", action="store_true", help="print the Android .kl and exit without devices")
     parser.add_argument("--print-idc", action="store_true", help="print the Android .idc and exit without devices")
     return parser
@@ -877,11 +905,18 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     if not sys.platform.startswith("linux"):
         print("ERROR: real /dev/uinput PoC requires Linux; unit tests are portable", file=sys.stderr)
         return 2
+    if args.clipboard_helper and not args.clipboard_token_file:
+        print("ERROR: --clipboard-token-file is required with --clipboard-helper", file=sys.stderr)
+        return 2
+    if args.clipboard_token_file and not args.clipboard_helper:
+        print("ERROR: --clipboard-token-file requires --clipboard-helper", file=sys.stderr)
+        return 2
     touch = keyboard = None
     try:
         touch, keyboard = create_devices(
             args.n, args.width, args.height, suffix=args.device_suffix)
-        clipboard = TextHelperClipboard(args.n) if args.clipboard_helper else None
+        clipboard = (TextHelperClipboard(args.n, token_file=args.clipboard_token_file)
+                     if args.clipboard_helper else None)
         bridge = InputBridge(
             touch, keyboard, args.width, args.height, clipboard=clipboard)
     except Exception as exc:

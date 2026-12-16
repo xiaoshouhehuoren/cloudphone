@@ -1,0 +1,37 @@
+{
+  "backend_wx1_default": "inputd",
+  "backend_wx6": "uinput",
+  "clipboard_helper": true,
+  "focus_after_paste": [
+    "mCurFocusedWindow=android.os.BinderProxy@57a2d72 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{f87641e uid=10045 pid=4478 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@36a9c1f finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{6dd6b3c VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@72e4dca finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{6dd6b3c VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "focus_before_paste": [
+    "mCurFocusedWindow=android.os.BinderProxy@57a2d72 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{f87641e uid=10045 pid=4478 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@36a9c1f finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{6dd6b3c VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@72e4dca finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{6dd6b3c VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "input_daemon_wx6_is_none": true,
+  "input_ready_wx6": true,
+  "inputd_processes": "",
+  "key_back_via_uinput": true,
+  "screencap_rc": 0,
+  "settings_after_back": true,
+  "settings_visible": true,
+  "subsettings_via_uinput": true,
+  "top_after_back": "topResumedActivity=ActivityRecord{e584475 u0 com.android.settings/.homepage.SettingsHomepageActivity} t8}",
+  "top_after_focus_tap": "topResumedActivity=ActivityRecord{2b79814 u0 com.android.settings.intelligence/.search.SearchActivity} t8}",
+  "top_after_touch": "topResumedActivity=ActivityRecord{962bbb u0 com.android.settings/.SubSettings} t8}",
+  "top_final": "topResumedActivity=ActivityRecord{2b79814 u0 com.android.settings.intelligence/.search.SearchActivity} t8}",
+  "top_initial": "topResumedActivity=ActivityRecord{e584475 u0 com.android.settings/.homepage.SettingsHomepageActivity} t8}",
+  "touch_settings_row": true,
+  "type_text": [
+    true,
+    ""
+  ]
+}

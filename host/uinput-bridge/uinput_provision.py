@@ -10,9 +10,11 @@ only resources created by this tool.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,12 @@ DEFAULT_SYS_INPUT = "/sys/class/input"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 HELPER_PACKAGE = "com.g98.texthelper"
 HELPER_TEMP_APK = "/data/local/tmp/g98-uinput-texthelper.apk"
+HELPER_AUTH_MIN_VERSION = 2
+HELPER_APP_DIR = "/data/user/0/%s" % HELPER_PACKAGE
+HELPER_TOKEN_FILE = "uinput_auth.token"
+HELPER_TOKEN_DIR = HELPER_APP_DIR + "/files"
+HELPER_TOKEN_CONTAINER_PATH = HELPER_TOKEN_DIR + "/" + HELPER_TOKEN_FILE
+HELPER_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 DEVICES_DIR = "/data/system/devices"
 IDC_DIR = "/data/system/devices/idc"
 KEYLAYOUT_DIR = "/data/system/devices/keylayout"
@@ -157,6 +165,10 @@ class Provisioner:
     def state_path(self) -> Path:
         return Path(self.state_dir) / ("wx%d.json" % self.instance)
 
+    @property
+    def token_path(self) -> Path:
+        return Path(self.state_dir) / ("wx%d.token" % self.instance)
+
     def _load_state(self) -> Optional[Dict[str, Any]]:
         path = self.state_path
         try:
@@ -221,6 +233,17 @@ class Provisioner:
         completed = self._exec("pm", "path", HELPER_PACKAGE, check=False)
         return completed.returncode == 0 and "package:" in completed.stdout
 
+    def _helper_info(self) -> Tuple[int, int]:
+        completed = self._exec("dumpsys", "package", HELPER_PACKAGE, check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot inspect text-helper package metadata")
+        version = re.search(r"\bversionCode=(\d+)", completed.stdout or "")
+        uid = re.search(r"\buserId=(\d+)", completed.stdout or "")
+        if version is None or uid is None:
+            raise ProvisionError(
+                "cannot read text-helper versionCode/userId from dumpsys")
+        return int(version.group(1)), int(uid.group(1))
+
     def _wait_events(self, wait: float, poll: float) -> Dict[str, Tuple[int, int]]:
         touch_name, keyboard_name = ub.device_names(
             self.instance, self.device_suffix)
@@ -247,9 +270,95 @@ class Provisioner:
         )
         self._exec("sh", "-c", script, "sh", path, input=text)
 
+    def _write_helper_token(self, token: str, uid: int) -> None:
+        script = (
+            'set -eu\n'
+            'umask 077\n'
+            'app="%s"\n'
+            'files="%s"\n'
+            'uid="$1"\n'
+            'mkdir -p "$files"\n'
+            'chown "$uid:$uid" "$app" "$files"\n'
+            'chmod 0700 "$app" "$files"\n'
+            'tmp="$files/%s.g98-tmp"\n'
+            'cat > "$tmp"\n'
+            'chown "$uid:$uid" "$tmp"\n'
+            'chmod 0600 "$tmp"\n'
+            'mv -f "$tmp" "$files/%s"\n'
+        ) % (HELPER_APP_DIR, HELPER_TOKEN_DIR, HELPER_TOKEN_FILE,
+             HELPER_TOKEN_FILE)
+        self._exec("sh", "-c", script, "sh", str(uid), input=token + "\n")
+
+    def _write_host_token(self, token: str) -> None:
+        path = self.token_path
+        try:
+            path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".%s." % path.name, dir=str(path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="ascii") as handle:
+                    handle.write(token + "\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(temp_name, 0o600)
+                os.replace(temp_name, str(path))
+            except Exception:
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError as exc:
+            raise ProvisionError(
+                "cannot write host helper token %s: %s" % (path, exc)) from exc
+
+    def _remove_host_token(self, state: Dict[str, Any]) -> None:
+        if not state.get("helper", {}).get("auth_token_managed"):
+            return
+        try:
+            self.token_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ProvisionError(
+                "cannot remove host helper token %s: %s" % (
+                    self.token_path, exc)) from exc
+
+    def _ensure_helper_token(self, state: Dict[str, Any]) -> None:
+        if not self._helper_installed():
+            return
+        version, uid = self._helper_info()
+        if version < HELPER_AUTH_MIN_VERSION:
+            raise ProvisionError(
+                "text-helper version %d does not support token authentication; "
+                "uninstall it and retry with the current APK" % version)
+        helper = state["helper"]
+        if self.token_path.exists() and not helper.get("auth_token_managed"):
+            raise ProvisionError(
+                "refusing to overwrite unmanaged host helper token: %s" % (
+                    self.token_path,))
+        token = secrets.token_hex(32)
+        if not HELPER_TOKEN_RE.fullmatch(token):
+            raise ProvisionError("generated helper token has an invalid format")
+        helper["auth_token_managed"] = True
+        helper["auth_token_sha256"] = hashlib.sha256(
+            token.encode("ascii")).hexdigest()
+        helper["auth_token_container_path"] = HELPER_TOKEN_CONTAINER_PATH
+        # Persist ownership before writing either copy, so a partial write can
+        # always be rolled back by _cleanup using the in-memory/on-disk state.
+        self._write_state(state)
+        self._write_host_token(token)
+        self._write_helper_token(token, uid)
+
     def _ensure_helper(self, state: Dict[str, Any], helper_apk: str) -> None:
         if self._helper_installed():
             # An already-present helper is never upgraded or uninstalled by us.
+            version, _ = self._helper_info()
+            if version < HELPER_AUTH_MIN_VERSION:
+                raise ProvisionError(
+                    "existing text-helper version %d does not support token "
+                    "authentication; uninstall it and retry with the current APK"
+                    % version)
             return
         apk = Path(helper_apk)
         if not apk.is_file():
@@ -266,6 +375,11 @@ class Provisioner:
         state["helper"]["installed_by_us"] = True
         state["helper"]["preexisting"] = False
         self._write_state(state)
+        version, _ = self._helper_info()
+        if version < HELPER_AUTH_MIN_VERSION:
+            raise ProvisionError(
+                "installed text-helper version %d does not support token "
+                "authentication" % version)
 
     def _cleanup(self, state: Dict[str, Any]) -> None:
         errors = []
@@ -283,11 +397,21 @@ class Provisioner:
                 errors.append("rm %s rc=%d" % (path, completed.returncode))
 
         helper = state.get("helper", {})
+        if helper.get("auth_token_managed"):
+            completed = self._exec("rm", "-f", HELPER_TOKEN_CONTAINER_PATH,
+                                   check=False)
+            if completed.returncode != 0:
+                errors.append("rm helper token rc=%d" % completed.returncode)
         if helper.get("installed_by_us") and self._helper_installed():
             completed = self._exec("pm", "uninstall", HELPER_PACKAGE,
                                    check=False, timeout=60.0)
             if completed.returncode != 0:
                 errors.append("pm uninstall rc=%d" % completed.returncode)
+
+        try:
+            self._remove_host_token(state)
+        except ProvisionError as exc:
+            errors.append(str(exc))
 
         for directory in reversed(state.get("created_dirs", [])):
             self._exec("rmdir", directory, check=False)
@@ -440,6 +564,7 @@ class Provisioner:
             elif state["helper"]["installed_by_us"] and not self._helper_installed():
                 raise ProvisionError(
                     "previously managed helper is missing; pass --helper-apk to restore it")
+            self._ensure_helper_token(state)
             self._write_state(state)
             self._write_ready_file(state)
             return state
@@ -464,6 +589,7 @@ class Provisioner:
             # with it, so only the stale manifest remains; never touch a
             # different container that might have reused this wxN name.
             self._remove_ready_file()
+            self._remove_host_token(state)
             self._remove_state()
             return {"removed": True, "stale_manifest": True,
                     "container": self.container, "reason": "container unavailable"}
@@ -471,6 +597,7 @@ class Provisioner:
             # The name now belongs to a different container. Do not run any
             # cleanup inside it; discard only our stale ownership record.
             self._remove_ready_file()
+            self._remove_host_token(state)
             self._remove_state()
             return {"removed": True, "stale_manifest": True,
                     "container": self.container, "reason": "container ID changed"}

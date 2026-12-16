@@ -49,6 +49,7 @@ class SystemdDropinTests(unittest.TestCase):
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
             "--tcp 127.0.0.1:18101 --uinput-script /srv/redroid/uinput_bridge.py "
             "--backend uinput --clipboard-helper "
+            "--clipboard-token-file /var/lib/g98/uinput-provision/wx1.token "
             "--uinput-device-suffix= --ready-file /run/g98/wx-touch-1.ready", lines)
         self.assertIn(
             "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
@@ -82,10 +83,23 @@ class SystemdDropinTests(unittest.TestCase):
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
             "--tcp 127.0.0.1:18191 --socket /run/g98/wx-touch-10-poc.sock "
             "--uinput-script /srv/redroid/uinput_bridge.py "
-            "--backend uinput --clipboard-helper --uinput-device-suffix= "
+            "--backend uinput --clipboard-helper "
+            "--clipboard-token-file /var/lib/g98/uinput-provision/wx10.token "
+            "--uinput-device-suffix= "
             "--ready-file /run/g98/wx-touch-10-poc.sock.ready", text)
         # Ports must remain valid five-digit ports for instances >= 10.
         self.assertIn("127.0.0.1:18110", sd.render_dropin(10))
+
+    def test_token_file_follows_state_dir_and_instance(self):
+        text = sd.render_dropin(
+            6, state_dir="/var/lib/g98/uinput-console3-poc")
+        self.assertIn(
+            "--clipboard-token-file /var/lib/g98/uinput-console3-poc/wx6.token",
+            text)
+        self.assertIn(
+            "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
+            "--device-suffix= --helper-apk /srv/redroid/g98-texthelper.apk "
+            "--state-dir /var/lib/g98/uinput-console3-poc", text)
 
     def test_render_rejects_bad_inputs(self):
         for kwargs in (

@@ -81,6 +81,11 @@ class UinputBackendTests(unittest.TestCase):
     def test_clipboard_helper_requires_uinput_backend(self):
         with self.assertRaises(ValueError):
             self.mod.Bridge(1, backend="inputd", clipboard_helper=True)
+        with self.assertRaisesRegex(ValueError, "requires a token file"):
+            self.mod.Bridge(1, backend="uinput", clipboard_helper=True)
+        with self.assertRaisesRegex(ValueError, "requires clipboard helper"):
+            self.mod.Bridge(1, backend="uinput",
+                            clipboard_token_file="/run/g98/wx1.token")
 
     def test_inputd_rejects_clipboard_actions(self):
         bridge = self.mod.Bridge(1)
@@ -130,13 +135,19 @@ class UinputBackendTests(unittest.TestCase):
             "        print(json.dumps({'ok': True, 'line': line}), flush=True)\n" % str(argv_file),
             encoding="utf-8",
         )
-        bridge = self.make_bridge(script=script, clipboard_helper=True)
+        token_file = self.base / "wx1.token"
+        token_file.write_text("a" * 64 + "\n", encoding="ascii")
+        bridge = self.make_bridge(
+            script=script, clipboard_helper=True,
+            clipboard_token_file=str(token_file))
         with contextlib.redirect_stdout(io.StringIO()):
             bridge.start()
             try:
                 self.assertTrue(bridge.dispatch({"a": "paste", "data": "5Lit5paH"})["ok"])
                 argv = json.loads(argv_file.read_text(encoding="utf-8"))
                 self.assertIn("--clipboard-helper", argv)
+                token_index = argv.index("--clipboard-token-file")
+                self.assertEqual(argv[token_index + 1], str(token_file))
                 self.assertIn("--stdio", argv)
             finally:
                 bridge.stop()
