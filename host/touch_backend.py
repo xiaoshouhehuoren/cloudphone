@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Loopback client for the opt-in host-side uinput touch service.
+
+The production console3 process normally owns inputd directly.  When
+``G98_TOUCH_BACKEND=uinput`` is selected explicitly, it uses this client to
+talk to the already-running ``g98-wx-touchd@N.service`` socket instead.
+
+This module never starts, stops or reconfigures a service, and it never opens
+``/dev/uinput`` itself.  The default inputd path in console3 does not import
+it.  Keeping the socket client here also makes the production adapter
+testable without importing the 8k-line console.
+"""
+
+import base64
+import binascii
+import json
+import os
+import re
+import socket
+
+
+DEFAULT_SOCKET_DIR = "/run/g98"
+CLIPBOARD_MAX_BYTES = 32 * 1024
+MAX_RESPONSE_BYTES = 64 * 1024
+_NAME_RE = re.compile(r"^wx(\d+)$")
+
+
+class TouchBackendError(RuntimeError):
+    """The uinput touch service could not be reached or returned bad JSON."""
+
+
+def instance_number(name):
+    match = _NAME_RE.match(str(name or ""))
+    if not match:
+        raise ValueError("not a wxN container name: %r" % (name,))
+    return int(match.group(1))
+
+
+class UinputTouchClient:
+    def __init__(self, socket_dir=DEFAULT_SOCKET_DIR,
+                 connect_timeout=2.0, response_timeout=35.0):
+        self.socket_dir = socket_dir
+        self.connect_timeout = float(connect_timeout)
+        self.response_timeout = float(response_timeout)
+
+    def socket_path(self, name):
+        return os.path.join(self.socket_dir, "wx-touch-%d.sock" % instance_number(name))
+
+    def _connect(self, name, timeout):
+        path = self.socket_path(name)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect(path)
+        except OSError as exc:
+            sock.close()
+            raise TouchBackendError("uinput touch service unavailable: %s" % exc) from exc
+        return sock
+
+    def ready(self, name):
+        try:
+            sock = self._connect(name, self.connect_timeout)
+        except (TouchBackendError, ValueError):
+            return False
+        sock.close()
+        return True
+
+    def _request(self, name, request, timeout=None):
+        line = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
+        sock = self._connect(name, self.connect_timeout)
+        try:
+            sock.settimeout(self.response_timeout if timeout is None else timeout)
+            sock.sendall((line + "\n").encode("utf-8"))
+            chunks = bytearray()
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > MAX_RESPONSE_BYTES:
+                    raise TouchBackendError("uinput touch response too large")
+                if b"\n" in chunk:
+                    break
+        except TouchBackendError:
+            raise
+        except OSError as exc:
+            raise TouchBackendError("uinput touch request failed: %s" % exc) from exc
+        finally:
+            sock.close()
+        raw = bytes(chunks).split(b"\n", 1)[0].strip()
+        if not raw:
+            raise TouchBackendError("uinput touch service closed without a response")
+        try:
+            response = json.loads(raw.decode("utf-8", "replace"))
+        except (ValueError, UnicodeError) as exc:
+            raise TouchBackendError("uinput touch service returned invalid JSON") from exc
+        if not isinstance(response, dict):
+            raise TouchBackendError("uinput touch service returned a non-object response")
+        return response
+
+    def send_line(self, name, line):
+        """Send one inputd-compatible raw command and return (ok, error)."""
+        line = str(line or "").strip()
+        if not line:
+            return False, "empty touch command"
+        try:
+            response = self._request(name, {"a": "raw", "line": line})
+        except (TouchBackendError, ValueError) as exc:
+            return False, str(exc)
+        if response.get("ok") is True:
+            return True, ""
+        return False, str(response.get("error") or "uinput touch command failed")[:200]
+
+    def paste(self, name, text):
+        """Set the clipboard through the helper and paste; never falls back."""
+        if not isinstance(text, str) or not text:
+            return False, "empty text"
+        raw = text.encode("utf-8")
+        if len(raw) > CLIPBOARD_MAX_BYTES:
+            return False, "text exceeds 32 KiB clipboard limit"
+        try:
+            payload = base64.b64encode(raw).decode("ascii")
+        except (UnicodeEncodeError, binascii.Error) as exc:
+            return False, "text is not valid UTF-8: %s" % exc
+        try:
+            response = self._request(name, {"a": "paste", "data": payload})
+        except (TouchBackendError, ValueError) as exc:
+            return False, str(exc)
+        if response.get("ok") is True:
+            return True, ""
+        error = str(response.get("error") or "uinput clipboard paste failed")
+        code = response.get("code")
+        if code:
+            error = "%s [%s]" % (error, code)
+        return False, error[:200]

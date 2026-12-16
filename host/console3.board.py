@@ -4608,6 +4608,12 @@ def set_gnss_location(name, lat, lon, alt, manual=False, source="auto", jitter=F
 # ---- 容器内触摸注入守护进程（真实 MotionEvent 流，替代每次 input tap/swipe） ----
 INPUTD_JAR = "/root/inputd.jar"
 INPUTD_ENV = "/tmp/inputd.env"
+TOUCH_BACKEND = (os.environ.get("G98_TOUCH_BACKEND", "inputd") or "inputd").strip().lower()
+if TOUCH_BACKEND not in ("inputd", "uinput"):
+    raise ValueError("G98_TOUCH_BACKEND must be inputd or uinput")
+TOUCH_CLIPBOARD_HELPER = (
+    os.environ.get("G98_TOUCH_CLIPBOARD_HELPER", "") or ""
+).strip().lower() in ("1", "true", "yes", "on")
 _DAEMONS = {}
 _DAEMON_LOCK = threading.Lock()
 # inputd 是 app_process 冷启动，实测要 8~10s 才 READY；这段时间里写进管道的事件
@@ -4625,7 +4631,24 @@ def _daemon_log(name):
     return "/tmp/inputd-%s.log" % name
 
 
+_UINPUT_CLIENT = None
+_UINPUT_CLIENT_LOCK = threading.Lock()
+
+
+def _uinput_touch():
+    global _UINPUT_CLIENT
+    if TOUCH_BACKEND != "uinput":
+        return None
+    with _UINPUT_CLIENT_LOCK:
+        if _UINPUT_CLIENT is None:
+            from touch_backend import UinputTouchClient
+            _UINPUT_CLIENT = UinputTouchClient()
+        return _UINPUT_CLIENT
+
+
 def input_ready(name):
+    if TOUCH_BACKEND == "uinput":
+        return _uinput_touch().ready(name)
     # 只看日志里的 READY 会被上一代残留日志骗到（服务重启后日志还留着 READY，
     # 但对应的 app_process 已经不归我们管）：必须同时确认进程句柄还活着。
     p = _DAEMONS.get(name)
@@ -4675,6 +4698,9 @@ def _ensure_input_env():
 
 
 def input_daemon(name):
+    if TOUCH_BACKEND == "uinput":
+        # uinput 服务由独立 systemd 单元管理，console3 不代拉 inputd。
+        return None
     with _DAEMON_LOCK:
         d = _DAEMONS.get(name)
         if d is not None and d.poll() is None:
@@ -4809,6 +4835,14 @@ def ime_editing_state(name):
 
 
 def touch_send(name, line):
+    if TOUCH_BACKEND == "uinput":
+        try:
+            ok, error = _uinput_touch().send_line(name, line)
+        except Exception as exc:  # noqa: BLE001
+            ok, error = False, str(exc)
+        if not ok:
+            _alog("uinput send %s %s failed: %s" % (name, str(line).split(" ", 1)[0], error[:120]))
+        return ok
     p = input_daemon(name)
     if p is None:
         return False
@@ -4834,6 +4868,9 @@ def touch_send(name, line):
 
 def input_prewarm(names):
     """启动/切换时把 inputd 提前拉起来：冷启动 8~10s，必须在用户点之前完成。"""
+    if TOUCH_BACKEND == "uinput":
+        # 常驻 uinput 服务由 systemd 负责启停；不要在这里拉起容器内 inputd。
+        return
     for n in names:
         try:
             if input_ready(n):
@@ -4848,6 +4885,9 @@ def input_prewarm(names):
 
 
 def drop_daemon(name):
+    if TOUCH_BACKEND == "uinput":
+        # 不结束外部 uinput 服务；回退时由独立部署步骤切换并停止该单元。
+        return
     with _DAEMON_LOCK:
         p = _DAEMONS.pop(name, None)
     if p is not None and p.poll() is None:
@@ -6189,6 +6229,12 @@ def _type_lock(name):
 
 def _paste_oneshot(name, b64):
     """inputd 守护进程尚未就绪时的单次剪贴板粘贴兜底，不依赖 ADBKeyboard。"""
+    if TOUCH_BACKEND == "uinput":
+        try:
+            text = base64.b64decode(b64, validate=True).decode("utf-8")
+        except Exception:  # noqa: BLE001
+            return False, "剪贴板数据无效"
+        return _uinput_touch().paste(name, text)
     if not _ensure_input_env() or not os.path.exists(INPUTD_JAR):
         return False, "inputd 未就绪，请稍后重试"
     sh(["docker", "cp", INPUTD_JAR, "%s:/data/local/tmp/inputd.jar" % name], timeout=15)
@@ -6217,6 +6263,9 @@ def _type_text_impl(name, text):
         return True, ""
     with _type_lock(name):
         b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        if TOUCH_BACKEND == "uinput" and TOUCH_CLIPBOARD_HELPER:
+            # helper 已按部署配置安装时，ASCII 也走受控剪贴板通路，不再调用 Android input text。
+            return _uinput_touch().paste(name, text)
         # 非 ASCII（中文/表情/全角等）直接走 inputd 剪贴板粘贴，不再安装或切换 ADBKeyboard
         if any(ord(ch) > 127 for ch in text):
             if touch_send(name, "P " + b64):
