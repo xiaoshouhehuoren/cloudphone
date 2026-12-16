@@ -165,6 +165,32 @@ class UinputBackendTests(unittest.TestCase):
             finally:
                 bridge.stop()
 
+    def test_uinput_device_suffix_is_forwarded_and_validated(self):
+        argv_file = self.base / "argv_suffix.json"
+        script = self.base / "record_suffix.py"
+        script.write_text(
+            "import json, sys\n"
+            "open(%r, 'w', encoding='utf-8').write(json.dumps(sys.argv))\n"
+            "print('READY', flush=True)\n"
+            "for raw in sys.stdin:\n"
+            "    line = raw.strip()\n"
+            "    if line:\n"
+            "        print(json.dumps({'ok': True, 'line': line}), flush=True)\n" % str(argv_file),
+            encoding="utf-8",
+        )
+        bridge = self.make_bridge(script=script, uinput_device_suffix="")
+        with contextlib.redirect_stdout(io.StringIO()):
+            bridge.start()
+            try:
+                self.assertTrue(bridge.dispatch({"a": "t", "fx": 0.5, "fy": 0.5})["ok"])
+                argv = json.loads(argv_file.read_text(encoding="utf-8"))
+                index = argv.index("--device-suffix")
+                self.assertEqual(argv[index + 1], "")
+            finally:
+                bridge.stop()
+        with self.assertRaises(ValueError):
+            self.mod.Bridge(1, backend="uinput", uinput_device_suffix="bad/suffix")
+
     def test_uinput_response_timeout_is_reported(self):
         script = self.base / "slow_uinput_bridge.py"
         script.write_text(

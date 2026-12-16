@@ -8,9 +8,11 @@
 
 - `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
+- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的离线资源配置/回滚工具（尚未在真机部署验证）。
+- `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `__init__.py`：空包标记。
 
-本目录没有修改 `InputDaemon.java`、`console3.board.py`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；默认后端和生产服务仍是 `inputd`。默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
+桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。默认后端和生产服务仍是 `inputd`，默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
 
 当前 PoC 只实现单点触摸，不是完整的多点触控协议。K 的支持范围是程序中的显式 Android→Linux 映射表；未映射键返回 `UNSUPPORTED_KEY`，绝不把 Android keycode 错当成 Linux keycode 直接发出。
 
@@ -62,7 +64,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 
 ## 生命周期与故障恢复
 
-- 每实例两个独立 fd、两个独立虚拟设备，名称分别为 `g98-wxN-touch-poc` 和 `g98-wxN-keyboard-poc`。
+- 每实例两个独立 fd、两个独立虚拟设备，默认名称为 `g98-wxN-touch-poc` 和 `g98-wxN-keyboard-poc`。`--device-suffix` 可改后缀（默认 `-poc`，空字符串得到 `g98-wxN-touch` / `g98-wxN-keyboard`）；`wx-touchd.py --uinput-device-suffix`（或 `G98_UINPUT_DEVICE_SUFFIX`）会转发给桥。
 - 触摸使用 type-B MT tracking ID、`BTN_TOUCH`、`ABS_MT_POSITION_X/Y` 和兼容的 `ABS_X/Y`，每个动作以 `SYN_REPORT` 结束。
 - 重复 D 会先释放上一个 contact；正常 U 或 T 完成后清除按下状态。
 - 如果 key-up 或 touch-up 写入失败，按下状态会保留，关闭时先重试释放，再执行 `UI_DEV_DESTROY` 和 `close`。
@@ -77,7 +79,14 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 ```
 
-2026-12-16 在 WSL Python 3.12.3 运行结果为 `Ran 32 tests ... OK`。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+2026-12-16 在 WSL Python 3.12.3 运行结果为 `Ran 36 tests ... OK`（含新增设备名/后缀校验用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+
+资源配置工具 `uinput_provision.py` 另有 10 项离线测试通过：
+
+```sh
+cd cloudphone
+python3 -m unittest tests.test_uinput_provision -v
+```
 
 这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
 
@@ -254,6 +263,26 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - `host/console3.board.py` 新增 opt-in 分支：默认 `G98_TOUCH_BACKEND=inputd` 完全走原逻辑；只有显式设为 `uinput` 时，`input_ready`/`touch_send` 才通过 `host/touch_backend.py` 的 `UinputTouchClient` 访问 `/run/g98/wx-touch-<N>.sock`。该分支不会拉起或结束容器内 `inputd`，`input_prewarm`/`drop_daemon` 对 uinput 模式为 no-op，服务生命周期仍由独立 systemd 单元负责。
 - 同时设置 `G98_TOUCH_CLIPBOARD_HELPER=1`（必须与 wx-touchd 的 `--clipboard-helper` 一致）时，`type_text` 的 ASCII 与 Unicode 文本都通过 helper 的 `paste` 通路；helper 失败会返回错误，不回退到 `input text`。未开启 helper 标志时，ASCII 仍走原有 `input text`，不能视为完整受控文本通路。
 - 部署前置仍未自动化：需把 `touch_backend.py` 放到 `/root/`，由独立单元以 `--backend uinput --clipboard-helper` 启动 `wx-touchd`，并预装每实例的 uinput 节点、生成的 IDC/keylayout 与正式鉴权文本组件。`tests/test_touch_backend.py` 9 项离线测试通过，但尚未把这份 console3 适配部署到 wx1，也未验证容器重启生命周期、回滚脚本或与生产 console3 的并行切换；不要只设置环境变量就重启生产 console3。
+
+### 容器侧资源配置工具（离线实现，尚未真机部署）
+
+`host/uinput-bridge/uinput_provision.py` 管理单个 wxN 容器中由本次 uinput 方案创建的节点、IDC/keylayout 与可选 helper。它只接线已经存在的宿主虚拟设备，**不启动、停止或重启 bridge、inputd、console3 或任何 systemd 单元**。
+
+- 前置：宿主 bridge 已以匹配的 `--device-suffix` 创建两台虚拟设备；工具从 `/sys/class/input` 按设备名精确发现它们，并核对容器 `sys.boot_completed=1`。
+- `up` 把容器 ID 与本次创建的资源写入 `state-dir/wxN.json`（默认 `/var/lib/g98/uinput-provision`）。首次运行若发现目标节点或配置已存在会拒绝覆盖；manifest 存在时才允许替换自己拥有的节点/配置。任何一步失败会回滚本次拥有的节点、配置、新装 helper 与 manifest。
+- 只有传 `--helper-apk` 且 `com.g98.texthelper` 尚未安装时才会安装 helper；已有 helper 记为 preexisting，不升级、不卸载。`down` 只在 manifest 存在且容器 ID 匹配时删除 manifest 列出的资源，不删除原有 helper、不清应用数据、不删除整个 `/dev/input`。
+- 示例（以下 `/tmp` state-dir 仅用于隔离验证；生产默认 state-dir 需 root 权限）：
+
+  ```sh
+  python3 uinput_provision.py up 1 --device-suffix -poc \
+    --helper-apk /path/to/g98-texthelper.apk --wait 20 \
+    --state-dir /tmp/g98-prov-state
+  python3 uinput_provision.py status 1 --device-suffix -poc \
+    --state-dir /tmp/g98-prov-state
+  python3 uinput_provision.py down 1 --state-dir /tmp/g98-prov-state
+  ```
+
+- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用 `--device-suffix ""`；更改 manifest 的 suffix 前先 `down`。当前 `tests/test_uinput_provision.py` 10 项仅用 fake docker runner 与临时 sysfs 验证离线逻辑，**尚未在 wx1/真实 docker 上执行，也未接入 systemd 的 `ExecStartPost`/`ExecStopPost`**；不要把本工具当作已验证的生产部署。
 
 ## 已实测（2026-12-16，wx1）
 

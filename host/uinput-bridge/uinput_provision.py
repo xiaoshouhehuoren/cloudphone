@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Provision per-instance container resources for a host uinput bridge.
+
+This tool only wires already-created host uinput devices into one wxN
+container and installs the matching Android input configuration.  It does not
+start, stop, or restart the host bridge, inputd, console3, or any systemd
+unit.  A small host-side manifest records what it owns so ``down`` can remove
+only resources created by this tool.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+
+try:
+    from . import uinput_bridge as ub
+except ImportError:  # Loaded directly from cloudphone/host/uinput-bridge.
+    import uinput_bridge as ub
+
+
+DEFAULT_SYS_INPUT = "/sys/class/input"
+DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
+HELPER_PACKAGE = "com.g98.texthelper"
+HELPER_TEMP_APK = "/data/local/tmp/g98-uinput-texthelper.apk"
+IDC_DIR = "/data/system/devices/idc"
+KEYLAYOUT_DIR = "/data/system/devices/keylayout"
+CONTAINER_RE = re.compile(r"^wx[1-9][0-9]?$")
+
+
+class ProvisionError(RuntimeError):
+    """A provisioning precondition, command, or cleanup step failed."""
+
+
+def _instance(value: Any) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("instance must be 1..99") from exc
+    if not 1 <= number <= 99:
+        raise argparse.ArgumentTypeError("instance must be 1..99")
+    return number
+
+
+def _container_for(instance: int) -> str:
+    name = "wx%d" % instance
+    if not CONTAINER_RE.match(name):
+        raise ValueError("invalid container instance: %r" % (instance,))
+    return name
+
+
+def container_paths(instance: int, suffix: str = ub.DEFAULT_DEVICE_SUFFIX) -> Dict[str, str]:
+    """Return the owned container paths for one instance.
+
+    Node names include the instance so two containers' diagnostic listings
+    cannot be confused.  IDC/keylayout names follow Android's VID/PID lookup.
+    """
+    _container_for(instance)
+    ub.device_names(instance, suffix)
+    return {
+        "touch_node": "/dev/input/event-g98-wx%d-touch" % instance,
+        "keyboard_node": "/dev/input/event-g98-wx%d-keyboard" % instance,
+        "idc": "%s/Vendor_%04x_Product_%04x.idc" % (
+            IDC_DIR, ub.VENDOR_ID, ub.TOUCH_PRODUCT_ID),
+        "keylayout": "%s/Vendor_%04x_Product_%04x.kl" % (
+            KEYLAYOUT_DIR, ub.VENDOR_ID, ub.KEYBOARD_PRODUCT_ID),
+    }
+
+
+def find_host_event(sys_input: str, name: str) -> Optional[Tuple[int, int]]:
+    """Return (major, minor) for the single sysfs event with this exact name."""
+    matches = []
+    for entry in sorted(Path(sys_input).glob("event*")):
+        try:
+            actual = (entry / "device" / "name").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if actual == name:
+            matches.append(entry)
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ProvisionError("multiple host input devices named %r" % name)
+    try:
+        major_text, minor_text = (matches[0] / "dev").read_text(
+            encoding="utf-8").strip().split(":", 1)
+        major, minor = int(major_text), int(minor_text)
+    except (OSError, ValueError) as exc:
+        raise ProvisionError("invalid sysfs dev entry for %r" % name) from exc
+    if major < 0 or minor < 0:
+        raise ProvisionError("negative sysfs dev number for %r" % name)
+    return major, minor
+
+
+class CommandRunner:
+    """Tiny injectable subprocess boundary used by unit tests."""
+
+    def run(self, argv: Sequence[str], *, input: Optional[str] = None,
+            check: bool = True, timeout: float = 30.0) -> subprocess.CompletedProcess:
+        try:
+            completed = subprocess.run(
+                list(argv), input=input, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProvisionError("cannot run %s: %s" % (argv[0], exc)) from exc
+        if check and completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            raise ProvisionError(
+                "command failed (rc=%d): %s%s" % (
+                    completed.returncode, " ".join(argv[:4]),
+                    ": " + detail if detail else ""))
+        return completed
+
+
+class Provisioner:
+    """Provision one wxN container; all writes are recorded in a manifest."""
+
+    def __init__(self, instance: int, *, runner: Optional[Any] = None,
+                 sys_input: str = DEFAULT_SYS_INPUT,
+                 state_dir: str = DEFAULT_STATE_DIR,
+                 device_suffix: str = ub.DEFAULT_DEVICE_SUFFIX,
+                 sleeper: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        self.instance = _instance(instance)
+        self.container = _container_for(self.instance)
+        self.device_suffix = ub.validate_device_suffix(device_suffix)
+        self.runner = runner or CommandRunner()
+        self.sys_input = sys_input
+        self.state_dir = state_dir
+        self.sleeper = sleeper
+        self.clock = clock
+        self.paths = container_paths(self.instance, self.device_suffix)
+
+    @property
+    def state_path(self) -> Path:
+        return Path(self.state_dir) / ("wx%d.json" % self.instance)
+
+    def _load_state(self) -> Optional[Dict[str, Any]]:
+        path = self.state_path
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise ProvisionError("cannot read manifest %s: %s" % (path, exc)) from exc
+        try:
+            state = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ProvisionError("invalid manifest %s: %s" % (path, exc)) from exc
+        if not isinstance(state, dict) or state.get("version") != 1:
+            raise ProvisionError("unsupported manifest %s" % path)
+        if state.get("instance") != self.instance or state.get("container") != self.container:
+            raise ProvisionError("manifest %s belongs to another instance" % path)
+        return state
+
+    def _write_state(self, state: Dict[str, Any]) -> None:
+        directory = Path(self.state_dir)
+        try:
+            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".%s." % self.state_path.name, dir=str(directory))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(state, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(temp_name, 0o600)
+                os.replace(temp_name, str(self.state_path))
+            except Exception:
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError as exc:
+            raise ProvisionError("cannot write manifest %s: %s" % (self.state_path, exc)) from exc
+
+    def _exec(self, *args: str, input: Optional[str] = None,
+              check: bool = True, timeout: float = 30.0) -> subprocess.CompletedProcess:
+        argv = ["docker", "exec"]
+        if input is not None:
+            argv.append("-i")
+        argv.extend([self.container, *args])
+        return self.runner.run(argv, input=input, check=check, timeout=timeout)
+
+    def _container_id(self) -> str:
+        completed = self.runner.run(
+            ["docker", "inspect", "-f", "{{.Id}}", self.container], check=False)
+        cid = completed.stdout.strip()
+        if completed.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", cid):
+            raise ProvisionError("cannot inspect container %s" % self.container)
+        return cid
+
+    def _exists(self, path: str) -> bool:
+        return self._exec("test", "-e", path, check=False).returncode == 0
+
+    def _helper_installed(self) -> bool:
+        completed = self._exec("pm", "path", HELPER_PACKAGE, check=False)
+        return completed.returncode == 0 and "package:" in completed.stdout
+
+    def _wait_events(self, wait: float, poll: float) -> Dict[str, Tuple[int, int]]:
+        touch_name, keyboard_name = ub.device_names(
+            self.instance, self.device_suffix)
+        deadline = self.clock() + max(0.0, wait)
+        while True:
+            touch = find_host_event(self.sys_input, touch_name)
+            keyboard = find_host_event(self.sys_input, keyboard_name)
+            if touch is not None and keyboard is not None:
+                return {"touch": touch, "keyboard": keyboard}
+            if self.clock() >= deadline:
+                missing = [name for name, found in (
+                    (touch_name, touch), (keyboard_name, keyboard)) if found is None]
+                raise ProvisionError(
+                    "timed out waiting for host uinput devices: %s" % ", ".join(missing))
+            self.sleeper(poll)
+
+    def _write_container_file(self, path: str, text: str) -> None:
+        script = (
+            'set -eu\n'
+            'umask 022\n'
+            'cat > "$1.g98-tmp"\n'
+            'chmod 0644 "$1.g98-tmp"\n'
+            'mv -f "$1.g98-tmp" "$1"\n'
+        )
+        self._exec("sh", "-c", script, "sh", path, input=text)
+
+    def _ensure_helper(self, state: Dict[str, Any], helper_apk: str) -> None:
+        if self._helper_installed():
+            # An already-present helper is never upgraded or uninstalled by us.
+            return
+        apk = Path(helper_apk)
+        if not apk.is_file():
+            raise ProvisionError("helper APK not found: %s" % helper_apk)
+        self.runner.run(
+            ["docker", "cp", str(apk), "%s:%s" % (self.container, HELPER_TEMP_APK)],
+            timeout=60.0)
+        try:
+            self._exec("pm", "install", "-r", HELPER_TEMP_APK, timeout=120.0)
+        finally:
+            self._exec("rm", "-f", HELPER_TEMP_APK, check=False)
+        if not self._helper_installed():
+            raise ProvisionError("helper package is not installed after pm install")
+        state["helper"]["installed_by_us"] = True
+        state["helper"]["preexisting"] = False
+        self._write_state(state)
+
+    def _cleanup(self, state: Dict[str, Any]) -> None:
+        errors = []
+        paths = []
+        paths.extend(state.get("nodes", {}).values())
+        for path in state.get("configs", {}).values():
+            paths.extend([path, path + ".g98-tmp"])
+        for path in paths:
+            completed = self._exec("rm", "-f", path, check=False)
+            if completed.returncode != 0:
+                errors.append("rm %s rc=%d" % (path, completed.returncode))
+
+        helper = state.get("helper", {})
+        if helper.get("installed_by_us") and self._helper_installed():
+            completed = self._exec("pm", "uninstall", HELPER_PACKAGE,
+                                   check=False, timeout=60.0)
+            if completed.returncode != 0:
+                errors.append("pm uninstall rc=%d" % completed.returncode)
+
+        for directory in reversed(state.get("created_dirs", [])):
+            self._exec("rmdir", directory, check=False)
+
+        if errors:
+            raise ProvisionError("cleanup incomplete: " + "; ".join(errors))
+        try:
+            self.state_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ProvisionError("cannot remove manifest %s: %s" % (self.state_path, exc)) from exc
+
+    def up(self, helper_apk: str = "", wait: float = 20.0,
+           poll: float = 0.25) -> Dict[str, Any]:
+        if wait < 0 or poll <= 0:
+            raise ProvisionError("wait must be >= 0 and poll must be > 0")
+        cid = self._container_id()
+        booted = self._exec("getprop", "sys.boot_completed", check=False)
+        if booted.returncode != 0 or booted.stdout.strip() != "1":
+            raise ProvisionError("container %s is not booted" % self.container)
+
+        state = self._load_state()
+        if state is not None:
+            if state.get("container_id") != cid:
+                raise ProvisionError(
+                    "manifest belongs to a different container ID; refusing to reuse it")
+            if state.get("device_suffix") != self.device_suffix:
+                raise ProvisionError(
+                    "manifest uses device suffix %r; run down before changing it"
+                    % state.get("device_suffix"))
+            if state.get("nodes") != {
+                    "touch": self.paths["touch_node"],
+                    "keyboard": self.paths["keyboard_node"]}:
+                raise ProvisionError("manifest node paths do not match this version")
+        else:
+            for key in ("touch_node", "keyboard_node", "idc", "keylayout"):
+                if self._exists(self.paths[key]):
+                    raise ProvisionError(
+                        "refusing to overwrite unmanaged container path: %s" % self.paths[key])
+            installed = self._helper_installed()
+            created_dirs = [d for d in (IDC_DIR, KEYLAYOUT_DIR) if not self._exists(d)]
+            state = {
+                "version": 1,
+                "instance": self.instance,
+                "container": self.container,
+                "container_id": cid,
+                "device_suffix": self.device_suffix,
+                "nodes": {
+                    "touch": self.paths["touch_node"],
+                    "keyboard": self.paths["keyboard_node"],
+                },
+                "configs": {
+                    "idc": self.paths["idc"],
+                    "keylayout": self.paths["keylayout"],
+                },
+                "created_dirs": created_dirs,
+                "helper": {
+                    "package": HELPER_PACKAGE,
+                    "installed_by_us": False,
+                    "preexisting": installed,
+                },
+            }
+            # From here on these verified-absent targets are owned by the manifest.
+            self._write_state(state)
+
+        try:
+            self._exec("install", "-d", "-m", "0755", IDC_DIR, KEYLAYOUT_DIR)
+            events = self._wait_events(wait, poll)
+            self._write_container_file(self.paths["idc"], ub.idc_text())
+            self._write_container_file(self.paths["keylayout"], ub.key_layout_text())
+            for kind in ("touch", "keyboard"):
+                node = self.paths[kind + "_node"]
+                major, minor = events[kind]
+                self._exec("rm", "-f", node)
+                self._exec("mknod", "-m", "0666", node, "c", str(major), str(minor))
+            if helper_apk:
+                self._ensure_helper(state, helper_apk)
+            elif state["helper"]["installed_by_us"] and not self._helper_installed():
+                raise ProvisionError(
+                    "previously managed helper is missing; pass --helper-apk to restore it")
+            self._write_state(state)
+            return state
+        except BaseException as exc:
+            try:
+                self._cleanup(state)
+            except Exception as cleanup_exc:
+                raise ProvisionError(
+                    "provisioning failed (%s); rollback also failed (%s); manifest kept at %s"
+                    % (exc, cleanup_exc, self.state_path)) from cleanup_exc
+            raise
+
+    def down(self) -> Dict[str, Any]:
+        state = self._load_state()
+        if state is None:
+            return {"removed": False, "container": self.container}
+        cid = self._container_id()
+        if state.get("container_id") != cid:
+            raise ProvisionError(
+                "manifest belongs to a different container ID; refusing to clean up")
+        self._cleanup(state)
+        return {"removed": True, "container": self.container}
+
+    def status(self) -> Dict[str, Any]:
+        state = self._load_state()
+        cid = self._container_id()
+        touch_name, keyboard_name = ub.device_names(
+            self.instance, self.device_suffix)
+        events = {
+            "touch": find_host_event(self.sys_input, touch_name),
+            "keyboard": find_host_event(self.sys_input, keyboard_name),
+        }
+        return {
+            "instance": self.instance,
+            "container": self.container,
+            "container_id": cid,
+            "manifest": state is not None,
+            "host_events": {key: list(value) if value is not None else None
+                            for key, value in events.items()},
+            "container_paths": {key: self._exists(value)
+                                for key, value in self.paths.items()},
+            "helper_installed": self._helper_installed(),
+        }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("up", "down", "status"))
+    parser.add_argument("instance", type=_instance, help="wx instance, 1..99")
+    parser.add_argument("--device-suffix", default=ub.DEFAULT_DEVICE_SUFFIX,
+                        help="must match the host bridge --device-suffix (default -poc)")
+    parser.add_argument("--helper-apk", default="",
+                        help="install this helper APK only if com.g98.texthelper is absent")
+    parser.add_argument("--wait", type=float, default=20.0,
+                        help="seconds to wait for host uinput devices during up")
+    parser.add_argument("--poll", type=float, default=0.25)
+    parser.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
+    parser.add_argument("--sys-input", default=DEFAULT_SYS_INPUT)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        provisioner = Provisioner(
+            args.instance, sys_input=args.sys_input, state_dir=args.state_dir,
+            device_suffix=args.device_suffix)
+        if args.action == "up":
+            state = provisioner.up(args.helper_apk, wait=args.wait, poll=args.poll)
+            helper = state["helper"]
+            helper_state = ("managed" if helper["installed_by_us"] else
+                            "preexisting" if helper["preexisting"] else "absent")
+            print("provisioned %s: nodes=2 configs=2 helper=%s" % (
+                provisioner.container, helper_state))
+        elif args.action == "down":
+            result = provisioner.down()
+            print("%s %s" % ("removed" if result["removed"] else "nothing to remove",
+                             provisioner.container))
+        else:
+            print(json.dumps(provisioner.status(), ensure_ascii=False, sort_keys=True))
+    except (ProvisionError, ValueError) as exc:
+        print("uinput-provision: error: %s" % exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

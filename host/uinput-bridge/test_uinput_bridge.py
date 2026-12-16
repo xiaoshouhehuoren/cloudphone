@@ -329,6 +329,42 @@ class ConfigurationAndSafetyTests(unittest.TestCase):
         self.assertIn(ub._EVENT_STRUCT.size, (16, 24))
 
 
+class DeviceNameTests(unittest.TestCase):
+    def test_default_suffix_and_production_suffix(self):
+        self.assertEqual(ub.device_names(1),
+                         ("g98-wx1-touch-poc", "g98-wx1-keyboard-poc"))
+        self.assertEqual(ub.device_names(12, ""),
+                         ("g98-wx12-touch", "g98-wx12-keyboard"))
+
+    def test_invalid_suffix_is_rejected(self):
+        for bad in (" bad", "a/b", "-" * 25, "x;id", None):
+            with self.subTest(suffix=bad):
+                with self.assertRaises(ValueError):
+                    ub.validate_device_suffix(bad)
+
+    def test_parser_defaults_to_poc_and_accepts_empty_suffix(self):
+        parser = ub.build_parser()
+        self.assertEqual(parser.parse_args(["1"]).device_suffix, "-poc")
+        self.assertEqual(
+            parser.parse_args(["1", "--device-suffix", ""]).device_suffix, "")
+
+    def test_create_devices_uses_requested_suffix(self):
+        created = []
+
+        class FakeUinputDevice:
+            def __init__(self, name, kind, width, height, keycodes=()):
+                created.append((name, kind))
+
+            def create(self):
+                pass
+
+        with mock.patch.object(ub, "UinputDevice", FakeUinputDevice):
+            devices = ub.create_devices(2, 100, 200, suffix="")
+        self.assertEqual(len(devices), 2)
+        self.assertEqual(created, [
+            ("g98-wx2-touch", "touch"), ("g98-wx2-keyboard", "keyboard")])
+
+
 class TextHelperClipboardTests(unittest.TestCase):
     def fake_runner(self, stdout="", returncode=0, error=None):
         calls = []

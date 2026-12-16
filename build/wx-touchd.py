@@ -41,6 +41,8 @@ DEFAULT_SCREEN = (1080, 2400)
 ENV_KEYS = ("ANDROID_", "BOOTCLASSPATH=", "SYSTEMSERVERCLASSPATH=")
 RAW_RE = re.compile(r"^[DMTUK](?:\s+-?\d+(?:\.\d+)?){1,2}$")
 UINPUT_SCRIPT = "/srv/redroid/uinput_bridge.py"
+DEFAULT_UINPUT_DEVICE_SUFFIX = "-poc"
+UINPUT_DEVICE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{0,24}$")
 BACKENDS = ("inputd", "uinput")
 UINPUT_RESPONSE_TIMEOUT = 25.0
 CLIPBOARD_MAX_BYTES = 32 * 1024
@@ -70,6 +72,7 @@ def _valid_raw(line, allow_clipboard=False):
 class Bridge:
     def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT,
                  clipboard_helper=False, sock_path="",
+                 uinput_device_suffix=DEFAULT_UINPUT_DEVICE_SUFFIX,
                  response_timeout=UINPUT_RESPONSE_TIMEOUT):
         if backend not in BACKENDS:
             raise ValueError("unknown touch backend: %s" % backend)
@@ -78,6 +81,10 @@ class Bridge:
         self.n = n
         self.backend = backend
         self.uinput_script = uinput_script
+        if (not isinstance(uinput_device_suffix, str)
+                or not UINPUT_DEVICE_SUFFIX_RE.match(uinput_device_suffix)):
+            raise ValueError("uinput device suffix must match [A-Za-z0-9_.-]{0,24}")
+        self.uinput_device_suffix = uinput_device_suffix
         self.clipboard_helper = bool(clipboard_helper)
         self.response_timeout = response_timeout
         self.name = "wx%d" % n
@@ -226,6 +233,7 @@ class Bridge:
                 cmd = [
                     sys.executable, self.uinput_script, str(self.n), "--stdio",
                     "--width", str(self.screen[0]), "--height", str(self.screen[1]),
+                    "--device-suffix", self.uinput_device_suffix,
                 ]
                 if self.clipboard_helper:
                     cmd.append("--clipboard-helper")
@@ -388,6 +396,10 @@ def main():
     parser.add_argument("--tcp", default="", help="optional loopback TCP bind, e.g. 127.0.0.1:18101")
     parser.add_argument("--backend", default=os.environ.get("G98_TOUCH_BACKEND", "inputd"), choices=BACKENDS, help="touch backend (default inputd)")
     parser.add_argument("--uinput-script", default=os.environ.get("G98_UINPUT_SCRIPT", UINPUT_SCRIPT), help="host uinput bridge script for --backend uinput")
+    parser.add_argument(
+        "--uinput-device-suffix",
+        default=os.environ.get("G98_UINPUT_DEVICE_SUFFIX", DEFAULT_UINPUT_DEVICE_SUFFIX),
+        help="suffix for host uinput device names (default -poc; empty for production names)")
     parser.add_argument("--clipboard-helper", action="store_true",
                         help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
     parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")
@@ -396,9 +408,12 @@ def main():
         parser.error("n must be 1..99")
     if args.clipboard_helper and args.backend != "uinput":
         parser.error("--clipboard-helper requires --backend uinput")
+    if not UINPUT_DEVICE_SUFFIX_RE.match(args.uinput_device_suffix):
+        parser.error("--uinput-device-suffix must match [A-Za-z0-9_.-]{0,24}")
 
     bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script,
-                    clipboard_helper=args.clipboard_helper, sock_path=args.socket)
+                    clipboard_helper=args.clipboard_helper, sock_path=args.socket,
+                    uinput_device_suffix=args.uinput_device_suffix)
     os.makedirs(os.path.dirname(bridge.sock_path) or ".", exist_ok=True)
     _Handler.bridge = bridge
     try:

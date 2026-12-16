@@ -35,6 +35,8 @@ except ImportError:  # Allows the parser and fake-device tests on non-Linux host
 UINPUT_PATH = "/dev/uinput"
 DEFAULT_SCREEN = (1080, 2400)
 DEFAULT_SOCKET_TEMPLATE = "/run/g98/wx-uinput-{n}-poc.sock"
+DEFAULT_DEVICE_SUFFIX = "-poc"
+DEVICE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{0,24}$")
 MAX_LINE_BYTES = 64 * 1024
 HELPER_COMPONENT = "com.g98.texthelper/.ClipboardReceiver"
 HELPER_ACTION = "com.g98.texthelper.action.SET_CLIPBOARD"
@@ -517,10 +519,25 @@ class UinputDevice:
             raise UinputError("%s: %s" % (self.name, "; ".join(errors)))
 
 
-def create_devices(instance: int, width: int, height: int) -> Tuple[UinputDevice, UinputDevice]:
-    touch = UinputDevice("g98-wx%d-touch-poc" % instance, "touch", width, height)
+def validate_device_suffix(suffix: str) -> str:
+    """Keep the per-instance device names bounded and shell/arg-safe."""
+    if not isinstance(suffix, str) or not DEVICE_SUFFIX_RE.match(suffix):
+        raise ValueError("device suffix must match [A-Za-z0-9_.-]{0,24}")
+    return suffix
+
+
+def device_names(instance: int, suffix: str = DEFAULT_DEVICE_SUFFIX) -> Tuple[str, str]:
+    validate_device_suffix(suffix)
+    return ("g98-wx%d-touch%s" % (instance, suffix),
+            "g98-wx%d-keyboard%s" % (instance, suffix))
+
+
+def create_devices(instance: int, width: int, height: int,
+                   suffix: str = DEFAULT_DEVICE_SUFFIX) -> Tuple[UinputDevice, UinputDevice]:
+    touch_name, keyboard_name = device_names(instance, suffix)
+    touch = UinputDevice(touch_name, "touch", width, height)
     keyboard = UinputDevice(
-        "g98-wx%d-keyboard-poc" % instance, "keyboard", width, height,
+        keyboard_name, "keyboard", width, height,
         keycodes=tuple(ANDROID_TO_LINUX_KEY.values()),
     )
     try:
@@ -785,6 +802,13 @@ def _instance(value: str) -> int:
     return number
 
 
+def _device_suffix(value: str) -> str:
+    try:
+        return validate_device_suffix(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("n", nargs="?", type=_instance, help="wx instance number, e.g. 1 for wx1")
@@ -792,6 +816,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--height", type=_positive_extent, default=DEFAULT_SCREEN[1])
     parser.add_argument("--socket", default="", help="isolated PoC Unix socket path")
     parser.add_argument("--stdio", action="store_true", help="use stdin/stdout instead of a Unix socket")
+    parser.add_argument(
+        "--device-suffix", type=_device_suffix, default=DEFAULT_DEVICE_SUFFIX,
+        help="suffix for host uinput device names (default -poc; empty for production names)")
     parser.add_argument(
         "--clipboard-helper", action="store_true",
         help="route P/C through the separately installed G98 text-helper APK on wxN")
@@ -840,7 +867,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     touch = keyboard = None
     try:
-        touch, keyboard = create_devices(args.n, args.width, args.height)
+        touch, keyboard = create_devices(
+            args.n, args.width, args.height, suffix=args.device_suffix)
         clipboard = TextHelperClipboard(args.n) if args.clipboard_helper else None
         bridge = InputBridge(
             touch, keyboard, args.width, args.height, clipboard=clipboard)
