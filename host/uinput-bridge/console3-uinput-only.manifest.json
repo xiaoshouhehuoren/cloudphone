@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "date": "2026-12-17",
+  "purpose": "uinput-only console3 patch for the wx1 production snapshot; not applied to production",
+  "base_production_console3": {
+    "sha256": "82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858",
+    "bytes": 437393,
+    "line_count": 8532,
+    "host_path": "/root/console3.py"
+  },
+  "patch": {
+    "sha256": "c5e1da10cdc2d5f28743168836a716ec58a3d4548a12c00aa3ad5aae7b368569",
+    "bytes": 5076,
+    "line_count": 125,
+    "path": "host/uinput-bridge/console3-uinput-only.patch",
+    "hunks": 8
+  },
+  "patched_candidate_console3": {
+    "sha256": "46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27",
+    "bytes": 440209,
+    "line_count": 8598,
+    "host_path": "/tmp/g98-uinput-candidate/console3.py",
+    "py_compile": "passed"
+  },
+  "repo_console3_reference": {
+    "sha256": "92a2485240ebe2dba4595a438c2647f02942fd6b4945aa979d9d442627caf6e0",
+    "bytes": 443539,
+    "line_count": 8665,
+    "path": "host/console3.board.py"
+  },
+  "excluded_repo_changes": {
+    "hunks": 3,
+    "summary": [
+      "verify_wifi_phy call after network restore",
+      "HWSIM_DIR/hwsim_state/verify_wifi_phy definitions",
+      "hwsim_state reset gate"
+    ]
+  },
+  "apply_check": {
+    "tool": "git apply --verbose",
+    "target": "isolated copy of wx1 production console3",
+    "result": "applied cleanly"
+  },
+  "candidate_preflight_evidence": "docs/evidence/uinput-candidate-preflight-2026-12-17.json",
+  "applied_to_production": false
+}
