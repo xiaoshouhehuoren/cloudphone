@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "date": "2026-12-17",
+  "purpose": "uinput-only wx-touchd patch for the wx1 production snapshot; preserves the production inputd launch command; not applied to production",
+  "base_production_wx_touchd": {
+    "sha256": "8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa",
+    "bytes": 11726,
+    "line_count": 335,
+    "host_path": "/srv/redroid/wx-touchd.py"
+  },
+  "patch": {
+    "sha256": "a7b623ea8ca4ec0f2ab76176c98795ef3d14fc7208650ddcb670e9ffaaaf558a",
+    "bytes": 15010,
+    "line_count": 339,
+    "path": "host/uinput-bridge/wx-touchd-uinput-only.patch",
+    "hunks": 12
+  },
+  "patched_candidate_wx_touchd": {
+    "sha256": "f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9",
+    "bytes": 20371,
+    "line_count": 506,
+    "host_path": "/tmp/g98-uinput-candidate/wx-touchd.py",
+    "py_compile": "passed"
+  },
+  "repo_wx_touchd_reference": {
+    "sha256": "0f223689145c947ba9825ec6c2678743fc6c35011aee7d745fefe4a0a13d0d5a",
+    "bytes": 20506,
+    "line_count": 506,
+    "path": "build/wx-touchd.py"
+  },
+  "excluded_repo_changes": {
+    "hunks_affected": 1,
+    "summary": [
+      "preserve production inputd launch command app_process /data/local/tmp inputd.InputDaemon",
+      "do not adopt the repo mtk-console preference in this uinput-only patch"
+    ]
+  },
+  "apply_check": {
+    "tool": "git apply --verbose",
+    "target": "isolated copy of wx1 production wx-touchd.py",
+    "result": "applied cleanly"
+  },
+  "candidate_preflight_evidence": "docs/evidence/uinput-candidate-preflight-2026-12-17.json",
+  "applied_to_production": false
+}

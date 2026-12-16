@@ -12,10 +12,12 @@
 - `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期；已在 wx1 用独立模板/目录隔离验证，未安装到生产 unit）。
 - `uinput_rollout.py`：生产接入前的**只读**预检工具，检查暂存文件、console3 适配、systemd/drop-in 状态、容器与 `/dev/uinput` 前置条件；不安装、不重启、不修改任何配置。
 - `console3-uinput-only.patch` 与 `console3-uinput-only.manifest.json`：针对 wx1 生产 `/root/console3.py` 快照生成的 uinput-only 补丁（8 个 hunk，明确排除仓库中另外 3 个 HWSIM/wifi hunk）；记录基线、补丁与打补丁后候选文件的 SHA-256，尚未应用到生产。
+- `wx-touchd-uinput-only.patch` 与 `wx-touchd-uinput-only.manifest.json`：针对 wx1 生产 `/srv/redroid/wx-touchd.py` 快照生成的 uinput-only 补丁（12 个 hunk）；保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`，不引入仓库中优先 `mtk-console` 的无关默认路径变更；记录基线、补丁与候选哈希，尚未应用到生产。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
 - `cloudphone/tests/test_uinput_rollout.py`：使用 fake systemctl/docker runner 与临时目录验证只读预检的便携测试。
 - `cloudphone/tests/test_uinput_console3_patch.py`：校验补丁/manifest/仓库参考哈希，并确认补丁只含 uinput hunk。
+- `cloudphone/tests/test_uinput_wx_touchd_patch.py`：校验 wx-touchd 补丁/manifest/仓库参考哈希，并确认默认 inputd 启动命令未被改写。
 - `__init__.py`：空包标记。
 
 桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。默认后端和生产服务仍是 `inputd`，默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
@@ -102,11 +104,12 @@ cd cloudphone
 python3 -m unittest tests.test_uinput_rollout -v
 ```
 
-console3 uinput-only 补丁另有 3 项完整性测试通过：
+console3 与 wx-touchd 的 uinput-only 补丁各有 3 项完整性测试通过：
 
 ```sh
 cd cloudphone
 python3 -m unittest tests.test_uinput_console3_patch -v
+python3 -m unittest tests.test_uinput_wx_touchd_patch -v
 ```
 
 这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
@@ -346,7 +349,8 @@ python3 uinput_systemd.py install 1 \
 ### 生产接入候选包与 uinput-only 补丁（2026-12-17 只读预检通过，尚未部署）
 
 - 已从生产 `/root/console3.py` 的当前快照（8532 行，SHA-256 `82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858`）生成 `console3-uinput-only.patch`。补丁只包含 8 个触摸/文本相关 hunk，明确排除仓库相对生产多出的 3 个 HWSIM/wifi hunk（网络恢复验收调用、HWSIM 状态函数、重置门禁）。在隔离副本上 `git apply` 干净应用，得到 8598 行候选文件（SHA-256 `46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27`），`python3 -m py_compile` 通过。基线、补丁、结果与仓库参考哈希记录在 `console3-uinput-only.manifest.json`。
-- 在宿主 **`/tmp/g98-uinput-candidate`**（不是生产路径）暂存了完整候选包：新版 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py`、`uinput_rollout.py`、`g98-texthelper.apk`、`touch_backend.py` 与打过 uinput-only 补丁的 `console3.py`。使用预检的 `--install-dir/--helper-apk/--console3/--touch-backend` 指向该临时目录后，对 wx1 真机实跑得到 **`ready=true`、0 个 blocker**，唯一警告仍为 `dashboard_env_not_configured`；确认候选包文件齐全、console3 两个开关存在、生产 touchd 仍 inactive、wx1 已启动完成、容器无 helper/目标路径、宿主 `/dev/uinput` 可用且无残留 G98 设备。证据见 `docs/evidence/uinput-candidate-preflight-2026-12-17.json`。
+- 同日从生产 `/srv/redroid/wx-touchd.py` 当前快照（335 行，SHA-256 `8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa`）生成 `wx-touchd-uinput-only.patch`：仅取 uinput 相关 12 个 hunk，并保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`；仓库版本在 `866332c` 中还把默认启动改为优先 `/system/bin/mtk-console`，wx1 两个可执行文件都存在，因此该无关变更被明确排除。隔离副本 `git apply` 干净应用得到 506 行候选（SHA-256 `f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9`），`py_compile` 通过；哈希记录在 `wx-touchd-uinput-only.manifest.json`，`tests/test_uinput_wx_touchd_patch.py` 3 项完整性测试通过。
+- 在宿主 **`/tmp/g98-uinput-candidate`**（不是生产路径）暂存了完整候选包：打过 `wx-touchd-uinput-only` 补丁的 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py`、`uinput_rollout.py`、`g98-texthelper.apk`、`touch_backend.py` 与打过 `console3-uinput-only` 补丁的 `console3.py`。使用预检的 `--install-dir/--helper-apk/--console3/--touch-backend` 指向该临时目录后，对 wx1 真机实跑得到 **`ready=true`、0 个 blocker**，唯一警告仍为 `dashboard_env_not_configured`；确认候选包文件齐全、console3 两个开关存在、生产 touchd 仍 inactive、wx1 已启动完成、容器无 helper/目标路径、宿主 `/dev/uinput` 可用且无残留 G98 设备。证据见 `docs/evidence/uinput-candidate-preflight-2026-12-17.json`；加入 wx-touchd 候选补丁后复跑结果与已保存证据一致。
 - 该 `ready=true` 只针对临时候选包，**没有把任何文件写入 `/srv/redroid`、`/root/console3.py`、`/root/touch_backend.py` 或 systemd**，也没有安装 helper、修改 dashboard 环境、重启 wx1 或切换生产 touchd。临时候选目录在采集证据后删除。实际生产切换前仍需：审核并备份当前生产文件、原子替换 `wx-touchd.py` 与 console3（先备份、可回滚）、把其余文件与 helper 放入约定路径、更新 dashboard 环境、按 README 顺序执行 drop-in/systemd 切换与回滚演练；正式鉴权文本组件、容器重启生命周期仍待验证。
 
 ## 已实测（2026-12-16，wx1）
