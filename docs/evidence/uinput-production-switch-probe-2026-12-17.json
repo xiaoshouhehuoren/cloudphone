@@ -1,0 +1,44 @@
+{
+  "backend_wx1": "uinput",
+  "backend_wx2_default": "inputd",
+  "clipboard_helper": true,
+  "default_ime": "com.android.inputmethod.latin/.LatinIME",
+  "focus_after_paste": [
+    "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@a1de046 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+    "mCurFocusedWindow=android.os.BinderProxy@12d19da softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{e95977e uid=10045 pid=30292 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@9c4497b finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@5d16fd6 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "focus_before_paste": [
+    "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@a1de046 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+    "mCurFocusedWindow=android.os.BinderProxy@12d19da softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{e95977e uid=10045 pid=30292 displayId=0}",
+    "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+    "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@9c4497b finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+    "mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+    "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@5d16fd6 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+  ],
+  "helper_path": "package:/data/app/~~GurF1SJwGoiN2faajwPPyQ==/com.g98.texthelper-dFFXbSK5GTjbZ7dWJtgJkg==/base.apk",
+  "home_after_probe": true,
+  "input_daemon_wx1_is_none": true,
+  "input_ready_wx1": true,
+  "inputd_processes": "",
+  "key_back_via_uinput": true,
+  "key_home_via_uinput": true,
+  "screencap_rc": 0,
+  "settings_after_back": true,
+  "settings_visible": true,
+  "subsettings_via_uinput": true,
+  "top_after_back": "topResumedActivity=ActivityRecord{8ea10ee u0 com.android.settings/.homepage.SettingsHomepageActivity} t14}",
+  "top_after_focus_tap": "topResumedActivity=ActivityRecord{19b403b u0 com.android.settings.intelligence/.search.SearchActivity} t14}",
+  "top_after_touch": "topResumedActivity=ActivityRecord{4b724cf u0 com.android.settings/.SubSettings} t14}",
+  "top_final": "topResumedActivity=ActivityRecord{19b403b u0 com.android.settings.intelligence/.search.SearchActivity} t14}",
+  "top_home": "topResumedActivity=ActivityRecord{8d4f8f6 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t13}",
+  "top_initial": "topResumedActivity=ActivityRecord{8ea10ee u0 com.android.settings/.homepage.SettingsHomepageActivity} t14}",
+  "touch_settings_row": true,
+  "type_text": [
+    true,
+    ""
+  ]
+}

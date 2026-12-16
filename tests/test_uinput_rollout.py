@@ -367,6 +367,7 @@ class SwitchPlanTests(unittest.TestCase):
         }
         for label, data in self.contents.items():
             Path(self.sources[label]).write_bytes(data)
+        Path(self.sources["wx_touchd"]).chmod(0o755)
         expected = {
             label: hashlib.sha256(data).hexdigest()
             for label, data in self.contents.items()
@@ -452,10 +453,20 @@ class SwitchPlanTests(unittest.TestCase):
         self.assertEqual(
             [step["id"] for step in result["rollback_steps"]],
             ["stop_touchd_while_dropin_present", "disable_touchd",
-             "uninstall_touchd_dropin", "restore_dashboard",
-             "restore_snapshot_runtime_files", "remove_added_support_files"])
+             "uninstall_touchd_dropin", "restore_snapshot_runtime_files",
+             "restore_dashboard", "remove_added_support_files"])
         self.assertEqual(result["rollback_steps"][0]["commands"],
                          [["systemctl", "stop", self.unit]])
+        replace_runtime = result["steps"][1]["commands"]
+        self.assertEqual(
+            replace_runtime[0][:7], ["install", "-m", "0755", "-o", "0", "-g", "0"])
+        self.assertEqual(replace_runtime[2][:7], ["install", "-m", "0644", "-o", "0", "-g", "0"])
+        restore_runtime = result["rollback_steps"][3]["commands"]
+        self.assertEqual(
+            restore_runtime[0][:7], ["install", "-m", "0644", "-o", "0", "-g", "0"])
+        self.assertEqual(
+            restore_runtime[2][:7], ["install", "-m", "0755", "-o", "0", "-g", "0"])
+        self.assertEqual(result["snapshot"]["files"]["wx_touchd"]["mode"], "0755")
         dashboard = result["steps"][2]["files"][0]
         self.assertIn("Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput",
                       dashboard["content"])

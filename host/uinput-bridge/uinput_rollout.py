@@ -516,11 +516,19 @@ _SUPPORT_DESTINATIONS = (
 )
 
 
-def _atomic_install_commands(source: str, destination: str) -> List[List[str]]:
+def _atomic_install_commands(
+    source: str,
+    destination: str,
+    *,
+    mode: str = "0644",
+    uid: int = 0,
+    gid: int = 0,
+) -> List[List[str]]:
     """Return commands that stage then atomically rename a regular file."""
     temp = str(destination) + ".g98-uinput-new"
     return [
-        ["install", "-m", "0644", "-o", "root", "-g", "root", str(source), temp],
+        ["install", "-m", str(mode), "-o", str(uid), "-g", str(gid),
+         str(source), temp],
         ["mv", "-f", temp, str(destination)],
     ]
 
@@ -618,6 +626,9 @@ def _snapshot_baseline(
             "backup_path": str(backup),
             "sha256": digest,
             "bytes": len(data),
+            "mode": str(record.get("mode", "0644")),
+            "uid": int(record.get("uid", 0)),
+            "gid": int(record.get("gid", 0)),
         }
     return {
         "dir": str(root),
@@ -741,8 +752,12 @@ def switch_plan(
         support_commands: List[List[str]] = []
         for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
                       "uinput_rollout", "helper_apk", "touch_backend"):
+            baseline_record = baseline["files"].get(label, {})
             support_commands.extend(_atomic_install_commands(
-                candidate_records[label]["path"], destinations[label]))
+                candidate_records[label]["path"], destinations[label],
+                mode=baseline_record.get("mode", "0644"),
+                uid=baseline_record.get("uid", 0),
+                gid=baseline_record.get("gid", 0)))
         steps.append({
             "id": "install_support_files",
             "description": "Install support files and the helper APK with staged atomic renames.",
@@ -751,8 +766,12 @@ def switch_plan(
 
         runtime_commands: List[List[str]] = []
         for label in ("wx_touchd", "console3"):
+            baseline_record = baseline["files"].get(label, {})
             runtime_commands.extend(_atomic_install_commands(
-                candidate_records[label]["path"], destinations[label]))
+                candidate_records[label]["path"], destinations[label],
+                mode=baseline_record.get("mode", "0644"),
+                uid=baseline_record.get("uid", 0),
+                gid=baseline_record.get("gid", 0)))
         steps.append({
             "id": "replace_runtime_files",
             "description": "Atomically replace wx-touchd.py and console3.py after the snapshot baseline.",
@@ -827,23 +846,30 @@ def switch_plan(
             "commands": [[sd.DEFAULT_PYTHON, systemd_script, "uninstall", str(instance),
                           "--systemd-dir", systemd_dir, "--unit-template", unit_template]],
         })
-        rollback_steps.append({
-            "id": "restore_dashboard",
-            "description": "Remove the dashboard env drop-in, reload units, and restart console3.",
-            "remove_files": [str(dashboard_dropin)],
-            "commands": [["systemctl", "daemon-reload"],
-                         ["systemctl", "restart", dashboard_unit]],
-        })
         restore_commands: List[List[str]] = []
         for label in ("console3", "wx_touchd"):
-            backup = baseline["files"].get(label, {}).get("backup_path")
+            baseline_record = baseline["files"].get(label, {})
+            backup = baseline_record.get("backup_path")
             if backup:
                 restore_commands.extend(_atomic_install_commands(
-                    backup, destinations[label]))
+                    backup, destinations[label],
+                    mode=baseline_record.get("mode", "0644"),
+                    uid=baseline_record.get("uid", 0),
+                    gid=baseline_record.get("gid", 0)))
         rollback_steps.append({
             "id": "restore_snapshot_runtime_files",
             "description": "Atomically restore console3.py and wx-touchd.py from the verified snapshot.",
             "commands": restore_commands,
+        })
+        rollback_steps.append({
+            "id": "restore_dashboard",
+            "description": (
+                "After restoring the runtime files, remove the dashboard env "
+                "drop-in, reload units, and restart console3."
+            ),
+            "remove_files": [str(dashboard_dropin)],
+            "commands": [["systemctl", "daemon-reload"],
+                         ["systemctl", "restart", dashboard_unit]],
         })
         remove_support = [destinations[label] for label in (
             "uinput_bridge", "uinput_provision", "uinput_systemd",

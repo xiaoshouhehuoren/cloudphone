@@ -1,0 +1,63 @@
+=== switch start 2026-12-17T04:21:24+08:00 ===
+=== generate reviewed plan ===
+ready True blockers [] warnings [{'code': 'dashboard_env_not_configured', 'message': 'dashboard environment does not yet enable uinput; add it only in the reviewed switch step'}]
+=== execute plan ===
+=== step install_support_files: Install support files and the helper APK with staged atomic renames.
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/uinput_bridge.py /srv/redroid/uinput_bridge.py.g98-uinput-new
++ mv -f /srv/redroid/uinput_bridge.py.g98-uinput-new /srv/redroid/uinput_bridge.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/uinput_provision.py /srv/redroid/uinput_provision.py.g98-uinput-new
++ mv -f /srv/redroid/uinput_provision.py.g98-uinput-new /srv/redroid/uinput_provision.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/uinput_systemd.py /srv/redroid/uinput_systemd.py.g98-uinput-new
++ mv -f /srv/redroid/uinput_systemd.py.g98-uinput-new /srv/redroid/uinput_systemd.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/uinput_rollout.py /srv/redroid/uinput_rollout.py.g98-uinput-new
++ mv -f /srv/redroid/uinput_rollout.py.g98-uinput-new /srv/redroid/uinput_rollout.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/g98-texthelper.apk /srv/redroid/g98-texthelper.apk.g98-uinput-new
++ mv -f /srv/redroid/g98-texthelper.apk.g98-uinput-new /srv/redroid/g98-texthelper.apk
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/touch_backend.py /root/touch_backend.py.g98-uinput-new
++ mv -f /root/touch_backend.py.g98-uinput-new /root/touch_backend.py
+=== step replace_runtime_files: Atomically replace wx-touchd.py and console3.py after the snapshot baseline.
++ install -m 0755 -o 0 -g 0 /tmp/g98-uinput-plan/wx-touchd.py /srv/redroid/wx-touchd.py.g98-uinput-new
++ mv -f /srv/redroid/wx-touchd.py.g98-uinput-new /srv/redroid/wx-touchd.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-plan/console3.py /root/console3.py.g98-uinput-new
++ mv -f /root/console3.py.g98-uinput-new /root/console3.py
+=== step write_dashboard_environment: Write the reviewed dashboard drop-in so only wxN opts into uinput.
+wrote /etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf
+=== step install_touchd_dropin: Install the managed per-instance touchd drop-in (does not start it yet).
++ /usr/bin/python3 /srv/redroid/uinput_systemd.py install 1 --replace --systemd-dir /etc/systemd/system --install-dir /srv/redroid --state-dir /var/lib/g98/uinput-provision --helper-apk /srv/redroid/g98-texthelper.apk --unit-template g98-wx-touchd@%i.service
+{"changed": true, "installed": true, "path": "/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf", "sha256": "2c51a42b5f4a2b9e78c25d6b87c63cb65da4312d309e9c27d088cdab71940d09"}
+=== step enable_and_start_touchd: Enable the instance touchd for boot and start it with the managed drop-in.
++ systemctl enable g98-wx-touchd@1.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/g98-wx-touchd@1.service' → '/etc/systemd/system/g98-wx-touchd@.service'.
++ systemctl restart g98-wx-touchd@1.service
+Job for g98-wx-touchd@1.service failed because the control process exited with error code.
+See "systemctl status g98-wx-touchd@1.service" and "journalctl -xeu g98-wx-touchd@1.service" for details.
+FAILED rc=1
+=== apply failed (rc=1); running rollback ===
+=== rollback start 2026-12-17T04:21:32+08:00 ===
+=== stop touchd while its drop-in is still installed ===
+stop_rc=0
+Removed '/etc/systemd/system/multi-user.target.wants/g98-wx-touchd@1.service'.
+disable_rc=0
+=== uninstall managed touchd drop-in ===
+{"path": "/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf", "removed": true}
+uninstall_rc=0
+=== restore snapshot runtime files ===
+install_console3_rc=0
+mv_console3_rc=0
+install_wx_touchd_rc=0
+mv_wx_touchd_rc=0
+=== remove dashboard environment drop-in, reload, restart dashboard ===
+daemon_reload_rc=0
+dashboard_restart_rc=0
+=== remove added support files ===
+=== rollback verification ===
+dashboard_active=active
+touchd_active=inactive
+touchd_enabled=disabled
+--- hashes ---
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+--- leftover support files (should be empty) ---
+--- production containers ---
+wx1 wx2 wx3 wx4 wx5
+=== rollback end 2026-12-17T04:21:35+08:00 ===

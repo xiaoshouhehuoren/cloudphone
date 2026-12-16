@@ -33,7 +33,7 @@
 | `docs/wx-containers.md` | **五台纯微信容器**：wx1–wx5 的身份、代理、服务与验证 |
 | `build/wx-start.sh` | 启动单台微信容器、等待 boot、装微信、配代理 |
 | `build/g98-wx@.service` | systemd 模板：`g98-wx@1..5` |
-| `build/wx-touchd.py` | 每容器触摸桥：默认 inputd + Unix socket + loopback TCP；可选 `--backend uinput`（隔离 PoC，支持显式 `--clipboard-helper`） |
+| `build/wx-touchd.py` | 每容器触摸桥：默认 inputd + Unix socket + loopback TCP；可选 `--backend uinput`（2026-12-17 04:24 +08:00 起 wx1 生产灰度已启用，含 helper v2 令牌鉴权；wx2–wx5 仍默认 inputd；详见 `docs/G98-输入与系统完整性远期方案.md` 与 `host/uinput-bridge/README.md`） |
 | `build/wx-touch.py` | 触摸桥 CLI（`tap/down/move/up/key/raw/paste/clip`，可指定 `--socket`） |
 | `build/g98-wx-touchd@.service` | 每容器触摸桥 systemd 模板 |
 | `build/camidle.sh` | 宿主空闲相机源：640x480 YU12 → `/dev/video10/11` |
@@ -58,7 +58,8 @@
 - 相机：wx1–wx5 共享宿主空闲源 `/dev/video10/11`；`g98-camidle` 保活，启动时等 YU12 + `keepf` 后重启一次 2.4 provider，Camera2 可见 1 路。
 - 外部画面：宿主写 `/dev/video10`（容器内同一节点）即可；触摸用 `/srv/redroid/wx-touch.py N tap 0.5 0.5`。
 - RT：历史 m6 验证记录保留在 `docs/rt-implementation.md`。
-- 已知限制：v4l2 节点由五台共享、代理依赖 Windows 在线、native 直连可能绕过全局代理、5 台微信仍共用同一条公网出口；相机 640x480 会拉伸，触摸桥依赖宿主 `inputd.jar`；微信登录需人工。
+- 已知限制：v4l2 节点由五台共享、代理依赖 Windows 在线、native 直连可能绕过全局代理、5 台微信仍共用同一条公网出口；相机 640x480 会拉伸；wx2–wx5 触摸桥仍依赖宿主 `inputd.jar`，wx1 已灰度到 uinput；微信登录需人工。
+- 2026-12-17 04:24 +08:00：wx1 已单实例灰度到 uinput（触摸/按键/helper v2 文本通路实测通过，systemd drop-in 与回滚脚本已落地），wx2–wx5 保持 inputd。首次切换因 `dumpsys` 诊断管道触发 system_server watchdog 重启而失败并自动回滚，随后重试成功；证据与注意事项见 `host/uinput-bridge/README.md` 与 `docs/evidence/uinput-production-switch-*`。
 
 ## 许可
 
