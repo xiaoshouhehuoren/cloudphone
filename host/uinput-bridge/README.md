@@ -71,6 +71,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 - 重复 D 会先释放上一个 contact；正常 U 或 T 完成后清除按下状态。
 - 如果 key-up 或 touch-up 写入失败，按下状态会保留，关闭时先重试释放，再执行 `UI_DEV_DESTROY` 和 `close`。
 - SIGINT/SIGTERM、stdio EOF、致命设备错误都会进入清理。即使 SIGKILL 无法运行 Python 清理，内核也会在本进程最后一个 uinput fd 关闭时销毁其虚拟设备。
+- 停止信号只触发一次：首次 SIGINT/SIGTERM 进入清理，清理期间的后续信号被忽略；`_StopSignal` 继承 `BaseException`，不会被误记为设备清理错误，`main()` 对停止信号正常返回 0。
 - Unix socket 只替换同路径的 stale socket；活跃 socket 或非 socket 文件会被拒绝。退出时只在 inode 仍匹配的情况下删除自己创建的 socket。
 
 ## 本机单元测试
@@ -81,7 +82,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 ```
 
-2026-12-16 在 WSL Python 3.12.3 运行结果为 `Ran 36 tests ... OK`（含新增设备名/后缀校验用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+2026-12-17 在 WSL Python 3.12.3 运行结果为 `Ran 39 tests ... OK`（含新增设备名/后缀校验与停止信号清理用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭、停止信号只触发一次且清理不吞信号，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
 
 资源配置工具 `uinput_provision.py` 另有 13 项离线测试通过（含 ready marker 校验/回滚用例）：
 
@@ -327,13 +328,13 @@ python3 uinput_systemd.py install 1 \
 - 剪贴板 helper PoC：真实 `P` 中文/emoji 首段和追加第二段成功；卸载 helper 后 `P` 明确失败且未追加文本（见上节）。验证完成后已卸载 helper、删除 `/data/system/devices/{idc,keylayout}` 下两份生成配置和空的 `devices` 目录、删除容器 PoC 节点/临时文件与宿主暂存目录；宿主无 uinput_bridge 进程残留，默认 IME 仍是 `com.android.inputmethod.latin/.LatinIME`。现有 wx1 `inputd`（由宿主 `console3.py` 启动）未被停止或替换。
 - wx-touchd 前台隔离集成：`--backend uinput --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock` 下 `wx-touch.py raw/paste` 成功路径与 helper 卸载后的 `CLIPBOARD_FAILED` 失败路径均已通过真实界面验收（见上节）；清理后无 `wx-touchd`/`uinput_bridge` PoC 进程、无 PoC socket、无 `event-g98-*-poc` 节点、无 helper 与生成配置残留，默认 IME 仍为 LatinIME，顶层回到 `QuickstepLauncher`。
 - systemd 隔离生命周期（2026-12-17 凌晨）：在宿主临时创建独立 `g98-uinput-poc@.service` 模板与 `/srv/g98-uinput-poc` 暂存目录，用 `uinput_systemd.py` 为实例 1 安装托管 drop-in（`--unit-template 'g98-uinput-poc@%i.service' --socket /run/g98/wx-touch-1-poc.sock --tcp-port 18191 --device-suffix=-poc --state-dir /var/lib/g98/uinput-systemd-poc`）。`systemctl start g98-uinput-poc@1.service` 4 秒内成功：`ExecStartPost` 自动安装 2 个节点、2 份 IDC/keylayout 与 helper，并写 manifest；`dumpsys input` 确认设备注册和配置加载，socket 服务 `active`。经 socket 发 `T 300 635` 打开 Settings 搜索输入框（`SearchActivity`，`mInputShown=true`），再 `paste 'G98 systemd 生命周期 ✅'`，截图确认中文与 emoji 出现在 `SearchAutoComplete`；`K 4` 与其它触摸也能工作。`systemctl stop g98-uinput-poc@1.service` 返回成功，`ExecStopPost` 输出 `removed wx1`：宿主 `event-g98-*`、helper、`/data/system/devices`、manifest、PoC socket 与进程全部消失，默认 IME 仍为 LatinIME，wx1 顶层回到 `QuickstepLauncher`。随后用 `uinput_systemd.py uninstall 1` 删除托管 drop-in，移除临时模板/暂存目录并 daemon-reload；生产 `/srv/redroid/wx-touchd.py` 哈希未变，生产 `g98-wx-touchd@1.service` 未启动或修改。
-- ready marker 握手复验（2026-12-17 00:36–00:47）：在独立 `g98-uinput-poc@1.service` 上重装同一托管 drop-in（含 `--ready-file /run/g98/wx-touch-1-poc.sock.ready`）并启动。日志顺序为 `waiting for provisioning marker ...` → `provisioned wx1: nodes=2 configs=2 helper=managed` → `ready file: ...` → `provisioning ready`；随后 socket 与 mode 0600 marker 存在，manifest 记录 2 节点/2 配置/helper。启动后经 bridge `T 540 860` 使 `SettingsHomepageActivity`→`SubSettings`，`K 4` 返回；用系统 `input tap 540 635` 让 `SearchActivity` 的 `SearchAutoComplete` 获得焦点（`mInputShown=true`）后，经控制 socket `paste 'G98 systemd ready ✅'` 返回 `{"ok":true}`，截图确认中文与 emoji 显示在输入框。`systemctl stop` 返回 0，`ExecStopPost` 输出 `removed wx1`；复验宿主无 PoC 节点/socket/marker/manifest/模板/暂存/进程，wx1 helper、`/data/system/devices` 与临时截图均无残留，默认 IME 仍 LatinIME、顶层回 `QuickstepLauncher`；生产 `g98-wx-touchd@1.service` 仍 inactive，`/srv/redroid/wx-touchd.py` SHA-256 未变。stop 日志中 bridge 关闭时打印过一行无详情的 `cleanup errors:` 告警，但所有资源均确认清理；该告警原因尚未单独定位。
+- ready marker 握手复验（2026-12-17 00:36–00:47）：在独立 `g98-uinput-poc@1.service` 上重装同一托管 drop-in（含 `--ready-file /run/g98/wx-touch-1-poc.sock.ready`）并启动。日志顺序为 `waiting for provisioning marker ...` → `provisioned wx1: nodes=2 configs=2 helper=managed` → `ready file: ...` → `provisioning ready`；随后 socket 与 mode 0600 marker 存在，manifest 记录 2 节点/2 配置/helper。启动后经 bridge `T 540 860` 使 `SettingsHomepageActivity`→`SubSettings`，`K 4` 返回；用系统 `input tap 540 635` 让 `SearchActivity` 的 `SearchAutoComplete` 获得焦点（`mInputShown=true`）后，经控制 socket `paste 'G98 systemd ready ✅'` 返回 `{"ok":true}`，截图确认中文与 emoji 显示在输入框。`systemctl stop` 返回 0，`ExecStopPost` 输出 `removed wx1`；复验宿主无 PoC 节点/socket/marker/manifest/模板/暂存/进程，wx1 helper、`/data/system/devices` 与临时截图均无残留，默认 IME 仍 LatinIME、顶层回 `QuickstepLauncher`；生产 `g98-wx-touchd@1.service` 仍 inactive，`/srv/redroid/wx-touchd.py` SHA-256 未变。当轮 stop 日志中 bridge 关闭时曾打印一行无详情的 `cleanup errors:` 告警（资源均已清理）；根因是 systemd 停止阶段的第二次 SIGTERM 在清理中再次抛出 `_StopSignal`，而它当时继承 `Exception` 被误记为设备清理错误。已改为 `BaseException`、停止处理器只触发一次并由 `main()` 正常返回 0；2026-12-17 01:07 在同一独立模板复验，启动→文本粘贴→stop 返回 0，停止窗口日志无 ERROR/cleanup/Traceback，节点/helper/配置/marker/socket/模板/暂存/进程均无残留，默认 IME 与生产配置未变。
 - 上一轮触摸/按键验证清理后也无 PoC 节点、bridge 进程、临时目录、sysfs 设备或 `/data/system/devices` 配置残留，wx1 顶层恢复为 `QuickstepLauncher`。
 
 ## 尚未验证的内核/容器边界
 
 - 容器重启后的节点生命周期（容器停止/重建后由新容器重新 provision 的顺序、helper 重装、失败重启是否清理），以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退。`wx-touchd.py` 前台路径和独立 `g98-uinput-poc@.service` 的 systemd 启动/停止已验证；生产 unit 未安装 drop-in，console3 的按实例 opt-in 适配尚未部署，也没有做过容器重启或生产切换回滚。
-- ready marker 握手已覆盖离线单测与 wx1 独立模板真机启动/停止；stop 阶段 bridge 关闭的无详情 `cleanup errors:` 告警仍待定位。生产 unit 尚未启用该握手，容器重启竞态尚未验证。
+- ready marker 握手已覆盖离线单测与 wx1 独立模板真机启动/停止；stop 阶段 `cleanup errors:` 告警已定位并修复（见上）。生产 unit 尚未启用该握手，容器重启竞态尚未验证。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
 - 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及带鉴权的正式剪贴板组件；当前只有公开 SDK helper PoC。

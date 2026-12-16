@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable tests; no test opens /dev/uinput or any event node."""
 import base64
+import signal
 import subprocess
 import unittest
 from unittest import mock
@@ -426,6 +427,36 @@ class TextHelperClipboardTests(unittest.TestCase):
         parser = ub.build_parser()
         self.assertFalse(parser.parse_args(["1"]).clipboard_helper)
         self.assertTrue(parser.parse_args(["1", "--clipboard-helper"]).clipboard_helper)
+
+
+class ShutdownSignalTests(unittest.TestCase):
+    def setUp(self):
+        ub._stop_signal_received = False
+
+    def tearDown(self):
+        ub._stop_signal_received = False
+
+    def test_stop_handler_only_raises_once(self):
+        with self.assertRaises(ub._StopSignal):
+            ub._stop_handler(signal.SIGTERM, None)
+        ub._stop_handler(signal.SIGTERM, None)
+        self.assertTrue(ub._stop_signal_received)
+
+    def test_bridge_close_does_not_wrap_stop_signal(self):
+        class InterruptingDevice(FakeDevice):
+            def close(self):
+                raise ub._StopSignal()
+
+        touch = InterruptingDevice()
+        keyboard = FakeDevice()
+        bridge = ub.InputBridge(touch, keyboard)
+        with self.assertRaises(ub._StopSignal):
+            bridge.close()
+        self.assertTrue(bridge._closed)
+
+    def test_main_returns_zero_for_stop_signal(self):
+        with mock.patch.object(ub, "_main", side_effect=ub._StopSignal()):
+            self.assertEqual(ub.main([]), 0)
 
 
 if __name__ == "__main__":

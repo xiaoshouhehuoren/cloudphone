@@ -738,8 +738,12 @@ def _unlink_owned_socket(path: str, identity: Optional[Tuple[int, int]]) -> None
         pass
 
 
-class _StopSignal(Exception):
+class _StopSignal(BaseException):
+    """Internal shutdown control flow; cleanup must not report it as an error."""
     pass
+
+
+_stop_signal_received = False
 
 
 # Windows lacks UnixStreamServer; tests only need the module to import.
@@ -827,11 +831,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _stop_handler(_signum: int, _frame: object) -> None:
+    global _stop_signal_received
+    if _stop_signal_received:
+        return
+    _stop_signal_received = True
+    raise _StopSignal()
+
+
 def _install_signal_handlers() -> None:
-    def stop(_signum: int, _frame: object) -> None:
-        raise _StopSignal()
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    global _stop_signal_received
+    _stop_signal_received = False
+    signal.signal(signal.SIGTERM, _stop_handler)
+    signal.signal(signal.SIGINT, _stop_handler)
 
 
 def _run_stdio(bridge: InputBridge) -> int:
@@ -852,7 +864,7 @@ def _run_stdio(bridge: InputBridge) -> int:
     return 0
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def _main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     if args.print_key_layout:
         sys.stdout.write(key_layout_text())
@@ -926,6 +938,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("ERROR: cleanup: %s" % exc, file=sys.stderr)
             status = 1
     return status
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    try:
+        return _main(argv)
+    except _StopSignal:
+        return 0
 
 
 if __name__ == "__main__":
