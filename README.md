@@ -33,8 +33,8 @@
 | `docs/wx-containers.md` | **五台纯微信容器**：wx1–wx5 的身份、代理、服务与验证 |
 | `build/wx-start.sh` | 启动单台微信容器、等待 boot、装微信、配代理 |
 | `build/g98-wx@.service` | systemd 模板：`g98-wx@1..5` |
-| `build/wx-touchd.py` | 每容器触摸桥：inputd + Unix socket + loopback TCP |
-| `build/wx-touch.py` | 触摸桥 CLI（`tap/down/move/up/key/raw`） |
+| `build/wx-touchd.py` | 每容器触摸桥：默认 inputd + Unix socket + loopback TCP；可选 `--backend uinput`（隔离 PoC，支持显式 `--clipboard-helper`） |
+| `build/wx-touch.py` | 触摸桥 CLI（`tap/down/move/up/key/raw/paste/clip`，可指定 `--socket`） |
 | `build/g98-wx-touchd@.service` | 每容器触摸桥 systemd 模板 |
 | `build/camidle.sh` | 宿主空闲相机源：640x480 YU12 → `/dev/video10/11` |
 | `build/g98-camidle.service` | 空闲相机源 systemd 服务 |

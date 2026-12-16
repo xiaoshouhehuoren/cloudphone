@@ -10,7 +10,7 @@
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
 - `__init__.py`：空包标记。
 
-本目录没有修改 `InputDaemon.java`、`wx-touchd.py`、`console3.board.py`、镜像、服务或线上板。默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
+本目录没有修改 `InputDaemon.java`、`console3.board.py`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；默认后端和生产服务仍是 `inputd`。默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
 
 当前 PoC 只实现单点触摸，不是完整的多点触控协议。K 的支持范围是程序中的显式 Android→Linux 映射表；未映射键返回 `UNSUPPORTED_KEY`，绝不把 Android keycode 错当成 Linux keycode 直接发出。
 
@@ -246,7 +246,8 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - `TextHelperClipboard` 仅通过 `docker exec wxN am broadcast` 调用显式组件 `com.g98.texthelper/.ClipboardReceiver`；文本用严格 Base64 传输，解码后必须是 UTF-8 且不超过 32 KiB。超限文本在宿主侧直接返回失败，不启动 docker；helper 也做同样的长度与编码校验。host 超时为 20 秒，只有退出码 0 且标准输出含精确的 `Broadcast completed: result=-1, data="OK:<UTF-8 字节数>"` 才返回成功。失败、超时、缺少确认或返回码不符都会变成 `CLIPBOARD_FAILED`，P 不会继续发送 279。文本不写入日志。
 - helper APK 只使用公开 SDK（minSdk 26 / targetSdk 33），不申请权限、不是输入法、不改默认 IME。其 `ClipboardReceiver` 目前 `exported=true` 且无调用方权限，只适合隔离 PoC：同设备任意 App 都能发该广播。正式方案必须改为受鉴权的窄 Binder/服务或受控 IME，并重新验证 Android 版本差异、目标包名、焦点切换和后台剪贴板限制；不得把这个 APK 当作生产组件部署。
 - 2026-12-16 wx1（Android 13）端到端证据：安装 helper 后，以 `--stdio --clipboard-helper` 启动桥；重启 Settings 后 `T 540 635` 打开搜索框，`P` 发送 `G98 中文粘贴 ✅ 第一段`，截图显示输入框与剪贴板浮层均为该完整文本；再 `P` 发送 `｜第二段 🚀`，截图中搜索框为第一段后追加第二段（输入框因宽度滚动，浮层显示第二段）。随后 `pm uninstall com.g98.texthelper`，再发 `P 5LiN5bqU57KY6LS0`（“不应粘贴”）返回 `CLIPBOARD_FAILED`，截图仍是第二段后的文本，证明失败路径没有发送粘贴键。uinput 键盘被系统视为硬件键盘，这次没有绘制软键盘，但 `mInputShown=true`；可见文本和浮层由 Android 实际消费产生。
-- 该 PoC 不验证软键盘候选/组合输入，也不代表 `wx-touchd.py --backend uinput` 的生产服务集成已完成；目前 helper 只由独立 `uinput_bridge.py --clipboard-helper` 启用，生产 `inputd` 通路未被修改。
+- 2026-12-16 wx-touchd 集成路径端到端证据：前台启动 `python3 -B wx-touchd.py 1 --backend uinput --uinput-script .../uinput_bridge.py --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock`；用 `wx-touch.py --socket ... 1 raw "T 540 635"` 打开设置搜索，再用 `wx-touch.py ... 1 paste "G98 服务集成 ✅ 第一段"`、`paste "｜第二段 🚀"`，两次均 rc=0、JSON `ok:true`，截图确认输入框先显示第一段，再滚动显示第一段后追加第二段，剪贴板浮层也同步更新。卸载 helper 后 `wx-touch.py ... 1 paste "不应粘贴"` 返回 rc=1 和 JSON `{"ok":false,"code":"CLIPBOARD_FAILED",...}`，截图文本未追加。`wx-touchd.py` 将 uinput 子进程的实际回执传回控制客户端（失败、超时或子进程退出均不再是异步写入成功）；`wx-touch.py` 的 `paste`/`clip` 走 JSON 协议，raw `P/C` 仍可用。`tests/test_wx_touchd_uinput.py` 10 项离线测试通过。
+- 该 PoC 不验证软键盘候选/组合输入。生产 `console3.board.py` 和默认 `inputd` 通路未被修改，也没有切换 `g98-wx-touchd@N.service` 或任何生产运行配置；当前只是 `wx-touchd.py --backend uinput --clipboard-helper` 的可回滚前台隔离验证，正式服务切换、鉴权组件与跨版本兼容仍未完成。
 
 ## 已实测（2026-12-16，wx1）
 
@@ -255,14 +256,15 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - IDC/kl 临时安装（wx1，Android 13）：生成的 `Vendor_6770_Product_7574.idc`（124 B，`touchScreen`、`orientationAware=0`）和 `Vendor_6770_Product_756b.kl`（2676 B，含 `key 102 HOME`）写入 `/data/system/devices/{idc,keylayout}`，root:root、mode 0644，内容 SHA-256 与 `--print-idc`/`--print-key-layout` 输出一致。`dumpsys input` 的触摸 `ConfigurationFile` 和键盘 `KeyLayoutFile` 分别指向这两份文件，EventHub 的 `New device` 日志也引用相同路径；无需重启 InputReader 或容器。
 - K 3 HOME 对照：默认 `Generic.kl` 下 `K 3` 的 bridge 回执为 `{"ok": true}`，但 `SettingsHomepageActivity` 不变；安装生成的 `.kl` 后，`SettingsHomepageActivity` → `T 540 760` → `SubSettings` → `K 4` → `SettingsHomepageActivity` → `K 3` → `QuickstepLauncher`。触摸、BACK、HOME 均由顶层 Activity 变化确认；IDC 加载下这次单点坐标点击也命中预期设置项。
 - 剪贴板 helper PoC：真实 `P` 中文/emoji 首段和追加第二段成功；卸载 helper 后 `P` 明确失败且未追加文本（见上节）。验证完成后已卸载 helper、删除 `/data/system/devices/{idc,keylayout}` 下两份生成配置和空的 `devices` 目录、删除容器 PoC 节点/临时文件与宿主暂存目录；宿主无 uinput_bridge 进程残留，默认 IME 仍是 `com.android.inputmethod.latin/.LatinIME`。现有 wx1 `inputd`（由宿主 `console3.py` 启动）未被停止或替换。
+- wx-touchd 前台隔离集成：`--backend uinput --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock` 下 `wx-touch.py raw/paste` 成功路径与 helper 卸载后的 `CLIPBOARD_FAILED` 失败路径均已通过真实界面验收（见上节）；清理后无 `wx-touchd`/`uinput_bridge` PoC 进程、无 PoC socket、无 `event-g98-*-poc` 节点、无 helper 与生成配置残留，默认 IME 仍为 LatinIME，顶层回到 `QuickstepLauncher`。
 - 上一轮触摸/按键验证清理后也无 PoC 节点、bridge 进程、临时目录、sysfs 设备或 `/data/system/devices` 配置残留，wx1 顶层恢复为 `QuickstepLauncher`。
 
 ## 尚未验证的内核/容器边界
 
-- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service` 切换到 `--backend uinput` 的集成。
+- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退（`wx-touchd.py` 的前台隔离集成已在 wx1 验证）。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
 - 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及带鉴权的正式剪贴板组件；当前只有公开 SDK helper PoC。
 - 多台实例并发 uinput 设备隔离与节点权限。
 
-因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）和可选剪贴板 helper 文本通路验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需服务集成、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件和回退验证）。
+因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）、独立桥剪贴板 helper，以及 `wx-touchd.py --backend uinput --clipboard-helper` 前台隔离服务文本通路验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需生产服务/console3 切换与回退、容器重启生命周期、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件验证）。

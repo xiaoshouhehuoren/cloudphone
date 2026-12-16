@@ -12,14 +12,19 @@ Protocol (one JSON object per line):
   {"a":"u","fx":0.5,"fy":0.5}   ACTION_UP
   {"a":"k","code":4}            KeyEvent
   {"a":"raw","line":"T 540 1200"} raw inputd command
+  {"a":"paste","data":"<base64>"} or {"a":"p","data":"<base64>"} (uinput only)
+  {"a":"clip","data":"<base64>"}  or {"a":"c","data":"<base64>"} (uinput only)
 Absolute {"x":540,"y":1200} is accepted as an alternative to fx/fy.
 
 The Unix socket is /run/g98/wx-touch-<N>.sock (mode 0600).  The service also
 binds 127.0.0.1:1810<N> for a local control plane; it is not exposed publicly.
 """
 import argparse
+import base64
+import binascii
 import json
 import os
+import queue
 import re
 import signal
 import socket
@@ -37,21 +42,51 @@ ENV_KEYS = ("ANDROID_", "BOOTCLASSPATH=", "SYSTEMSERVERCLASSPATH=")
 RAW_RE = re.compile(r"^[DMTUK](?:\s+-?\d+(?:\.\d+)?){1,2}$")
 UINPUT_SCRIPT = "/srv/redroid/uinput_bridge.py"
 BACKENDS = ("inputd", "uinput")
+UINPUT_RESPONSE_TIMEOUT = 25.0
+CLIPBOARD_MAX_BYTES = 32 * 1024
+
+
+def _valid_clipboard_payload(payload):
+    if not isinstance(payload, str):
+        return False
+    if len(payload) > ((CLIPBOARD_MAX_BYTES + 2) // 3) * 4:
+        return False
+    try:
+        raw = base64.b64decode(payload.encode("ascii"), validate=True)
+    except (UnicodeEncodeError, binascii.Error, ValueError):
+        return False
+    return 0 < len(raw) <= CLIPBOARD_MAX_BYTES
+
+
+def _valid_raw(line, allow_clipboard=False):
+    if RAW_RE.match(line):
+        return True
+    if not allow_clipboard:
+        return False
+    parts = line.split()
+    return len(parts) == 2 and parts[0] in ("P", "C") and _valid_clipboard_payload(parts[1])
 
 
 class Bridge:
-    def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT):
+    def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT,
+                 clipboard_helper=False, sock_path="",
+                 response_timeout=UINPUT_RESPONSE_TIMEOUT):
         if backend not in BACKENDS:
             raise ValueError("unknown touch backend: %s" % backend)
+        if clipboard_helper and backend != "uinput":
+            raise ValueError("clipboard helper requires uinput backend")
         self.n = n
         self.backend = backend
         self.uinput_script = uinput_script
+        self.clipboard_helper = bool(clipboard_helper)
+        self.response_timeout = response_timeout
         self.name = "wx%d" % n
-        self.sock_path = os.path.join(SOCK_DIR, "wx-touch-%d.sock" % n)
+        self.sock_path = sock_path or os.path.join(SOCK_DIR, "wx-touch-%d.sock" % n)
         self.env_path = os.path.join(SOCK_DIR, "wx-touch-%d.env" % n)
         self.proc = None
         self.proc_lock = threading.Lock()
         self.ready = threading.Event()
+        self._responses = None
         self.screen = DEFAULT_SCREEN
         self.stop_event = threading.Event()
 
@@ -140,7 +175,7 @@ class Bridge:
             pass
         self.log("screen %dx%d" % self.screen)
 
-    def _reader(self, proc):
+    def _reader(self, proc, responses):
         try:
             for raw in proc.stdout:
                 line = raw.decode("utf-8", "replace").strip()
@@ -148,10 +183,19 @@ class Bridge:
                     self.ready.set()
                 if line:
                     self.log("inputd: " + line[:300])
+                    if self.backend == "uinput" and responses is not None:
+                        try:
+                            response = json.loads(line)
+                        except Exception:
+                            response = None
+                        if isinstance(response, dict) and "ok" in response:
+                            responses.put(response)
         except Exception as exc:
             self.log("reader: %s" % exc)
         finally:
             self.ready.clear()
+            if responses is not None:
+                responses.put(None)
 
     def start(self):
         with self.proc_lock:
@@ -183,16 +227,20 @@ class Bridge:
                     sys.executable, self.uinput_script, str(self.n), "--stdio",
                     "--width", str(self.screen[0]), "--height", str(self.screen[1]),
                 ]
+                if self.clipboard_helper:
+                    cmd.append("--clipboard-helper")
             else:
                 cmd = [
                     "docker", "exec", "-i", "--env-file", self.env_path,
                     self.name, "sh", "-c", "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi",
                 ]
+            responses = queue.Queue() if self.backend == "uinput" else None
+            self._responses = responses
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=True,
             )
-            threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+            threading.Thread(target=self._reader, args=(self.proc, responses), daemon=True).start()
         if not self.ready.wait(45):
             raise RuntimeError("inputd did not print READY")
         self.log("%s ready pid=%s" % (self.backend, self.proc.pid))
@@ -209,6 +257,13 @@ class Bridge:
                 p.kill()
             except Exception:
                 pass
+        finally:
+            for stream in (p.stdin, p.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
 
     def stop(self):
         self.stop_event.set()
@@ -234,7 +289,7 @@ class Bridge:
         a = str(req.get("a", "")).lower()
         if a == "raw":
             line = str(req.get("line", "")).strip()
-            if not RAW_RE.match(line):
+            if not _valid_raw(line, allow_clipboard=self.backend == "uinput"):
                 return {"ok": False, "error": "invalid raw command"}
         elif a in ("t", "tap", "d", "down", "m", "move", "u", "up"):
             code = {"t": "T", "tap": "T", "d": "D", "down": "D",
@@ -246,6 +301,15 @@ class Bridge:
             if not 0 <= code <= 1000:
                 return {"ok": False, "error": "bad key code"}
             line = "K %d" % code
+        elif a in ("p", "paste", "c", "clip", "clipboard"):
+            if self.backend != "uinput":
+                return {"ok": False, "error": "clipboard requires uinput backend",
+                        "code": "CLIPBOARD_UNAVAILABLE"}
+            payload = req.get("data", req.get("b64"))
+            if not _valid_clipboard_payload(payload):
+                return {"ok": False, "error": "invalid clipboard payload",
+                        "code": "BAD_COMMAND"}
+            line = ("P " if a in ("p", "paste") else "C ") + payload
         else:
             return {"ok": False, "error": "unknown action"}
 
@@ -261,6 +325,19 @@ class Bridge:
             except Exception as exc:
                 self._kill_locked()
                 return {"ok": False, "error": str(exc)}
+            if self.backend == "uinput":
+                responses = self._responses
+                try:
+                    response = responses.get(timeout=self.response_timeout)
+                except queue.Empty:
+                    self._kill_locked()
+                    return {"ok": False, "error": "uinput bridge response timeout",
+                            "code": "BRIDGE_TIMEOUT"}
+                if response is None:
+                    self._kill_locked()
+                    return {"ok": False, "error": "uinput bridge unavailable",
+                            "code": "BRIDGE_UNAVAILABLE"}
+                return response
         return {"ok": True, "line": line, "w": self.screen[0], "h": self.screen[1]}
 
 
@@ -293,7 +370,9 @@ class _Handler(socketserver.StreamRequestHandler):
                 else:
                     req = {"a": "raw", "line": text}
             try:
-                if req.get("a") == "raw" and not RAW_RE.match(str(req.get("line", ""))):
+                if req.get("a") == "raw" and not _valid_raw(
+                        str(req.get("line", "")).strip(),
+                        allow_clipboard=self.bridge.backend == "uinput"):
                     resp = {"ok": False, "error": "invalid raw command"}
                 else:
                     resp = self.bridge.dispatch(req)
@@ -309,12 +388,18 @@ def main():
     parser.add_argument("--tcp", default="", help="optional loopback TCP bind, e.g. 127.0.0.1:18101")
     parser.add_argument("--backend", default=os.environ.get("G98_TOUCH_BACKEND", "inputd"), choices=BACKENDS, help="touch backend (default inputd)")
     parser.add_argument("--uinput-script", default=os.environ.get("G98_UINPUT_SCRIPT", UINPUT_SCRIPT), help="host uinput bridge script for --backend uinput")
+    parser.add_argument("--clipboard-helper", action="store_true",
+                        help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
+    parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")
     args = parser.parse_args()
     if not 1 <= args.n <= 99:
         parser.error("n must be 1..99")
+    if args.clipboard_helper and args.backend != "uinput":
+        parser.error("--clipboard-helper requires --backend uinput")
 
-    os.makedirs(SOCK_DIR, exist_ok=True)
-    bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script)
+    bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script,
+                    clipboard_helper=args.clipboard_helper, sock_path=args.socket)
+    os.makedirs(os.path.dirname(bridge.sock_path) or ".", exist_ok=True)
     _Handler.bridge = bridge
     try:
         os.unlink(bridge.sock_path)

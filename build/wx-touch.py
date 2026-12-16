@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Send one command to a wx touch bridge."""
 import argparse
+import base64
 import json
 import socket
 import sys
@@ -11,8 +12,9 @@ SOCK_DIR = "/run/g98"
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("n", type=int)
-    p.add_argument("action", choices=("tap", "down", "move", "up", "key", "raw"))
+    p.add_argument("action", choices=("tap", "down", "move", "up", "key", "raw", "paste", "clip"))
     p.add_argument("args", nargs="*")
+    p.add_argument("--socket", default="", help="override the wx-touch-<N>.sock path")
     a = p.parse_args()
     if a.action in ("tap", "down", "move", "up"):
         if len(a.args) != 2:
@@ -22,11 +24,16 @@ def main():
         if len(a.args) != 1:
             p.error("key needs CODE")
         req = {"a": "key", "code": int(a.args[0])}
+    elif a.action in ("paste", "clip"):
+        if len(a.args) != 1:
+            p.error(a.action + " needs TEXT")
+        req = {"a": a.action,
+               "data": base64.b64encode(a.args[0].encode("utf-8")).decode("ascii")}
     else:
         if len(a.args) != 1:
             p.error("raw needs a command string")
         req = {"a": "raw", "line": a.args[0]}
-    path = "%s/wx-touch-%d.sock" % (SOCK_DIR, a.n)
+    path = a.socket or "%s/wx-touch-%d.sock" % (SOCK_DIR, a.n)
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.connect(path)
