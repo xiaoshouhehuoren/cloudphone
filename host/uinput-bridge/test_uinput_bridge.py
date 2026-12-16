@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable tests; no test opens /dev/uinput or any event node."""
 import base64
+import subprocess
 import unittest
 from unittest import mock
 
@@ -326,6 +327,67 @@ class ConfigurationAndSafetyTests(unittest.TestCase):
         self.assertEqual(ub._SETUP_STRUCT.size, 92)
         self.assertEqual(ub._ABS_SETUP_STRUCT.size, 28)
         self.assertIn(ub._EVENT_STRUCT.size, (16, 24))
+
+
+class TextHelperClipboardTests(unittest.TestCase):
+    def fake_runner(self, stdout="", returncode=0, error=None):
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if error is not None:
+                raise error
+            return subprocess.CompletedProcess(command, returncode, stdout, "")
+
+        return runner, calls
+
+    def test_helper_broadcast_uses_strict_base64_and_checks_ack(self):
+        text = "G98 中文粘贴 ✅ 结束"
+        raw = text.encode("utf-8")
+        ack = 'Broadcast completed: result=-1, data="OK:%d"\n' % len(raw)
+        runner, calls = self.fake_runner(stdout=ack)
+        helper = ub.TextHelperClipboard(1, timeout=7, runner=runner)
+        self.assertIs(helper(text), True)
+        command, kwargs = calls[0]
+        self.assertEqual(command[:3], ["docker", "exec", "wx1"])
+        self.assertEqual(command[3:9], ["am", "broadcast", "--user", "0", "-f", "0x20"])
+        self.assertEqual(command[9:11], [
+            "-n", "com.g98.texthelper/.ClipboardReceiver"])
+        self.assertEqual(command[11:13], [
+            "-a", "com.g98.texthelper.action.SET_CLIPBOARD"])
+        self.assertEqual(command[13:15], ["--es", "text_b64"])
+        self.assertEqual(base64.b64decode(command[15]).decode("utf-8"), text)
+        self.assertEqual(kwargs["timeout"], 7)
+        self.assertEqual(kwargs["text"], True)
+
+    def test_helper_rejects_oversize_text_without_running_docker(self):
+        runner, calls = self.fake_runner()
+        helper = ub.TextHelperClipboard(2, runner=runner)
+        self.assertIs(helper("x" * (ub.HELPER_MAX_TEXT_BYTES + 1)), False)
+        self.assertEqual(calls, [])
+
+    def test_helper_failure_and_bad_ack_are_reported_as_clipboard_failure(self):
+        cases = [
+            self.fake_runner(returncode=1),
+            self.fake_runner(stdout='Broadcast completed: result=0, data="ERR:PermissionDenied"\n'),
+            self.fake_runner(error=subprocess.TimeoutExpired(["docker"], 1)),
+            self.fake_runner(error=OSError("docker missing")),
+        ]
+        for runner, _calls in cases:
+            with self.subTest(runner=runner):
+                bridge = ub.InputBridge(
+                    FakeDevice(), FakeDevice(),
+                    clipboard=ub.TextHelperClipboard(1, runner=runner),
+                )
+                response = bridge.handle_line("P dGV4dA==")
+                self.assertFalse(response["ok"])
+                self.assertEqual(response["code"], "CLIPBOARD_FAILED")
+                self.assertEqual(bridge.keyboard.events, [])
+
+    def test_clipboard_helper_is_opt_in(self):
+        parser = ub.build_parser()
+        self.assertFalse(parser.parse_args(["1"]).clipboard_helper)
+        self.assertTrue(parser.parse_args(["1", "--clipboard-helper"]).clipboard_helper)
 
 
 if __name__ == "__main__":

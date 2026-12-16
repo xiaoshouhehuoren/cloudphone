@@ -19,6 +19,7 @@ import socket
 import socketserver
 import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -35,6 +36,11 @@ UINPUT_PATH = "/dev/uinput"
 DEFAULT_SCREEN = (1080, 2400)
 DEFAULT_SOCKET_TEMPLATE = "/run/g98/wx-uinput-{n}-poc.sock"
 MAX_LINE_BYTES = 64 * 1024
+HELPER_COMPONENT = "com.g98.texthelper/.ClipboardReceiver"
+HELPER_ACTION = "com.g98.texthelper.action.SET_CLIPBOARD"
+HELPER_EXTRA = "text_b64"
+HELPER_MAX_TEXT_BYTES = 32 * 1024
+HELPER_TIMEOUT_SECONDS = 20.0
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -90,6 +96,61 @@ class CommandError(Exception):
 
 class ClipboardUnavailable(CommandError):
     code = "CLIPBOARD_UNAVAILABLE"
+
+
+class TextHelperClipboard:
+    """Host adapter for the separate, public-SDK G98 text-helper PoC APK.
+
+    This class only talks to the explicit receiver in wxN through ``am
+    broadcast``.  A successful callback requires the ordered-broadcast ack
+    carrying the exact UTF-8 byte count; it does not claim the text was pasted.
+    """
+
+    def __init__(self, instance: int,
+                 timeout: float = HELPER_TIMEOUT_SECONDS,
+                 runner: Callable[..., object] = subprocess.run):
+        if not 1 <= instance <= 99:
+            raise ValueError("instance must be 1..99")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        self.instance = instance
+        self.container = "wx%d" % instance
+        self.timeout = timeout
+        self._runner = runner
+
+    def command(self, text: str) -> List[str]:
+        raw = text.encode("utf-8")
+        if len(raw) > HELPER_MAX_TEXT_BYTES:
+            raise ValueError(
+                "text exceeds %d UTF-8 bytes" % HELPER_MAX_TEXT_BYTES)
+        encoded = base64.b64encode(raw).decode("ascii")
+        return [
+            "docker", "exec", self.container,
+            "am", "broadcast", "--user", "0", "-f", "0x20",
+            "-n", HELPER_COMPONENT, "-a", HELPER_ACTION,
+            "--es", HELPER_EXTRA, encoded,
+        ]
+
+    def __call__(self, text: str) -> bool:
+        raw = text.encode("utf-8")
+        if len(raw) > HELPER_MAX_TEXT_BYTES:
+            return False
+        command = self.command(text)
+        try:
+            result = self._runner(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=self.timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "text-helper invocation failed: %s" % exc) from exc
+        if result.returncode != 0:
+            raise RuntimeError(
+                "text-helper broadcast exited with status %s" % result.returncode)
+        expected = 'Broadcast completed: result=-1, data="OK:%d"' % len(raw)
+        if expected not in (result.stdout or ""):
+            raise RuntimeError("text-helper did not acknowledge the clipboard write")
+        return True
 
 
 class UinputError(Exception):
@@ -731,6 +792,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--height", type=_positive_extent, default=DEFAULT_SCREEN[1])
     parser.add_argument("--socket", default="", help="isolated PoC Unix socket path")
     parser.add_argument("--stdio", action="store_true", help="use stdin/stdout instead of a Unix socket")
+    parser.add_argument(
+        "--clipboard-helper", action="store_true",
+        help="route P/C through the separately installed G98 text-helper APK on wxN")
     parser.add_argument("--print-key-layout", action="store_true", help="print the Android .kl and exit without devices")
     parser.add_argument("--print-idc", action="store_true", help="print the Android .idc and exit without devices")
     return parser
@@ -777,7 +841,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     touch = keyboard = None
     try:
         touch, keyboard = create_devices(args.n, args.width, args.height)
-        bridge = InputBridge(touch, keyboard, args.width, args.height)
+        clipboard = TextHelperClipboard(args.n) if args.clipboard_helper else None
+        bridge = InputBridge(
+            touch, keyboard, args.width, args.height, clipboard=clipboard)
     except Exception as exc:
         for device in (keyboard, touch):
             if device is not None:

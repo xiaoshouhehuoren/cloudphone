@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.g98.texthelper">
+
+    <!-- Deliberately tiny PoC: only public SDK APIs, no system UID or hidden API. -->
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="33" />
+
+    <application
+        android:label="G98 Text Helper PoC"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false">
+        <receiver
+            android:name=".ClipboardReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.g98.texthelper.action.SET_CLIPBOARD" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
