@@ -36,6 +36,35 @@ def instance_number(name):
     return int(match.group(1))
 
 
+def parse_instance_backend_map(raw):
+    """Parse ``wxN=backend,...`` per-instance overrides for console3.
+
+    The default remains the global ``G98_TOUCH_BACKEND`` value.  This helper
+    only parses the explicit per-instance map; it never changes any service.
+    """
+    mapping = {}
+    for item in str(raw or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(
+                "G98_TOUCH_BACKEND_BY_INSTANCE entries must be wxN=inputd|uinput")
+        name, backend = (part.strip() for part in item.split("=", 1))
+        if not re.fullmatch(r"wx[1-9][0-9]*", name):
+            raise ValueError(
+                "G98_TOUCH_BACKEND_BY_INSTANCE has invalid instance: %r" % name)
+        backend = backend.lower()
+        if backend not in ("inputd", "uinput"):
+            raise ValueError(
+                "G98_TOUCH_BACKEND_BY_INSTANCE backend must be inputd or uinput")
+        if name in mapping:
+            raise ValueError(
+                "G98_TOUCH_BACKEND_BY_INSTANCE repeats %s" % name)
+        mapping[name] = backend
+    return mapping
+
+
 class UinputTouchClient:
     def __init__(self, socket_dir=DEFAULT_SOCKET_DIR,
                  connect_timeout=2.0, response_timeout=35.0):

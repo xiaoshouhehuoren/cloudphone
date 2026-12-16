@@ -276,6 +276,9 @@ class Provisioner:
 
         if errors:
             raise ProvisionError("cleanup incomplete: " + "; ".join(errors))
+        self._remove_state()
+
+    def _remove_state(self) -> None:
         try:
             self.state_path.unlink()
         except FileNotFoundError:
@@ -371,10 +374,21 @@ class Provisioner:
         state = self._load_state()
         if state is None:
             return {"removed": False, "container": self.container}
-        cid = self._container_id()
+        try:
+            cid = self._container_id()
+        except ProvisionError:
+            # The owning container is already gone. Its namespaced paths died
+            # with it, so only the stale manifest remains; never touch a
+            # different container that might have reused this wxN name.
+            self._remove_state()
+            return {"removed": True, "stale_manifest": True,
+                    "container": self.container, "reason": "container unavailable"}
         if state.get("container_id") != cid:
-            raise ProvisionError(
-                "manifest belongs to a different container ID; refusing to clean up")
+            # The name now belongs to a different container. Do not run any
+            # cleanup inside it; discard only our stale ownership record.
+            self._remove_state()
+            return {"removed": True, "stale_manifest": True,
+                    "container": self.container, "reason": "container ID changed"}
         self._cleanup(state)
         return {"removed": True, "container": self.container}
 

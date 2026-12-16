@@ -9,7 +9,9 @@
 - `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
 - `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 做完整隔离验证，尚未接入 systemd/生产）。
+- `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期；仅离线测试，尚未安装到宿主）。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
+- `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
 - `__init__.py`：空包标记。
 
 桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。默认后端和生产服务仍是 `inputd`，默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
@@ -81,7 +83,7 @@ python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 
 2026-12-16 在 WSL Python 3.12.3 运行结果为 `Ran 36 tests ... OK`（含新增设备名/后缀校验用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
 
-资源配置工具 `uinput_provision.py` 另有 10 项离线测试通过：
+资源配置工具 `uinput_provision.py` 另有 11 项离线测试通过：
 
 ```sh
 cd cloudphone
@@ -258,11 +260,12 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - 2026-12-16 wx-touchd 集成路径端到端证据：前台启动 `python3 -B wx-touchd.py 1 --backend uinput --uinput-script .../uinput_bridge.py --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock`；用 `wx-touch.py --socket ... 1 raw "T 540 635"` 打开设置搜索，再用 `wx-touch.py ... 1 paste "G98 服务集成 ✅ 第一段"`、`paste "｜第二段 🚀"`，两次均 rc=0、JSON `ok:true`，截图确认输入框先显示第一段，再滚动显示第一段后追加第二段，剪贴板浮层也同步更新。卸载 helper 后 `wx-touch.py ... 1 paste "不应粘贴"` 返回 rc=1 和 JSON `{"ok":false,"code":"CLIPBOARD_FAILED",...}`，截图文本未追加。`wx-touchd.py` 将 uinput 子进程的实际回执传回控制客户端（失败、超时或子进程退出均不再是异步写入成功）；`wx-touch.py` 的 `paste`/`clip` 走 JSON 协议，raw `P/C` 仍可用。`tests/test_wx_touchd_uinput.py` 10 项离线测试通过。
 - 该 PoC 不验证软键盘候选/组合输入。默认 `inputd` 通路未被改变，也没有切换 `g98-wx-touchd@N.service` 或任何生产运行配置；当前只是 `wx-touchd.py --backend uinput --clipboard-helper` 的可回滚前台隔离验证，正式服务切换、鉴权组件与跨版本兼容仍未完成。
 
-### console3 默认关闭的 uinput 适配（尚未部署验证）
+### console3 默认关闭的 uinput 适配（尚未部署验证，已支持按实例覆盖）
 
 - `host/console3.board.py` 新增 opt-in 分支：默认 `G98_TOUCH_BACKEND=inputd` 完全走原逻辑；只有显式设为 `uinput` 时，`input_ready`/`touch_send` 才通过 `host/touch_backend.py` 的 `UinputTouchClient` 访问 `/run/g98/wx-touch-<N>.sock`。该分支不会拉起或结束容器内 `inputd`，`input_prewarm`/`drop_daemon` 对 uinput 模式为 no-op，服务生命周期仍由独立 systemd 单元负责。
+- `G98_TOUCH_BACKEND_BY_INSTANCE` 可写 `wx1=uinput,wx2=inputd`（逗号分隔，`wxN=inputd|uinput`）。每实例覆盖优先于全局值；未列出的实例仍用 `G98_TOUCH_BACKEND`，默认 `inputd`。因此可以只把单个 wxN 切到 uinput，也可在全局 uinput 时把某个 wxN 单独切回 inputd。解析在 `touch_backend.parse_instance_backend_map()`，非法实例/后端/重复项会让 console3 启动失败；该环境变量只在 console3 启动时读取，修改后需重启 console3。
 - 同时设置 `G98_TOUCH_CLIPBOARD_HELPER=1`（必须与 wx-touchd 的 `--clipboard-helper` 一致）时，`type_text` 的 ASCII 与 Unicode 文本都通过 helper 的 `paste` 通路；helper 失败会返回错误，不回退到 `input text`。未开启 helper 标志时，ASCII 仍走原有 `input text`，不能视为完整受控文本通路。
-- 生产部署编排仍未自动化：需把 `touch_backend.py` 放到 `/root/`，由独立单元以 `--backend uinput --clipboard-helper` 启动 `wx-touchd`，并接入每实例的 uinput 节点、生成的 IDC/keylayout 与正式鉴权文本组件（容器侧资源可由下面的 `uinput_provision.py` 管理）。`tests/test_touch_backend.py` 9 项离线测试通过，但尚未把这份 console3 适配部署到 wx1，也未验证容器重启生命周期或与生产 console3 的并行切换；不要只设置环境变量就重启生产 console3。
+- 仍需把 `touch_backend.py` 放到 `/root/`，并由下面的 `uinput_systemd.py` 为单个实例安装 drop-in 后显式重启对应 touchd 单元；正式鉴权文本组件与生产 console3 重启切换尚未完成。`tests/test_touch_backend.py` 10 项离线测试通过，但尚未把这份 console3 适配部署到 wx1，也未验证容器重启生命周期或与生产 console3 的并行切换；不要只设置环境变量就重启生产 console3。
 
 ### 容器侧资源配置工具（已做真机隔离验证，尚未接入生产）
 
@@ -271,7 +274,7 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - 前置：宿主 bridge 已以匹配的 `--device-suffix` 创建两台虚拟设备；工具从 `/sys/class/input` 按设备名精确发现它们，并核对容器 `sys.boot_completed=1`。
 - `up` 把容器 ID 与本次创建的资源写入 `state-dir/wxN.json`（默认 `/var/lib/g98/uinput-provision`）。首次运行若发现目标节点或配置已存在会拒绝覆盖；manifest 存在时才允许替换自己拥有的节点/配置。任何一步失败会回滚本次拥有的节点、配置、新装 helper 与 manifest。
 - `up` 会把本次新建的父目录 `/data/system/devices` 也记入 manifest；回滚/`down` 只 `rmdir` 这些由本工具新建的空目录，不删除既有目录或其他文件。
-- 只有传 `--helper-apk` 且 `com.g98.texthelper` 尚未安装时才会安装 helper；已有 helper 记为 preexisting，不升级、不卸载。`down` 只在 manifest 存在且容器 ID 匹配时删除 manifest 列出的资源，不删除原有 helper、不清应用数据、不删除整个 `/dev/input`。
+- 只有传 `--helper-apk` 且 `com.g98.texthelper` 尚未安装时才会安装 helper；已有 helper 记为 preexisting，不升级、不卸载。`down` 在 manifest 存在且容器 ID 匹配时只删除 manifest 列出的资源，不删除原有 helper、不清应用数据、不删除整个 `/dev/input`。若原容器已不存在或同名容器的 ID 已变化，`down` 只删除陈旧 manifest（返回 `stale_manifest: true`），不会向新容器执行任何命令；这用于覆盖 systemd 停止顺序中容器先被移除的竞态。
 - 示例（以下 `/tmp` state-dir 仅用于隔离验证；生产默认 state-dir 需 root 权限）：
 
   ```sh
@@ -283,9 +286,27 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
   python3 uinput_provision.py down 1 --state-dir /tmp/g98-prov-state
   ```
 
-- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用空后缀；手工传参用等号形式 `--device-suffix=`（以及 `wx-touchd.py --uinput-device-suffix=`）。更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 10 项用 fake docker runner 与临时 sysfs 验证离线逻辑。
+- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用空后缀；手工传参用等号形式 `--device-suffix=`（以及 `wx-touchd.py --uinput-device-suffix=`）。更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 11 项用 fake docker runner 与临时 sysfs 验证离线逻辑。
 - 2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过；在 wx1 无宿主虚拟设备时验证 `up --wait 0` 超时回滚无残留。随后启动真实宿主 bridge 与 wx-touchd（`--backend uinput --clipboard-helper`），执行完整 `up`：自动 `mknod` 两台设备、写入两份生成配置、安装 helper 并写 manifest，`status` 全部为真；`dumpsys input` 确认 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc` 已注册且分别加载 `/data/system/devices/idc/Vendor_6770_Product_7574.idc` 与 `/data/system/devices/keylayout/Vendor_6770_Product_756b.kl`。`down` 后 manifest、helper、节点、两份配置与新建的 `/data/system/devices` 均无残留，默认 IME 仍为 LatinIME；停止 bridge/touchd 后宿主无 `g98-*` 设备、无相关进程，wx1 容器仍运行。
 - 本轮验证发现并修复了 `-poc` 这类以 `-` 开头的后缀传给 argparse 时的解析错误：`wx-touchd.py` 改为向 bridge 传 `--device-suffix=<value>`，手工命令也使用等号形式。实际 wx-touchd 冒烟确认默认后缀可启动并创建 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc`，SIGTERM 后设备清理干净。上述验证仍只在 wx1 临时目录/临时 helper/临时 socket 上进行，**未接入 systemd 的 `ExecStartPost`/`ExecStopPost`、未改生产配置**，不要把本工具当作已完成的生产部署。
+
+### 每实例 systemd drop-in 管理器（仅离线测试，尚未安装到宿主）
+
+`host/uinput-bridge/uinput_systemd.py` 只管理单个实例的托管 drop-in 文件和所有权标记，不修改模板 unit，不重启服务，也不自动切换任何 wx 实例。
+
+```sh
+# 只渲染，不写文件
+python3 uinput_systemd.py render 1
+# 在文件已暂存到 /srv/redroid 后安装；默认会 systemctl daemon-reload
+python3 uinput_systemd.py install 1
+# 查看/移除本工具拥有的 drop-in
+python3 uinput_systemd.py status 1
+python3 uinput_systemd.py uninstall 1
+```
+
+- 渲染结果针对 `g98-wx-touchd@1.service`：用 `ExecStart=` 清空原启动行后改为 `--backend uinput --clipboard-helper --uinput-device-suffix=`，并加入 `ExecStartPost=... uinput_provision.py up %i --device-suffix= ... --wait 30` 与 `ExecStopPost=... uinput_provision.py down %i ...`；`TimeoutStartSec=180`、`TimeoutStopSec=120`。默认使用生产设备名（空后缀）；隔离验证需显式 `--device-suffix=-poc`（以 `=` 传递）。
+- `install` 会先确认 `/srv/redroid` 下 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py` 与 helper APK 都已存在。drop-in 写入 `g98-wx-touchd@N.service.d/10-g98-uinput.conf`，同目录 `.g98-managed` 记录内容 SHA-256；拒绝覆盖未托管文件或已被手工修改的托管文件，只有 `--replace` 且标记校验通过才更新。`uninstall` 只删除标记匹配的本工具文件，目录中其它 drop-in 保留。
+- 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。不要只安装 drop-in 就认为已经切换。该 drop-in 及 `ExecStartPost`/`ExecStopPost` 生命周期尚未在 wx1 安装或重启验证；`tests/test_uinput_systemd.py` 8 项离线测试通过。
 
 ## 已实测（2026-12-16，wx1）
 
@@ -299,10 +320,10 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 
 ## 尚未验证的内核/容器边界
 
-- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退（`wx-touchd.py` 的前台隔离集成已在 wx1 验证；console3 的 opt-in 适配目前只有离线测试，尚未部署）。
+- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退（`wx-touchd.py` 的前台隔离集成已在 wx1 验证；console3 的按实例 opt-in 适配和 `uinput_systemd.py` drop-in 管理器目前都只有离线测试，尚未部署，也未做过真实 systemd 重启/回滚）。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
 - 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及带鉴权的正式剪贴板组件；当前只有公开 SDK helper PoC。
 - 多台实例并发 uinput 设备隔离与节点权限。
 
-因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）、独立桥剪贴板 helper，以及 `wx-touchd.py --backend uinput --clipboard-helper` 前台隔离服务文本通路验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需生产服务/console3 切换与回退、容器重启生命周期、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件验证）。
+因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）、独立桥剪贴板 helper，以及 `wx-touchd.py --backend uinput --clipboard-helper` 前台隔离服务文本通路验收的 PoC，并补上了 console3 按实例选择和 systemd drop-in 的离线编排；仍不是可直接替换生产 inputd 的实现（还需真实 systemd/容器重启与回滚验证、生产服务/console3 切换、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件验证）。

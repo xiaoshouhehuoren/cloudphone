@@ -126,9 +126,20 @@ class TouchBackendTests(unittest.TestCase):
     def test_console_default_stays_inputd_and_uinput_is_explicit(self):
         source = (ROOT / "host" / "console3.board.py").read_text(encoding="utf-8")
         self.assertIn('os.environ.get("G98_TOUCH_BACKEND", "inputd")', source)
-        self.assertIn('if TOUCH_BACKEND == "uinput":', source)
+        self.assertIn('os.environ.get("G98_TOUCH_BACKEND_BY_INSTANCE", "")', source)
+        self.assertIn('if touch_backend_for(name) == "uinput":', source)
         self.assertIn("from touch_backend import UinputTouchClient", source)
         self.assertIn('os.environ.get("G98_TOUCH_CLIPBOARD_HELPER", "")', source)
+
+    def test_parse_instance_backend_map(self):
+        self.assertEqual(tb.parse_instance_backend_map(""), {})
+        self.assertEqual(
+            tb.parse_instance_backend_map(" wx1=uinput, wx2=inputd, "),
+            {"wx1": "uinput", "wx2": "inputd"})
+        for raw in ("wx1", "wx0=uinput", "bad=uinput", "wx1=adb",
+                    "wx1=uinput,wx1=inputd", "wx1=uinput=extra"):
+            with self.assertRaises(ValueError):
+                tb.parse_instance_backend_map(raw)
 
 
 if __name__ == "__main__":

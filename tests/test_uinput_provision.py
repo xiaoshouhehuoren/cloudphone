@@ -213,12 +213,31 @@ class ProvisionTests(unittest.TestCase):
             changed.up(wait=0)
         self.assertTrue(self.provisioner.state_path.is_file())
 
-    def test_down_refuses_container_id_mismatch_and_keeps_manifest(self):
+    def test_down_discards_stale_manifest_when_container_id_changed(self):
         self.provisioner.up(wait=0)
         self.runner.cid = "b" * 64
-        with self.assertRaisesRegex(up.ProvisionError, "different container ID"):
-            self.provisioner.down()
-        self.assertTrue(self.provisioner.state_path.is_file())
+        self.runner.calls.clear()
+        result = self.provisioner.down()
+        self.assertTrue(result["removed"])
+        self.assertTrue(result["stale_manifest"])
+        self.assertEqual(result["reason"], "container ID changed")
+        self.assertFalse(self.provisioner.state_path.exists())
+        # Only the inspect probe is allowed; never exec into the new container.
+        self.assertEqual(self.runner.calls, [(["docker", "inspect", "-f",
+                                              "{{.Id}}", "wx1"], None)])
+        self.assertIn(self.provisioner.paths["idc"], self.runner.existing)
+
+    def test_down_discards_stale_manifest_when_container_is_missing(self):
+        self.provisioner.up(wait=0)
+        self.runner.cid = ""
+        self.runner.calls.clear()
+        result = self.provisioner.down()
+        self.assertTrue(result["removed"])
+        self.assertTrue(result["stale_manifest"])
+        self.assertEqual(result["reason"], "container unavailable")
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertEqual(self.runner.calls, [(["docker", "inspect", "-f",
+                                              "{{.Id}}", "wx1"], None)])
 
 
 if __name__ == "__main__":
