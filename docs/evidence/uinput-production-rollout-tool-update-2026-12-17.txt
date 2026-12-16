@@ -1,0 +1,35 @@
+2026-12-17 05:04 +08:00  wx1 host: update read-only rollout planner
+
+Target: /srv/redroid/uinput_rollout.py
+Source: /tmp/g98-uinput-wx2-tools/uinput_rollout.py (validated on wx2 plan/apply)
+
+before:
+dc30b09e9cf73bcde1756b4112687ab08d1520b7da7b47039db38d62a89b4ebc  /srv/redroid/uinput_rollout.py
+
+backup:
+install -m 0600 -o root -g root /srv/redroid/uinput_rollout.py /root/g98-uinput-rollout.py.pre-multi-2026-12-17.bak
+dc30b09e9cf73bcde1756b4112687ab08d1520b7da7b47039db38d62a89b4ebc  /root/g98-uinput-rollout.py.pre-multi-2026-12-17.bak
+
+after (atomic same-directory install, mode 0644 root:root):
+4db74966e8c9fd3ab4cd9ead04cc7106a7d42198bda1cc31260e2d7ae0ac7c65  /srv/redroid/uinput_rollout.py
+/srv/redroid/uinput_rollout.py mode=644 owner=root:root size=49011
+/root/g98-uinput-rollout.py.pre-multi-2026-12-17.bak mode=600 owner=root:root size=43037
+
+Verification after install:
+python3 /srv/redroid/uinput_rollout.py --help >/dev/null   (exit 0)
+systemctl is-active g98-dashboard g98-wx-touchd@1 g98-wx-touchd@2
+active
+active
+active
+docker ps --format '{{.Names}} {{.Status}}' | sort
+wx1 Up 14 hours
+wx2 Up 14 hours
+wx3 Up 14 hours
+wx4 Up 14 hours
+wx5 Up 14 hours
+
+Scope: only the read-only planner file was updated. No service restart, no drop-in change,
+no container restart, no instance data/input backend change. wx1/wx2 remain uinput;
+wx3-wx5 remain on the default inputd. The new planner is required for later incremental
+wx3-wx5 plans because it merges managed dashboard instance mappings and reuses matching
+support files.
