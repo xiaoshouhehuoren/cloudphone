@@ -1,0 +1,47 @@
+== production unchanged verification ==
+2026-12-17T04:06:11+08:00
+active
+active
+inactive
+dashboard MainPID=1352104
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+== dashboard drop-ins ==
+ota-public.conf
+override.conf
+== touchd drop-in state ==
+ActiveState=inactive
+DropInPaths=
+UnitFileState=disabled
+== production support paths (expect absent) ==
+ABSENT /root/touch_backend.py
+ABSENT /srv/redroid/uinput_bridge.py
+ABSENT /srv/redroid/uinput_provision.py
+ABSENT /srv/redroid/uinput_systemd.py
+ABSENT /srv/redroid/uinput_rollout.py
+ABSENT /srv/redroid/g98-texthelper.apk
+== containers ==
+wx1 Up 13 hours
+wx2 Up 13 hours
+wx3 Up 13 hours
+wx4 Up 13 hours
+wx5 Up 13 hours
+== wx1 helper/input status ==
+com.android.inputmethod.latin/.LatinIME
+ls: /data/system/devices: No such file or directory
+== tmp plan directory ==
+total 632
+drwxrwxrwx.  3 root root    280 Dec 17 04:05 .
+drwxrwxrwt. 18 root root   2560 Dec 17 04:06 ..
+-rwxrwxrwx.  1 root root 440209 Dec 17 02:15 console3.py
+-rwxrwxrwx.  1 root root  12695 Dec 17 03:33 g98-texthelper.apk
+-rw-r--r--.  1 root root      0 Dec 17 04:05 plan.err
+-rw-r--r--.  1 root root   9633 Dec 17 04:05 plan.json
+drwxr-xr-x.  2 root root    100 Dec 17 04:05 __pycache__
+-rwxr-xr-x.  1 root root    720 Dec 17 04:05 summary.py
+-rwxrwxrwx.  1 root root   6289 Dec 17 00:03 touch_backend.py
+-rwxrwxrwx.  1 root root  38152 Dec 17 03:31 uinput_bridge.py
+-rwxrwxrwx.  1 root root  29377 Dec 17 03:35 uinput_provision.py
+-rwxr-xr-x.  1 root root  42048 Dec 17 04:02 uinput_rollout.py
+-rwxrwxrwx.  1 root root  17241 Dec 17 03:33 uinput_systemd.py
+-rwxrwxrwx.  1 root root  21476 Dec 17 03:38 wx-touchd.py

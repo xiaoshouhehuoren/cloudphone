@@ -344,5 +344,176 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue((self.output / "manifest.json").is_file())
 
 
+class SwitchPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="g98-uinput-plan-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.prod = self.base / "prod"
+        self.prod.mkdir()
+        self.snapshot = self.base / "snapshot"
+        self.contents = {
+            "console3": b"# production console3\n",
+            "wx_touchd": b"# production wx-touchd\n",
+            "dashboard_unit": b"[Service]\nExecStart=/usr/bin/python3 /root/console3.py\n",
+            "wx_touchd_template": b"[Service]\nExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i\n",
+        }
+        self.sources = {
+            "console3": str(self.prod / "console3.py"),
+            "wx_touchd": str(self.prod / "wx-touchd.py"),
+            "dashboard_unit": str(self.prod / "g98-dashboard.service"),
+            "wx_touchd_template": str(self.prod / "g98-wx-touchd@.service"),
+            "touch_backend": str(self.prod / "missing-touch-backend.py"),
+        }
+        for label, data in self.contents.items():
+            Path(self.sources[label]).write_bytes(data)
+        expected = {
+            label: hashlib.sha256(data).hexdigest()
+            for label, data in self.contents.items()
+        }
+        rollout.snapshot(
+            str(self.snapshot), sources=self.sources, expected_sha256=expected)
+        self.candidate = self.base / "candidate"
+        self.candidate.mkdir()
+        self.candidate_files = {
+            "console3.py": b'G98_TOUCH_BACKEND = "inputd"\nG98_TOUCH_CLIPBOARD_HELPER = "1"\n',
+            "wx-touchd.py": b"# candidate wx-touchd\n",
+            "uinput_bridge.py": b"# candidate bridge\n",
+            "uinput_provision.py": b"# candidate provision\n",
+            "uinput_systemd.py": b"# candidate systemd\n",
+            "uinput_rollout.py": b"# candidate rollout\n",
+            "touch_backend.py": b"# candidate touch backend\n",
+            "g98-texthelper.apk": b"fake-helper-apk",
+        }
+        for name, data in self.candidate_files.items():
+            (self.candidate / name).write_bytes(data)
+        self.systemd = self.base / "systemd"
+        self.systemd.mkdir()
+        self.state_dir = self.base / "state"
+        self.dev_uinput = self.base / "uinput"
+        self.dev_uinput.write_bytes(b"")
+        self.sys_input = self.base / "input"
+        self.sys_input.mkdir()
+        self.runner = FakeRunner()
+        self.unit = sd._unit_name(1)
+        self.runner.on(
+            ("systemctl", "show", self.unit),
+            stdout="\n".join([
+                "LoadState=loaded", "ActiveState=inactive",
+                "FragmentPath=/etc/systemd/system/g98-wx-touchd@.service",
+                "DropInPaths=", "ExecStart={ path=/usr/bin/python3 ; }",
+            ]) + "\n")
+        self.runner.on(
+            ("systemctl", "show", "g98-dashboard.service"),
+            stdout="LoadState=loaded\nActiveState=active\nEnvironment=G98_RTC_FPS=30\n")
+        self.runner.on(
+            ("docker", "inspect", "-f", "{{.State.Running}}", "wx1"),
+            stdout="true\n")
+        self.runner.on(
+            ("docker", "exec", "wx1", "getprop", "sys.boot_completed"),
+            stdout="1\n")
+        self.runner.on(
+            ("docker", "exec", "wx1", "pm", "path", rollout.DEFAULT_HELPER_PACKAGE),
+            returncode=1)
+        for target in up.container_paths(1, "").values():
+            self.runner.on(
+                ("docker", "exec", "wx1", "test", "-e", target), returncode=1)
+
+    def plan(self, **overrides):
+        values = dict(
+            snapshot_dir=str(self.snapshot), candidate_dir=str(self.candidate),
+            runner=self.runner, state_dir=str(self.state_dir),
+            console3_path=self.sources["console3"],
+            touch_backend_path=self.sources["touch_backend"],
+            dashboard_unit="g98-dashboard.service",
+            systemd_dir=str(self.systemd), unit_template=sd.DEFAULT_UNIT_TEMPLATE,
+            container="wx1", dev_uinput=str(self.dev_uinput),
+            sys_input=str(self.sys_input),
+            wx_touchd_path=self.sources["wx_touchd"],
+            dashboard_unit_path=self.sources["dashboard_unit"],
+            wx_touchd_template_path=self.sources["wx_touchd_template"],
+        )
+        values.update(overrides)
+        return rollout.switch_plan(1, **values)
+
+    def codes(self, entries):
+        return {entry["code"] for entry in entries}
+
+    def test_ready_plan_is_read_only_and_orders_switch_and_rollback(self):
+        result = self.plan()
+        self.assertTrue(result["ready"], result["blockers"])
+        self.assertFalse(result["production_changes_made"])
+        self.assertTrue(result["requires_manual_approval"])
+        self.assertEqual(
+            [step["id"] for step in result["steps"]],
+            ["install_support_files", "replace_runtime_files",
+             "write_dashboard_environment", "install_touchd_dropin",
+             "enable_and_start_touchd", "restart_dashboard", "verify"])
+        self.assertEqual(
+            [step["id"] for step in result["rollback_steps"]],
+            ["stop_touchd_while_dropin_present", "disable_touchd",
+             "uninstall_touchd_dropin", "restore_dashboard",
+             "restore_snapshot_runtime_files", "remove_added_support_files"])
+        self.assertEqual(result["rollback_steps"][0]["commands"],
+                         [["systemctl", "stop", self.unit]])
+        dashboard = result["steps"][2]["files"][0]
+        self.assertIn("Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput",
+                      dashboard["content"])
+        self.assertEqual(
+            result["candidate"]["files"]["helper_apk"]["sha256"],
+            hashlib.sha256(b"fake-helper-apk").hexdigest())
+        self.assertEqual(len(result["snapshot"]["manifest_sha256"]), 64)
+        # Every destination outside the sandbox is a plan command, not a write.
+        self.assertEqual(Path(self.sources["console3"]).read_bytes(),
+                         self.contents["console3"])
+        self.assertFalse((self.base / "redroid").exists())
+
+    def test_plan_blocks_on_snapshot_source_drift_and_missing_candidate(self):
+        Path(self.sources["console3"]).write_bytes(b"# changed live production\n")
+        result = self.plan()
+        self.assertFalse(result["ready"])
+        self.assertIn("snapshot_source_drift", self.codes(result["blockers"]))
+        self.assertEqual(result["steps"], [])
+        Path(self.sources["console3"]).write_bytes(self.contents["console3"])
+        (self.candidate / "uinput_bridge.py").unlink()
+        result = self.plan()
+        self.assertFalse(result["ready"])
+        self.assertIn("candidate_missing_file", self.codes(result["blockers"]))
+        self.assertIn("missing_file", self.codes(result["blockers"]))
+
+    def test_plan_blocks_on_tampered_snapshot_backup_and_existing_dashboard_dropin(self):
+        manifest = json.loads(
+            (self.snapshot / "manifest.json").read_text(encoding="utf-8"))
+        backup = self.snapshot / manifest["files"]["console3"]["backup_path"]
+        backup.write_bytes(b"tampered")
+        result = self.plan()
+        self.assertFalse(result["ready"])
+        self.assertIn("snapshot_backup_mismatch", self.codes(result["blockers"]))
+        backup.write_bytes(self.contents["console3"])
+        dropin = self.systemd / "g98-dashboard.service.d" / "uinput-wx1.conf"
+        dropin.parent.mkdir(parents=True)
+        dropin.write_text("# existing\n", encoding="utf-8")
+        result = self.plan()
+        self.assertFalse(result["ready"])
+        self.assertIn("dashboard_dropin_exists", self.codes(result["blockers"]))
+
+    def test_plan_blocks_on_existing_unbacked_support_path(self):
+        production = self.base / "redroid"
+        production.mkdir()
+        (production / "uinput_bridge.py").write_text("# old support\n", encoding="utf-8")
+        result = self.plan(install_dir=str(production))
+        self.assertFalse(result["ready"])
+        self.assertIn("production_support_exists", self.codes(result["blockers"]))
+
+    def test_parser_accepts_plan_arguments(self):
+        args = rollout.build_parser().parse_args([
+            "plan", "1", "--snapshot-dir", "s", "--candidate-dir", "c",
+            "--install-dir", "/srv/redroid",
+        ])
+        self.assertEqual(args.action, "plan")
+        self.assertEqual(args.snapshot_dir, "s")
+        self.assertEqual(args.candidate_dir, "c")
+
+
 if __name__ == "__main__":
     unittest.main()

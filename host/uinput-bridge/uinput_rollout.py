@@ -498,9 +498,389 @@ def snapshot(
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+CANDIDATE_FILES = (
+    ("console3", "console3.py"),
+    ("wx_touchd", "wx-touchd.py"),
+    ("uinput_bridge", "uinput_bridge.py"),
+    ("uinput_provision", "uinput_provision.py"),
+    ("uinput_systemd", "uinput_systemd.py"),
+    ("uinput_rollout", "uinput_rollout.py"),
+    ("touch_backend", "touch_backend.py"),
+    ("helper_apk", "g98-texthelper.apk"),
+)
+_SUPPORT_DESTINATIONS = (
+    ("uinput_bridge", "uinput_bridge.py"),
+    ("uinput_provision", "uinput_provision.py"),
+    ("uinput_systemd", "uinput_systemd.py"),
+    ("uinput_rollout", "uinput_rollout.py"),
+)
+
+
+def _atomic_install_commands(source: str, destination: str) -> List[List[str]]:
+    """Return commands that stage then atomically rename a regular file."""
+    temp = str(destination) + ".g98-uinput-new"
+    return [
+        ["install", "-m", "0644", "-o", "root", "-g", "root", str(source), temp],
+        ["mv", "-f", temp, str(destination)],
+    ]
+
+
+def _regular_record(path: Path) -> Dict[str, Any]:
+    if path.is_symlink():
+        return {"present": False, "error": "symlink"}
+    if not path.is_file():
+        return {"present": False, "error": "not a regular file"}
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        return {"present": False, "error": str(exc)}
+    return {
+        "present": True,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "bytes": len(data),
+    }
+
+
+def _snapshot_baseline(
+    snapshot_dir: str,
+    *,
+    paths: Dict[str, str],
+    blockers: List[Dict[str, str]],
+) -> Dict[str, Any]:
+    """Validate a snapshot and prove it still matches the live sources."""
+
+    def block(code: str, message: str) -> None:
+        blockers.append({"code": code, "message": message})
+
+    root = Path(snapshot_dir)
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        block("snapshot_missing", "snapshot manifest is missing: %s" % manifest_path)
+        return {"dir": str(root), "manifest_present": False, "files": {}}
+    try:
+        raw = manifest_path.read_bytes()
+        manifest = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        block("snapshot_unreadable", "cannot read snapshot manifest: %s" % exc)
+        return {"dir": str(root), "manifest_present": False, "files": {}}
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1 or \
+            manifest.get("kind") != "g98-uinput-production-snapshot":
+        block("snapshot_invalid", "unrecognised snapshot manifest: %s" % manifest_path)
+        return {"dir": str(root), "manifest_present": False, "files": {}}
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        block("snapshot_invalid", "snapshot manifest has no files mapping")
+        return {"dir": str(root), "manifest_present": False, "files": {}}
+
+    summary: Dict[str, Any] = {}
+    for label in sorted(set(REQUIRED_SNAPSHOT_SOURCES) | set(paths)):
+        record = files.get(label)
+        if not isinstance(record, dict) or not record.get("present"):
+            if label in REQUIRED_SNAPSHOT_SOURCES:
+                block("snapshot_missing_file", "snapshot lacks required source: %s" % label)
+            continue
+        backup_rel = str(record.get("backup_path", ""))
+        backup = root / backup_rel
+        try:
+            backup.relative_to(root)
+        except ValueError:
+            block("snapshot_invalid_path", "snapshot backup escapes root: %s" % backup_rel)
+            continue
+        if backup.is_symlink() or not backup.is_file():
+            block("snapshot_backup_missing", "snapshot backup is missing: %s" % backup)
+            continue
+        try:
+            data = backup.read_bytes()
+        except OSError as exc:
+            block("snapshot_unreadable", "cannot read snapshot backup %s: %s" % (backup, exc))
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != record.get("sha256") or len(data) != record.get("bytes"):
+            block("snapshot_backup_mismatch",
+                  "snapshot backup does not match its manifest: %s" % backup)
+            continue
+        source_path = str(record.get("source_path", ""))
+        if not source_path:
+            block("snapshot_invalid", "snapshot source path is empty: %s" % label)
+            continue
+        if label in paths and os.path.abspath(source_path) != os.path.abspath(paths[label]):
+            block("snapshot_path_mismatch",
+                  "snapshot source %s is %s, expected %s" % (label, source_path, paths[label]))
+            continue
+        live = _regular_record(Path(source_path))
+        if not live.get("present") or live.get("sha256") != digest:
+            block("snapshot_source_drift",
+                  "live production source no longer matches snapshot for %s: %s" % (
+                      label, source_path))
+            continue
+        summary[label] = {
+            "source_path": source_path,
+            "backup_path": str(backup),
+            "sha256": digest,
+            "bytes": len(data),
+        }
+    return {
+        "dir": str(root),
+        "manifest_present": True,
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "files": summary,
+    }
+
+
+def switch_plan(
+    instance: int,
+    *,
+    snapshot_dir: str,
+    candidate_dir: str,
+    runner: Optional[Any] = None,
+    install_dir: str = sd.DEFAULT_INSTALL_DIR,
+    state_dir: str = sd.DEFAULT_STATE_DIR,
+    console3_path: str = DEFAULT_CONSOLE3,
+    touch_backend_path: str = DEFAULT_TOUCH_BACKEND,
+    dashboard_unit: str = DEFAULT_DASHBOARD_UNIT,
+    systemd_dir: str = sd.DEFAULT_SYSTEMD_DIR,
+    unit_template: str = sd.DEFAULT_UNIT_TEMPLATE,
+    container: str = "",
+    dev_uinput: str = DEFAULT_DEV_UINPUT,
+    sys_input: str = DEFAULT_SYS_INPUT,
+    helper_package: str = DEFAULT_HELPER_PACKAGE,
+    helper_apk: str = "",
+    wx_touchd_path: str = DEFAULT_WX_TOUCHD,
+    dashboard_unit_path: str = DEFAULT_DASHBOARD_UNIT_PATH,
+    wx_touchd_template_path: str = DEFAULT_WX_TOUCHD_TEMPLATE_PATH,
+) -> Dict[str, Any]:
+    """Return a reviewable switch/rollback plan without changing anything.
+
+    This is deliberately only a plan: it validates the backup and candidate
+    bundle, runs the existing read-only preflight, and prints ordered argv
+    arrays and a dashboard drop-in.  No returned command is executed here.
+    """
+    instance = sd._instance(instance)
+    container = container or "wx%d" % instance
+    unit = sd._unit_name(instance, unit_template)
+    helper_apk = helper_apk or str(Path(install_dir) / "g98-texthelper.apk")
+    candidate = Path(candidate_dir)
+    blockers: List[Dict[str, str]] = []
+    candidate_records: Dict[str, Any] = {}
+
+    for label, filename in CANDIDATE_FILES:
+        path = candidate / filename
+        record = _regular_record(path)
+        if not record.get("present"):
+            blockers.append({
+                "code": "candidate_missing_file",
+                "message": "candidate file missing or invalid: %s (%s)" % (
+                    path, record.get("error", "missing")),
+            })
+        else:
+            candidate_records[label] = {
+                "path": str(path), "sha256": record["sha256"], "bytes": record["bytes"],
+            }
+
+    preflight_result = preflight(
+        instance, runner=runner, install_dir=str(candidate),
+        helper_apk=str(candidate / "g98-texthelper.apk"), state_dir=state_dir,
+        console3_path=str(candidate / "console3.py"),
+        touch_backend_path=str(candidate / "touch_backend.py"),
+        dashboard_unit=dashboard_unit, systemd_dir=systemd_dir,
+        unit_template=unit_template, container=container,
+        dev_uinput=dev_uinput, sys_input=sys_input, helper_package=helper_package)
+    blockers.extend(preflight_result["blockers"])
+    warnings = list(preflight_result["warnings"])
+
+    baseline = _snapshot_baseline(
+        snapshot_dir,
+        paths={
+            "console3": console3_path,
+            "wx_touchd": wx_touchd_path,
+            "dashboard_unit": dashboard_unit_path,
+            "wx_touchd_template": wx_touchd_template_path,
+            "touch_backend": touch_backend_path,
+        },
+        blockers=blockers)
+
+    if preflight_result["checks"]["dashboard"]["touch_env_configured"]:
+        blockers.append({
+            "code": "dashboard_env_already_configured",
+            "message": "dashboard already has a G98_TOUCH_BACKEND setting; use a reviewed manual plan",
+        })
+    dashboard_dropin = (Path(systemd_dir) / (dashboard_unit + ".d")
+                        / ("uinput-wx%d.conf" % instance))
+    if dashboard_dropin.exists() or dashboard_dropin.is_symlink():
+        blockers.append({
+            "code": "dashboard_dropin_exists",
+            "message": "dashboard uinput drop-in already exists: %s" % dashboard_dropin,
+        })
+
+    destinations = {label: str(Path(install_dir) / filename)
+                    for label, filename in _SUPPORT_DESTINATIONS}
+    destinations.update({
+        "helper_apk": helper_apk,
+        "touch_backend": touch_backend_path,
+        "console3": console3_path,
+        "wx_touchd": wx_touchd_path,
+    })
+    for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
+                  "uinput_rollout", "helper_apk", "touch_backend"):
+        path = Path(destinations[label])
+        if path.exists() or path.is_symlink():
+            blockers.append({
+                "code": "production_support_exists",
+                "message": "production support path already exists and is not in the snapshot: %s" % path,
+            })
+    if "touch_backend" in baseline["files"]:
+        # The snapshot captured it, so it may be replaced and restored.
+        blockers[:] = [item for item in blockers
+                       if item.get("code") != "production_support_exists"
+                       or not item.get("message", "").endswith(touch_backend_path)]
+
+    ready = not blockers
+    steps: List[Dict[str, Any]] = []
+    rollback_steps: List[Dict[str, Any]] = []
+    if ready:
+        support_commands: List[List[str]] = []
+        for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
+                      "uinput_rollout", "helper_apk", "touch_backend"):
+            support_commands.extend(_atomic_install_commands(
+                candidate_records[label]["path"], destinations[label]))
+        steps.append({
+            "id": "install_support_files",
+            "description": "Install support files and the helper APK with staged atomic renames.",
+            "commands": support_commands,
+        })
+
+        runtime_commands: List[List[str]] = []
+        for label in ("wx_touchd", "console3"):
+            runtime_commands.extend(_atomic_install_commands(
+                candidate_records[label]["path"], destinations[label]))
+        steps.append({
+            "id": "replace_runtime_files",
+            "description": "Atomically replace wx-touchd.py and console3.py after the snapshot baseline.",
+            "commands": runtime_commands,
+        })
+
+        dashboard_content = "\n".join([
+            "# Managed by G98 uinput switch plan. Keep this file until rollback completes.",
+            "[Service]",
+            "Environment=G98_TOUCH_BACKEND=inputd",
+            "Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx%d=uinput" % instance,
+            "Environment=G98_TOUCH_CLIPBOARD_HELPER=1",
+            "",
+        ])
+        steps.append({
+            "id": "write_dashboard_environment",
+            "description": "Write the reviewed dashboard drop-in so only wxN opts into uinput.",
+            "files": [{"path": str(dashboard_dropin), "mode": "0644",
+                       "content": dashboard_content}],
+        })
+
+        systemd_script = str(Path(install_dir) / "uinput_systemd.py")
+        steps.append({
+            "id": "install_touchd_dropin",
+            "description": "Install the managed per-instance touchd drop-in (does not start it yet).",
+            "commands": [[sd.DEFAULT_PYTHON, systemd_script, "install", str(instance),
+                          "--replace", "--systemd-dir", systemd_dir,
+                          "--install-dir", install_dir, "--state-dir", state_dir,
+                          "--helper-apk", helper_apk,
+                          "--unit-template", unit_template]],
+        })
+        steps.append({
+            "id": "enable_and_start_touchd",
+            "description": "Enable the instance touchd for boot and start it with the managed drop-in.",
+            "commands": [["systemctl", "enable", unit],
+                         ["systemctl", "restart", unit]],
+        })
+        steps.append({
+            "id": "restart_dashboard",
+            "description": "Restart console3 so it loads the per-instance uinput environment.",
+            "commands": [["systemctl", "restart", dashboard_unit]],
+        })
+        steps.append({
+            "id": "verify",
+            "description": "Check active units, the uinput registration, and the post-switch preflight.",
+            "commands": [
+                ["systemctl", "is-active", unit, dashboard_unit],
+                ["docker", "exec", container, "sh", "-c",
+                 "dumpsys input | grep -E 'g98-%s-(touch|keyboard)'" % container],
+                [sd.DEFAULT_PYTHON, str(Path(install_dir) / "uinput_rollout.py"),
+                 "preflight", str(instance), "--install-dir", install_dir,
+                 "--console3", console3_path, "--touch-backend", touch_backend_path,
+                 "--dashboard-unit", dashboard_unit, "--systemd-dir", systemd_dir,
+                 "--unit-template", unit_template, "--container", container,
+                 "--helper-apk", helper_apk, "--state-dir", state_dir],
+            ],
+        })
+
+        rollback_steps.append({
+            "id": "stop_touchd_while_dropin_present",
+            "description": "Stop first so ExecStopPost removes only this rollout's uinput resources.",
+            "commands": [["systemctl", "stop", unit]],
+        })
+        rollback_steps.append({
+            "id": "disable_touchd",
+            "description": "Restore the baseline disabled/inactive touchd state.",
+            "commands": [["systemctl", "disable", unit]],
+        })
+        rollback_steps.append({
+            "id": "uninstall_touchd_dropin",
+            "description": "Remove the managed drop-in after cleanup has run.",
+            "commands": [[sd.DEFAULT_PYTHON, systemd_script, "uninstall", str(instance),
+                          "--systemd-dir", systemd_dir, "--unit-template", unit_template]],
+        })
+        rollback_steps.append({
+            "id": "restore_dashboard",
+            "description": "Remove the dashboard env drop-in, reload units, and restart console3.",
+            "remove_files": [str(dashboard_dropin)],
+            "commands": [["systemctl", "daemon-reload"],
+                         ["systemctl", "restart", dashboard_unit]],
+        })
+        restore_commands: List[List[str]] = []
+        for label in ("console3", "wx_touchd"):
+            backup = baseline["files"].get(label, {}).get("backup_path")
+            if backup:
+                restore_commands.extend(_atomic_install_commands(
+                    backup, destinations[label]))
+        rollback_steps.append({
+            "id": "restore_snapshot_runtime_files",
+            "description": "Atomically restore console3.py and wx-touchd.py from the verified snapshot.",
+            "commands": restore_commands,
+        })
+        remove_support = [destinations[label] for label in (
+            "uinput_bridge", "uinput_provision", "uinput_systemd",
+            "uinput_rollout", "helper_apk")]
+        if "touch_backend" not in baseline["files"]:
+            remove_support.append(touch_backend_path)
+        rollback_steps.append({
+            "id": "remove_added_support_files",
+            "description": "Remove files added by this rollout; restore a snapshotted touch_backend instead.",
+            "remove_files": remove_support,
+        })
+
+    return {
+        "kind": "g98-uinput-production-switch-plan",
+        "instance": instance,
+        "unit": unit,
+        "container": container,
+        "ready": ready,
+        "blockers": blockers,
+        "warnings": warnings,
+        "production_changes_made": False,
+        "requires_manual_approval": True,
+        "snapshot": baseline,
+        "candidate": {
+            "dir": str(candidate),
+            "files": candidate_records,
+        },
+        "destinations": destinations,
+        "dashboard_dropin": str(dashboard_dropin),
+        "steps": steps,
+        "rollback_steps": rollback_steps,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "snapshot"))
+    parser.add_argument("action", choices=("preflight", "snapshot", "plan"))
     parser.add_argument(
         "instance", nargs="?", type=sd._instance, default=None,
         help="wx instance, 1..99 (required for preflight)")
@@ -527,6 +907,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dashboard-unit-path", default=DEFAULT_DASHBOARD_UNIT_PATH)
     parser.add_argument(
         "--wx-touchd-template-path", default=DEFAULT_WX_TOUCHD_TEMPLATE_PATH)
+    parser.add_argument(
+        "--snapshot-dir", default="",
+        help="existing production snapshot directory for plan")
+    parser.add_argument(
+        "--candidate-dir", default="",
+        help="candidate bundle directory for plan")
     return parser
 
 
@@ -546,6 +932,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 unit_template=args.unit_template, container=args.container,
                 dev_uinput=args.uinput_device, sys_input=args.sys_input,
                 helper_package=args.helper_package)
+        except (RolloutError, sd.SystemdConfigError, up.ProvisionError) as exc:
+            print("uinput_rollout: %s" % exc, file=sys.stderr)
+            return 1
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0 if result["ready"] else 1
+
+    if args.action == "plan":
+        if args.instance is None:
+            parser.error("instance is required for plan")
+        if not args.snapshot_dir or not args.candidate_dir:
+            parser.error("--snapshot-dir and --candidate-dir are required for plan")
+        try:
+            result = switch_plan(
+                args.instance, snapshot_dir=args.snapshot_dir,
+                candidate_dir=args.candidate_dir, install_dir=args.install_dir,
+                state_dir=args.state_dir, console3_path=args.console3_path,
+                touch_backend_path=args.touch_backend_path,
+                dashboard_unit=args.dashboard_unit, systemd_dir=args.systemd_dir,
+                unit_template=args.unit_template, container=args.container,
+                dev_uinput=args.uinput_device, sys_input=args.sys_input,
+                helper_package=args.helper_package, helper_apk=args.helper_apk,
+                wx_touchd_path=args.wx_touchd_path,
+                dashboard_unit_path=args.dashboard_unit_path,
+                wx_touchd_template_path=args.wx_touchd_template_path)
         except (RolloutError, sd.SystemdConfigError, up.ProvisionError) as exc:
             print("uinput_rollout: %s" % exc, file=sys.stderr)
             return 1

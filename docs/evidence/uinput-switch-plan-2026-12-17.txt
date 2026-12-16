@@ -1,0 +1,89 @@
+G98 uinput production switch plan — wx1 host (read-only)
+========================================================
+
+Date: 2026-12-17 04:05–04:06 +08:00
+Host: wx1 host (root@192.168.5.111)
+Tool: cloudphone/host/uinput-bridge/uinput_rollout.py plan
+
+Inputs
+------
+Production snapshot:
+  /var/backups/g98-uinput-rollout-wx1-2026-12-17
+  manifest SHA-256:
+  bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0
+Candidate bundle (temporary host directory):
+  /tmp/g98-uinput-plan
+  console3.py          46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27
+  wx-touchd.py         a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e
+  g98-texthelper.apk   f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
+  uinput_rollout.py    4d716b646e4da5d87e0630056a3024053b1e8eb5c50c7bc877c1f572503e2d21
+  (other candidate uinput/touch_backend files are recorded in the JSON)
+
+Command (read-only)
+-------------------
+python3 /tmp/g98-uinput-plan/uinput_rollout.py plan 1 \
+  --snapshot-dir /var/backups/g98-uinput-rollout-wx1-2026-12-17 \
+  --candidate-dir /tmp/g98-uinput-plan \
+  > /tmp/g98-uinput-plan/plan.json 2> /tmp/g98-uinput-plan/plan.err
+
+Exit status: 0
+plan.err: empty
+
+Result
+------
+ready: true
+blockers: []
+warnings: dashboard_env_not_configured
+production_changes_made: false
+requires_manual_approval: true
+
+Planned switch steps (not executed):
+  install_support_files
+  replace_runtime_files
+  write_dashboard_environment
+  install_touchd_dropin
+  enable_and_start_touchd
+  restart_dashboard
+  verify
+
+Planned rollback steps (not executed):
+  stop_touchd_while_dropin_present
+  disable_touchd
+  uninstall_touchd_dropin
+  restore_dashboard
+  restore_snapshot_runtime_files
+  remove_added_support_files
+
+The plan writes only the reviewed dashboard drop-in path into its JSON:
+  /etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf
+No production files were written. The tool emitted the plan only; it did not
+execute any step. The temporary host candidate directory was kept only for this
+read-only check and was removed after the evidence was captured.
+
+Production verification after the plan (04:06 +08:00)
+----------------------------------------------------
+- g98-dashboard.service: active, MainPID 1352104
+- g98-wx@1: active; production g98-wx-touchd@1: inactive, disabled, no drop-ins
+- /root/console3.py:
+  82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858
+- /srv/redroid/wx-touchd.py:
+  8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa
+- Dashboard drop-ins still only ota-public.conf and override.conf
+- No /root/touch_backend.py or uinput support files/helper on production paths
+- wx1–wx5 all running; wx1 has no helper and no /data/system/devices
+- wx1 default IME: com.android.inputmethod.latin/.LatinIME
+
+Archived evidence
+-----------------
+JSON: docs/evidence/uinput-switch-plan-2026-12-17.json
+  SHA-256: b501bf22be93ad06cb83d4a368239097a9ecbe5c20fc46dba9fa0471496bbec3
+Verification transcript: docs/evidence/uinput-switch-plan-verify-2026-12-17.txt
+  SHA-256: 3093d07c9fa259f424823b4da6e1fa57979a55895d67ea59ebe38626b7c4f7c5
+
+Scope note
+----------
+ready=true means the verified snapshot, candidate files, preflight checks, and
+backup/rollback ordering are internally consistent. It does not mean the
+production switch or rollback has been executed or that hidden-API/FBE gates
+have passed. No production service, container, systemd unit, or file was changed
+by this check.
