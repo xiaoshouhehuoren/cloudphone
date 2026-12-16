@@ -910,6 +910,7 @@ class NodeRouter:
             pass
         self.pub_path = os.path.join(PUB_DIR, "%s.bin" % os.path.basename(node))
         self.pub_legacy_path = "/dev/shm/g98-camd-%s.bin" % os.path.basename(node)
+        self.pub_fds = {}
         self.pub_error = False
         self.last_pub_cap_ns = 0
         self.slices = 0              # 收到的推流分片数（累计）
@@ -976,13 +977,20 @@ class NodeRouter:
                                write_ns,
                                int(time.time() * 1000))
             for dst in (self.pub_path, self.pub_legacy_path):
-                tmp = dst + ".tmp"
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                fd = self.pub_fds.get(dst)
+                if fd is None:
+                    fd = os.open(dst, os.O_WRONLY | os.O_CREAT, 0o644)
+                    self.pub_fds[dst] = fd
                 try:
-                    os.write(fd, blob)
-                finally:
-                    os.close(fd)
-                os.replace(tmp, dst)
+                    os.pwrite(fd, blob, 0)
+                except OSError:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    fd = os.open(dst, os.O_WRONLY | os.O_CREAT, 0o644)
+                    self.pub_fds[dst] = fd
+                    os.pwrite(fd, blob, 0)
         except Exception as exc:  # noqa: BLE001
             if not self.pub_error:
                 self.pub_error = True

@@ -77,4 +77,7 @@ for c in "${CONTAINERS[@]}"; do
     applied=$((applied+ok))
 done
 echo "g98-memlimit: applied=$applied total_ram=${MEM_TOTAL_MB}M running=$N"
+# G98_HOST_VM_GUARD: Android init's extra_free_kbytes.sh overwrites host /proc/sys/vm.
+sysctl -qw vm.watermark_scale_factor=50 vm.swappiness=20 net.core.netdev_budget=600 net.core.netdev_budget_usecs=8000 2>/dev/null || true
+command -v ethtool >/dev/null 2>&1 && ethtool -K eth3 gro off 2>/dev/null || true
 exit 0

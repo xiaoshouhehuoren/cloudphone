@@ -3,10 +3,10 @@
   "vermagic": "6.18.48-ophub-g98 SMP preempt mod_unload aarch64",
   "file": "mac80211_hwsim-6.18.48-ophub-g98.ko",
   "relpath": "drivers/net/wireless/virtual/mac80211_hwsim.ko",
-  "size": 2599416,
-  "sha256": "295feeb3a191ed371fbe86b31ab1351d745eca3829cbf6b0b7c2b5f7f9c2db31",
-  "md5": "6ddd64e89e24dbb5be98cafffa624418",
+  "size": 2601080,
+  "sha256": "01281f4a7deb93b93e821d5c34c286fbcd0f0ce428caa696c6ea5e4946e9fb19",
+  "md5": "7637971b476786a7640b62a7f143f884",
   "patch": "build/patches/mac80211_hwsim-platform-parent.patch",
-  "builtat": "2026-12-14",
-  "note": "init adopts the leftover mtk_wmt_wifi platform device (-EEXIST), exit unregisters it; keeps wlan0 under /sys/devices/platform."
+  "builtat": "2026-12-16",
+  "note": "platform parent (mtk_wmt_wifi) + pskb_expand_head CCMP headroom/tailroom fix for eth3/br0 forwarded skbs."
 }
