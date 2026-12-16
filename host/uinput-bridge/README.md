@@ -8,8 +8,8 @@
 
 - `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
-- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 做完整隔离验证，尚未接入 systemd/生产）。
-- `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期；仅离线测试，尚未安装到宿主）。
+- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 做完整隔离验证，并已通过独立 systemd 模板的 `ExecStartPost`/`ExecStopPost` 验证；生产 unit 未切换）。
+- `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期；已在 wx1 用独立模板/目录隔离验证，未安装到生产 unit）。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
 - `__init__.py`：空包标记。
@@ -96,7 +96,7 @@ python3 -m unittest tests.test_uinput_provision -v
 
 ## wx1 隔离验证建议
 
-以下步骤应只在可回滚的 wx1 验证环境中执行。不要停止或替换现有 `g98-wx-touchd@1`，不要复用生产 socket，不要把 PoC 写成系统服务。所有节点名都使用 PoC 专用名称。
+以下步骤应只在可回滚的 wx1 验证环境中执行。不要停止或替换现有 `g98-wx-touchd@1`，不要复用生产 socket，也不要直接覆盖生产 unit。需要验证 systemd 时使用独立的 `g98-uinput-poc@.service` 模板、独立目录和 PoC socket；所有节点名都使用 PoC 专用名称。
 
 ### 1. 暂存并做只读预检
 
@@ -290,7 +290,7 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - 2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过；在 wx1 无宿主虚拟设备时验证 `up --wait 0` 超时回滚无残留。随后启动真实宿主 bridge 与 wx-touchd（`--backend uinput --clipboard-helper`），执行完整 `up`：自动 `mknod` 两台设备、写入两份生成配置、安装 helper 并写 manifest，`status` 全部为真；`dumpsys input` 确认 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc` 已注册且分别加载 `/data/system/devices/idc/Vendor_6770_Product_7574.idc` 与 `/data/system/devices/keylayout/Vendor_6770_Product_756b.kl`。`down` 后 manifest、helper、节点、两份配置与新建的 `/data/system/devices` 均无残留，默认 IME 仍为 LatinIME；停止 bridge/touchd 后宿主无 `g98-*` 设备、无相关进程，wx1 容器仍运行。
 - 本轮验证发现并修复了 `-poc` 这类以 `-` 开头的后缀传给 argparse 时的解析错误：`wx-touchd.py` 改为向 bridge 传 `--device-suffix=<value>`，手工命令也使用等号形式。实际 wx-touchd 冒烟确认默认后缀可启动并创建 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc`，SIGTERM 后设备清理干净。上述验证仍只在 wx1 临时目录/临时 helper/临时 socket 上进行，**未接入 systemd 的 `ExecStartPost`/`ExecStopPost`、未改生产配置**，不要把本工具当作已完成的生产部署。
 
-### 每实例 systemd drop-in 管理器（仅离线测试，尚未安装到宿主）
+### 每实例 systemd drop-in 管理器（wx1 独立模板已隔离验证，生产未安装）
 
 `host/uinput-bridge/uinput_systemd.py` 只管理单个实例的托管 drop-in 文件和所有权标记，不修改模板 unit，不重启服务，也不自动切换任何 wx 实例。
 
@@ -302,11 +302,20 @@ python3 uinput_systemd.py install 1
 # 查看/移除本工具拥有的 drop-in
 python3 uinput_systemd.py status 1
 python3 uinput_systemd.py uninstall 1
+
+# 隔离模板示例（不触碰生产 unit）
+python3 uinput_systemd.py install 1 \
+  --unit-template 'g98-uinput-poc@%i.service' \
+  --install-dir /srv/g98-uinput-poc \
+  --state-dir /var/lib/g98/uinput-systemd-poc \
+  --device-suffix=-poc \
+  --socket /run/g98/wx-touch-1-poc.sock \
+  --tcp-port 18191 --wait 30
 ```
 
-- 渲染结果针对 `g98-wx-touchd@1.service`：用 `ExecStart=` 清空原启动行后改为 `--backend uinput --clipboard-helper --uinput-device-suffix=`，并加入 `ExecStartPost=... uinput_provision.py up %i --device-suffix= ... --wait 30` 与 `ExecStopPost=... uinput_provision.py down %i ...`；`TimeoutStartSec=180`、`TimeoutStopSec=120`。默认使用生产设备名（空后缀）；隔离验证需显式 `--device-suffix=-poc`（以 `=` 传递）。
-- `install` 会先确认 `/srv/redroid` 下 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py` 与 helper APK 都已存在。drop-in 写入 `g98-wx-touchd@N.service.d/10-g98-uinput.conf`，同目录 `.g98-managed` 记录内容 SHA-256；拒绝覆盖未托管文件或已被手工修改的托管文件，只有 `--replace` 且标记校验通过才更新。`uninstall` 只删除标记匹配的本工具文件，目录中其它 drop-in 保留。
-- 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。不要只安装 drop-in 就认为已经切换。该 drop-in 及 `ExecStartPost`/`ExecStopPost` 生命周期尚未在 wx1 安装或重启验证；`tests/test_uinput_systemd.py` 8 项离线测试通过。
+- 渲染结果默认针对 `g98-wx-touchd@1.service`：用 `ExecStart=` 清空原启动行后改为显式 `--uinput-script <install-dir>/uinput_bridge.py --backend uinput --clipboard-helper --uinput-device-suffix=`，并加入 `ExecStartPost=... uinput_provision.py up %i --device-suffix= ... --wait 30` 与 `ExecStopPost=... uinput_provision.py down %i ...`；`TimeoutStartSec=180`、`TimeoutStopSec=120`。默认使用生产设备名（空后缀）；隔离验证需显式 `--device-suffix=-poc`（以 `=` 传递）。`--unit-template` 必须是合法的 `name@%i.service` 模板，`--socket` 可覆盖，`--tcp-port` 缺省为 `18100 + N`（避免实例号 ≥10 时拼出非法端口）。显式 `--uinput-script` 很重要：当 `--install-dir` 不是 `/srv/redroid` 时，否则 `wx-touchd.py` 仍会寻找默认路径而启动失败。
+- `install` 会先确认 install-dir 下 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py` 与 helper APK 都已存在。drop-in 写入 `<unit>.d/10-g98-uinput.conf`，同目录 `.g98-managed` 记录内容 SHA-256；拒绝覆盖未托管文件或已被手工修改的托管文件，只有 `--replace` 且标记校验通过才更新。`uninstall` 只删除标记匹配的本工具文件，目录中其它 drop-in 保留。
+- 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。不要只安装 drop-in 就认为已经切换。`tests/test_uinput_systemd.py` 10 项离线测试通过；wx1 独立模板的启动、文本输入和停止回滚证据见下节。
 
 ## 已实测（2026-12-16，wx1）
 
@@ -316,14 +325,15 @@ python3 uinput_systemd.py uninstall 1
 - K 3 HOME 对照：默认 `Generic.kl` 下 `K 3` 的 bridge 回执为 `{"ok": true}`，但 `SettingsHomepageActivity` 不变；安装生成的 `.kl` 后，`SettingsHomepageActivity` → `T 540 760` → `SubSettings` → `K 4` → `SettingsHomepageActivity` → `K 3` → `QuickstepLauncher`。触摸、BACK、HOME 均由顶层 Activity 变化确认；IDC 加载下这次单点坐标点击也命中预期设置项。
 - 剪贴板 helper PoC：真实 `P` 中文/emoji 首段和追加第二段成功；卸载 helper 后 `P` 明确失败且未追加文本（见上节）。验证完成后已卸载 helper、删除 `/data/system/devices/{idc,keylayout}` 下两份生成配置和空的 `devices` 目录、删除容器 PoC 节点/临时文件与宿主暂存目录；宿主无 uinput_bridge 进程残留，默认 IME 仍是 `com.android.inputmethod.latin/.LatinIME`。现有 wx1 `inputd`（由宿主 `console3.py` 启动）未被停止或替换。
 - wx-touchd 前台隔离集成：`--backend uinput --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock` 下 `wx-touch.py raw/paste` 成功路径与 helper 卸载后的 `CLIPBOARD_FAILED` 失败路径均已通过真实界面验收（见上节）；清理后无 `wx-touchd`/`uinput_bridge` PoC 进程、无 PoC socket、无 `event-g98-*-poc` 节点、无 helper 与生成配置残留，默认 IME 仍为 LatinIME，顶层回到 `QuickstepLauncher`。
+- systemd 隔离生命周期（2026-12-17 凌晨）：在宿主临时创建独立 `g98-uinput-poc@.service` 模板与 `/srv/g98-uinput-poc` 暂存目录，用 `uinput_systemd.py` 为实例 1 安装托管 drop-in（`--unit-template 'g98-uinput-poc@%i.service' --socket /run/g98/wx-touch-1-poc.sock --tcp-port 18191 --device-suffix=-poc --state-dir /var/lib/g98/uinput-systemd-poc`）。`systemctl start g98-uinput-poc@1.service` 4 秒内成功：`ExecStartPost` 自动安装 2 个节点、2 份 IDC/keylayout 与 helper，并写 manifest；`dumpsys input` 确认设备注册和配置加载，socket 服务 `active`。经 socket 发 `T 300 635` 打开 Settings 搜索输入框（`SearchActivity`，`mInputShown=true`），再 `paste 'G98 systemd 生命周期 ✅'`，截图确认中文与 emoji 出现在 `SearchAutoComplete`；`K 4` 与其它触摸也能工作。`systemctl stop g98-uinput-poc@1.service` 返回成功，`ExecStopPost` 输出 `removed wx1`：宿主 `event-g98-*`、helper、`/data/system/devices`、manifest、PoC socket 与进程全部消失，默认 IME 仍为 LatinIME，wx1 顶层回到 `QuickstepLauncher`。随后用 `uinput_systemd.py uninstall 1` 删除托管 drop-in，移除临时模板/暂存目录并 daemon-reload；生产 `/srv/redroid/wx-touchd.py` 哈希未变，生产 `g98-wx-touchd@1.service` 未启动或修改。
 - 上一轮触摸/按键验证清理后也无 PoC 节点、bridge 进程、临时目录、sysfs 设备或 `/data/system/devices` 配置残留，wx1 顶层恢复为 `QuickstepLauncher`。
 
 ## 尚未验证的内核/容器边界
 
-- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退（`wx-touchd.py` 的前台隔离集成已在 wx1 验证；console3 的按实例 opt-in 适配和 `uinput_systemd.py` drop-in 管理器目前都只有离线测试，尚未部署，也未做过真实 systemd 重启/回滚）。
+- 容器重启后的节点生命周期（容器停止/重建后由新容器重新 provision 的顺序、helper 重装、失败重启是否清理），以及生产 `g98-wx-touchd@N.service`/`console3.board.py` 切换到 `--backend uinput` 的集成与回退。`wx-touchd.py` 前台路径和独立 `g98-uinput-poc@.service` 的 systemd 启动/停止已验证；生产 unit 未安装 drop-in，console3 的按实例 opt-in 适配尚未部署，也没有做过容器重启或生产切换回滚。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
 - 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及带鉴权的正式剪贴板组件；当前只有公开 SDK helper PoC。
 - 多台实例并发 uinput 设备隔离与节点权限。
 
-因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）、独立桥剪贴板 helper，以及 `wx-touchd.py --backend uinput --clipboard-helper` 前台隔离服务文本通路验收的 PoC，并补上了 console3 按实例选择和 systemd drop-in 的离线编排；仍不是可直接替换生产 inputd 的实现（还需真实 systemd/容器重启与回滚验证、生产服务/console3 切换、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件验证）。
+因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）、独立桥剪贴板 helper、`wx-touchd.py --backend uinput --clipboard-helper` 前台隔离服务文本通路，以及独立 systemd 模板 `ExecStartPost`/`ExecStopPost` 启停回滚验收的 PoC；console3 按实例选择与 systemd drop-in 编排已实现并离线测试。仍不是可直接替换生产 inputd 的实现（还需容器重启与生产服务/console3 切换回滚验证、跨 Android 版本与旋转/缩放适配、受控 IME/正式鉴权文本组件验证）。

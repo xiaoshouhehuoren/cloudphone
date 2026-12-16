@@ -27,9 +27,11 @@ DEFAULT_SYSTEMD_DIR = "/etc/systemd/system"
 DEFAULT_INSTALL_DIR = "/srv/redroid"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 DEFAULT_PYTHON = "/usr/bin/python3"
+DEFAULT_UNIT_TEMPLATE = "g98-wx-touchd@%i.service"
 DROPIN_NAME = "10-g98-uinput.conf"
 MANAGED_SUFFIX = ".g98-managed"
 _PATH_RE = re.compile(r"^/[A-Za-z0-9._/+@-]+$")
+_UNIT_TEMPLATE_RE = re.compile(r"^[A-Za-z0-9_.-]+@%i\.service$")
 
 
 class SystemdConfigError(RuntimeError):
@@ -52,8 +54,22 @@ def _abs_path(value: str, label: str) -> str:
     return value
 
 
-def _unit_name(instance: int) -> str:
-    return "g98-wx-touchd@%d.service" % instance
+def _unit_template(value: str) -> str:
+    if not isinstance(value, str) or not _UNIT_TEMPLATE_RE.fullmatch(value):
+        raise SystemdConfigError(
+            "unit template must look like name@%%i.service: %r" % (value,))
+    return value
+
+
+def _unit_name(instance: int, unit_template: str = DEFAULT_UNIT_TEMPLATE) -> str:
+    return _unit_template(unit_template).replace("%i", str(instance))
+
+
+def _tcp_port(instance: int, value: Optional[int]) -> int:
+    port = 18100 + instance if value is None else value
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise SystemdConfigError("tcp port must be an integer 1..65535")
+    return port
 
 
 def _sidecar_path(conf: Path) -> Path:
@@ -76,6 +92,9 @@ def render_dropin(
     provision: Optional[str] = None,
     device_suffix: str = "",
     wait: float = 30.0,
+    unit_template: str = DEFAULT_UNIT_TEMPLATE,
+    socket: Optional[str] = None,
+    tcp_port: Optional[int] = None,
 ) -> str:
     """Return the drop-in text without writing or touching systemd."""
     instance = _instance(instance)
@@ -92,15 +111,20 @@ def render_dropin(
         raise SystemdConfigError(str(exc)) from exc
     if not math.isfinite(wait) or wait < 0 or wait > 300:
         raise SystemdConfigError("wait must be within 0..300 seconds")
+    unit_name = _unit_name(instance, unit_template)
+    port = _tcp_port(instance, tcp_port)
+    socket_arg = ""
+    if socket is not None:
+        socket_arg = " --socket %s" % _abs_path(socket, "socket path")
     suffix_arg = "--device-suffix=%s" % device_suffix
     uinput_suffix_arg = "--uinput-device-suffix=%s" % device_suffix
-    tcp = "127.0.0.1:1810%d" % instance
+    tcp = "127.0.0.1:%d" % port
     lines = [
-        "# Managed by G98 uinput_systemd.py for %s. Do not edit by hand." % _unit_name(instance),
+        "# Managed by G98 uinput_systemd.py for %s. Do not edit by hand." % unit_name,
         "[Service]",
         "ExecStart=",
-        "ExecStart=%s %s %%i --tcp %s --backend uinput --clipboard-helper %s" % (
-            python, touchd, tcp, uinput_suffix_arg),
+        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper %s" % (
+            python, touchd, tcp, socket_arg, bridge, uinput_suffix_arg),
         "ExecStartPost=%s %s up %%i %s --helper-apk %s --state-dir %s --wait %s" % (
             python, provision, suffix_arg, helper_apk, state_dir, ("%g" % wait)),
         "ExecStopPost=%s %s down %%i %s --state-dir %s" % (
@@ -128,9 +152,10 @@ def _require_inputs(
 
 def _paths(
     systemd_dir: str, instance: int,
+    unit_template: str = DEFAULT_UNIT_TEMPLATE,
 ) -> tuple:
     root = Path(_abs_path(systemd_dir.rstrip("/") or "/", "systemd dir"))
-    directory = root / (_unit_name(instance) + ".d")
+    directory = root / (_unit_name(instance, unit_template) + ".d")
     conf = directory / DROPIN_NAME
     return directory, conf, _sidecar_path(conf)
 
@@ -181,6 +206,9 @@ def install_dropin(
     wait: float = 30.0,
     replace: bool = False,
     reload: bool = True,
+    unit_template: str = DEFAULT_UNIT_TEMPLATE,
+    socket: Optional[str] = None,
+    tcp_port: Optional[int] = None,
 ) -> Dict[str, object]:
     """Install one managed drop-in, refusing unmanaged or modified files."""
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
@@ -195,9 +223,11 @@ def install_dropin(
         instance, install_dir=install_dir, helper_apk=paths["helper_apk"],
         state_dir=state_dir, python=python, touchd=paths["touchd"],
         bridge=paths["bridge"], provision=paths["provision"],
-        device_suffix=device_suffix, wait=wait).encode("utf-8")
+        device_suffix=device_suffix, wait=wait,
+        unit_template=unit_template, socket=socket, tcp_port=tcp_port).encode("utf-8")
     digest = _digest(content)
-    directory, conf, sidecar = _paths(systemd_dir, _instance(instance))
+    directory, conf, sidecar = _paths(
+        systemd_dir, _instance(instance), unit_template)
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         raise SystemdConfigError("drop-in path is not a real directory: %s" % directory)
     if conf.is_symlink() or sidecar.is_symlink():
@@ -243,9 +273,11 @@ def install_dropin(
 
 def uninstall_dropin(
     instance: int, *, systemd_dir: str = DEFAULT_SYSTEMD_DIR, reload: bool = True,
+    unit_template: str = DEFAULT_UNIT_TEMPLATE,
 ) -> Dict[str, object]:
     """Remove only an unmodified drop-in previously installed by this tool."""
-    directory, conf, sidecar = _paths(systemd_dir, _instance(instance))
+    directory, conf, sidecar = _paths(
+        systemd_dir, _instance(instance), unit_template)
     if not conf.exists() and not sidecar.exists():
         return {"removed": False, "path": str(conf)}
     if not conf.is_file() or not sidecar.is_file():
@@ -268,8 +300,10 @@ def uninstall_dropin(
 
 def dropin_status(
     instance: int, *, systemd_dir: str = DEFAULT_SYSTEMD_DIR,
+    unit_template: str = DEFAULT_UNIT_TEMPLATE,
 ) -> Dict[str, object]:
-    directory, conf, sidecar = _paths(systemd_dir, _instance(instance))
+    directory, conf, sidecar = _paths(
+        systemd_dir, _instance(instance), unit_template)
     exists = conf.is_file()
     managed = sidecar.is_file()
     matches = False
@@ -296,6 +330,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device-suffix", default="",
                         help="empty for production device names; pass --device-suffix=-poc for PoC")
     parser.add_argument("--wait", type=float, default=30.0)
+    parser.add_argument("--unit-template", default=DEFAULT_UNIT_TEMPLATE,
+                        help="unit template containing %%i; default is the production touchd template")
+    parser.add_argument("--socket", default="",
+                        help="optional explicit wx-touchd Unix socket path (for isolated validation)")
+    parser.add_argument("--tcp-port", type=int, default=None,
+                        help="optional control TCP port; default is 18100 + instance")
     parser.add_argument("--replace", action="store_true",
                         help="replace a changed drop-in only if its marker verifies")
     parser.add_argument("--no-reload", action="store_true",
@@ -311,23 +351,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 args.instance, install_dir=args.install_dir,
                 helper_apk=args.helper_apk or None, state_dir=args.state_dir,
                 python=args.python, device_suffix=args.device_suffix,
-                wait=args.wait), end="")
+                wait=args.wait, unit_template=args.unit_template,
+                socket=args.socket or None, tcp_port=args.tcp_port), end="")
         elif args.action == "install":
             result = install_dropin(
                 args.instance, systemd_dir=args.systemd_dir,
                 install_dir=args.install_dir, helper_apk=args.helper_apk or None,
                 state_dir=args.state_dir, python=args.python,
                 device_suffix=args.device_suffix, wait=args.wait,
-                replace=args.replace, reload=not args.no_reload)
+                replace=args.replace, reload=not args.no_reload,
+                unit_template=args.unit_template, socket=args.socket or None,
+                tcp_port=args.tcp_port)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         elif args.action == "uninstall":
             result = uninstall_dropin(
                 args.instance, systemd_dir=args.systemd_dir,
-                reload=not args.no_reload)
+                reload=not args.no_reload, unit_template=args.unit_template)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         else:
             print(json.dumps(dropin_status(
-                args.instance, systemd_dir=args.systemd_dir),
+                args.instance, systemd_dir=args.systemd_dir,
+                unit_template=args.unit_template),
                 ensure_ascii=False, sort_keys=True))
     except SystemdConfigError as exc:
         print("uinput_systemd: %s" % exc, file=sys.stderr)

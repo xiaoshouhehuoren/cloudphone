@@ -42,7 +42,8 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertIn("ExecStart=", lines)
         self.assertIn(
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
-            "--tcp 127.0.0.1:18101 --backend uinput --clipboard-helper "
+            "--tcp 127.0.0.1:18101 --uinput-script /srv/redroid/uinput_bridge.py "
+            "--backend uinput --clipboard-helper "
             "--uinput-device-suffix=", lines)
         self.assertIn(
             "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
@@ -62,6 +63,19 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertIn("127.0.0.1:18107", text)
         self.assertIn("--wait 12.5", text)
 
+    def test_render_isolated_unit_template_socket_and_tcp_port(self):
+        text = sd.render_dropin(
+            10, unit_template="g98-uinput-poc@%i.service",
+            socket="/run/g98/wx-touch-10-poc.sock", tcp_port=18191)
+        self.assertIn("for g98-uinput-poc@10.service.", text)
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
+            "--tcp 127.0.0.1:18191 --socket /run/g98/wx-touch-10-poc.sock "
+            "--uinput-script /srv/redroid/uinput_bridge.py "
+            "--backend uinput --clipboard-helper --uinput-device-suffix=", text)
+        # Ports must remain valid five-digit ports for instances >= 10.
+        self.assertIn("127.0.0.1:18110", sd.render_dropin(10))
+
     def test_render_rejects_bad_inputs(self):
         for kwargs in (
             {"device_suffix": " bad"},
@@ -71,6 +85,12 @@ class SystemdDropinTests(unittest.TestCase):
             {"wait": float("nan")},
             {"wait": -1},
             {"wait": 301},
+            {"unit_template": "g98-wx-touchd@.service"},
+            {"unit_template": "g98-wx-touchd@%i.service;rm"},
+            {"socket": "relative.sock"},
+            {"tcp_port": 0},
+            {"tcp_port": 65536},
+            {"tcp_port": True},
         ):
             with self.assertRaises(sd.SystemdConfigError):
                 sd.render_dropin(1, **kwargs)
@@ -135,6 +155,24 @@ class SystemdDropinTests(unittest.TestCase):
         with self.assertRaisesRegex(sd.SystemdConfigError, "uinput_provision.py"):
             sd.install_dropin(1, **self.install_args())
         self.assertFalse(self.conf.exists())
+
+    def test_isolated_unit_install_and_uninstall_use_its_own_dropin_dir(self):
+        template = "g98-uinput-poc@%i.service"
+        result = sd.install_dropin(
+            3, unit_template=template, socket="/run/g98/wx-touch-3-poc.sock",
+            tcp_port=18193, **self.install_args())
+        self.assertTrue(result["changed"])
+        isolated = self.systemd / "g98-uinput-poc@3.service.d" / sd.DROPIN_NAME
+        self.assertEqual(result["path"], str(isolated))
+        self.assertFalse(self.conf.parent.exists())
+        status = sd.dropin_status(
+            3, systemd_dir=str(self.systemd), unit_template=template)
+        self.assertTrue(status["installed"])
+        self.assertTrue(status["matches_marker"])
+        removed = sd.uninstall_dropin(
+            3, systemd_dir=str(self.systemd), reload=False, unit_template=template)
+        self.assertTrue(removed["removed"])
+        self.assertFalse(isolated.parent.exists())
 
 
 if __name__ == "__main__":
