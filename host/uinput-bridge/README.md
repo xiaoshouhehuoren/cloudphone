@@ -10,8 +10,10 @@
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
 - `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 做完整隔离验证，并已通过独立 systemd 模板的 `ExecStartPost`/`ExecStopPost` 验证；生产 unit 未切换）。
 - `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期；已在 wx1 用独立模板/目录隔离验证，未安装到生产 unit）。
+- `uinput_rollout.py`：生产接入前的**只读**预检工具，检查暂存文件、console3 适配、systemd/drop-in 状态、容器与 `/dev/uinput` 前置条件；不安装、不重启、不修改任何配置。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
+- `cloudphone/tests/test_uinput_rollout.py`：使用 fake systemctl/docker runner 与临时目录验证只读预检的便携测试。
 - `__init__.py`：空包标记。
 
 桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。默认后端和生产服务仍是 `inputd`，默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
@@ -89,6 +91,13 @@ python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 ```sh
 cd cloudphone
 python3 -m unittest tests.test_uinput_provision -v
+```
+
+生产接入只读预检 `uinput_rollout.py` 另有 7 项离线测试通过：
+
+```sh
+cd cloudphone
+python3 -m unittest tests.test_uinput_rollout -v
 ```
 
 这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
@@ -318,6 +327,12 @@ python3 uinput_systemd.py install 1 \
 - 就绪握手：drop-in 为 `wx-touchd` 与 provision 的 `up`/`down` 传入同一个 `--ready-file`（默认 `/run/g98/wx-touch-N.ready`；指定 `--socket` 时默认 `<socket>.ready`）。`provision up` 只在节点、配置与 helper 全部完成后写带实例所有权的 marker；`wx-touchd` 在 marker 有效前不会绑定控制 socket，超时或 bridge 退出会停止服务；`down` 只删除自己拥有的 marker。未传 `--ready-file` 时保持原有前台行为。离线测试通过；2026-12-17 已在 wx1 独立 systemd 模板上验证真实就绪握手，见下节。
 - `install` 会先确认 install-dir 下 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py` 与 helper APK 都已存在。drop-in 写入 `<unit>.d/10-g98-uinput.conf`，同目录 `.g98-managed` 记录内容 SHA-256；拒绝覆盖未托管文件或已被手工修改的托管文件，只有 `--replace` 且标记校验通过才更新。`uninstall` 只删除标记匹配的本工具文件，目录中其它 drop-in 保留。
 - 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。不要只安装 drop-in 就认为已经切换。`tests/test_uinput_systemd.py` 11 项离线测试通过；wx1 独立模板的启动、文本输入和停止回滚证据见下节。
+
+### 生产接入只读预检（2026-12-17 已对 wx1 实跑，仍存在阻塞项）
+
+`host/uinput-bridge/uinput_rollout.py preflight 1` 只读取主机与容器状态并输出 JSON，**不安装、不重启、不写 drop-in、不修改容器**。退出码 0 表示没有阻塞项，1 表示仍有阻塞项；`ready` 只代表前置条件通过，不代表已经切换。检查内容包括：`/srv/redroid` 下的 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py` 与 helper APK；`/root/touch_backend.py` 和生产 console3 是否带 `G98_TOUCH_BACKEND`/`G98_TOUCH_CLIPBOARD_HELPER` 开关；systemd 目标 touchd、dashboard 状态与 dashboard 的 uinput 环境变量；托管/未托管/已修改 drop-in；`/dev/uinput`、已有 G98 设备、provision manifest；wxN 是否运行/启动完成，以及是否已有 helper 或目标容器路径。未托管/被修改的 drop-in、缺失文件和缺失 console3 适配都会阻塞。
+
+2026-12-17 对 wx1 的真机只读结果为 `ready=false`：生产 `/srv/redroid` 目前只有 `wx-touchd.py`，缺少 `uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py` 和 `g98-texthelper.apk`；`/root/touch_backend.py` 缺失；`/root/console3.py` 是旧版本（8532 行），两个 uinput 开关都没有。非阻塞事实：`g98-dashboard.service` active，生产 `g98-wx-touchd@1.service` 仍为 inactive，wx1 运行且已启动完成，容器无 helper、无目标配置路径，宿主 `/dev/uinput` 存在且无已有 G98 虚拟设备；仅 `dashboard_env_not_configured` 警告。另需注意：仓库 `host/console3.board.py` 与生产 `/root/console3.py` 的差异除 uinput 适配外还包含无关的 HWSIM/wifi 改动，切换前应制作/审核 uinput-only 补丁，不能直接整文件覆盖。本次证据保存为 `docs/evidence/uinput-production-preflight-2026-12-17.json`。生产切换、容器重启生命周期、正式鉴权文本组件仍未验证；本工具不能替代这些验证。
 
 ## 已实测（2026-12-16，wx1）
 
