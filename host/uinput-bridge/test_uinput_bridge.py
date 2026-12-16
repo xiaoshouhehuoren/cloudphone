@@ -346,6 +346,8 @@ class DeviceNameTests(unittest.TestCase):
         parser = ub.build_parser()
         self.assertEqual(parser.parse_args(["1"]).device_suffix, "-poc")
         self.assertEqual(
+            parser.parse_args(["1", "--device-suffix=-poc"]).device_suffix, "-poc")
+        self.assertEqual(
             parser.parse_args(["1", "--device-suffix", ""]).device_suffix, "")
 
     def test_create_devices_uses_requested_suffix(self):

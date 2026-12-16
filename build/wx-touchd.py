@@ -233,7 +233,7 @@ class Bridge:
                 cmd = [
                     sys.executable, self.uinput_script, str(self.n), "--stdio",
                     "--width", str(self.screen[0]), "--height", str(self.screen[1]),
-                    "--device-suffix", self.uinput_device_suffix,
+                    "--device-suffix=%s" % self.uinput_device_suffix,
                 ]
                 if self.clipboard_helper:
                     cmd.append("--clipboard-helper")
@@ -399,7 +399,7 @@ def main():
     parser.add_argument(
         "--uinput-device-suffix",
         default=os.environ.get("G98_UINPUT_DEVICE_SUFFIX", DEFAULT_UINPUT_DEVICE_SUFFIX),
-        help="suffix for host uinput device names (default -poc; empty for production names)")
+        help="suffix for host uinput device names (default -poc; use --uinput-device-suffix=-poc or --uinput-device-suffix= for values starting with '-')")
     parser.add_argument("--clipboard-helper", action="store_true",
                         help="with --backend uinput, route P/C through the separately installed G98 text-helper APK")
     parser.add_argument("--socket", default="", help="override Unix control socket path for isolated validation")

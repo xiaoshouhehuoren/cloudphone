@@ -126,6 +126,8 @@ class ProvisionTests(unittest.TestCase):
                 ub.validate_device_suffix(bad)
         parser = ub.build_parser()
         self.assertEqual(parser.parse_args(["1"]).device_suffix, "-poc")
+        self.assertEqual(
+            parser.parse_args(["1", "--device-suffix=-poc"]).device_suffix, "-poc")
         self.assertEqual(parser.parse_args(["1", "--device-suffix", ""]).device_suffix, "")
 
     def test_up_writes_owned_configs_nodes_and_manifest(self):

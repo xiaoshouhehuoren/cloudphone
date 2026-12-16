@@ -178,14 +178,13 @@ class UinputBackendTests(unittest.TestCase):
             "        print(json.dumps({'ok': True, 'line': line}), flush=True)\n" % str(argv_file),
             encoding="utf-8",
         )
-        bridge = self.make_bridge(script=script, uinput_device_suffix="")
+        bridge = self.make_bridge(script=script, uinput_device_suffix="-poc")
         with contextlib.redirect_stdout(io.StringIO()):
             bridge.start()
             try:
                 self.assertTrue(bridge.dispatch({"a": "t", "fx": 0.5, "fy": 0.5})["ok"])
                 argv = json.loads(argv_file.read_text(encoding="utf-8"))
-                index = argv.index("--device-suffix")
-                self.assertEqual(argv[index + 1], "")
+                self.assertIn("--device-suffix=-poc", argv)
             finally:
                 bridge.stop()
         with self.assertRaises(ValueError):

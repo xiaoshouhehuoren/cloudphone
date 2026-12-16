@@ -405,7 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("action", choices=("up", "down", "status"))
     parser.add_argument("instance", type=_instance, help="wx instance, 1..99")
     parser.add_argument("--device-suffix", default=ub.DEFAULT_DEVICE_SUFFIX,
-                        help="must match the host bridge --device-suffix (default -poc)")
+                        help="must match the host bridge suffix (default -poc; use --device-suffix=-poc for values starting with '-')")
     parser.add_argument("--helper-apk", default="",
                         help="install this helper APK only if com.g98.texthelper is absent")
     parser.add_argument("--wait", type=float, default=20.0,

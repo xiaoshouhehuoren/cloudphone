@@ -818,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stdio", action="store_true", help="use stdin/stdout instead of a Unix socket")
     parser.add_argument(
         "--device-suffix", type=_device_suffix, default=DEFAULT_DEVICE_SUFFIX,
-        help="suffix for host uinput device names (default -poc; empty for production names)")
+        help="suffix for host uinput device names (default -poc; use --device-suffix=-poc or --device-suffix= for values starting with '-')")
     parser.add_argument(
         "--clipboard-helper", action="store_true",
         help="route P/C through the separately installed G98 text-helper APK on wxN")

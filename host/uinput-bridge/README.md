@@ -8,7 +8,7 @@
 
 - `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
-- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的离线资源配置/回滚工具（尚未在真机部署验证）。
+- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 做完整隔离验证，尚未接入 systemd/生产）。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `__init__.py`：空包标记。
 
@@ -64,7 +64,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 
 ## 生命周期与故障恢复
 
-- 每实例两个独立 fd、两个独立虚拟设备，默认名称为 `g98-wxN-touch-poc` 和 `g98-wxN-keyboard-poc`。`--device-suffix` 可改后缀（默认 `-poc`，空字符串得到 `g98-wxN-touch` / `g98-wxN-keyboard`）；`wx-touchd.py --uinput-device-suffix`（或 `G98_UINPUT_DEVICE_SUFFIX`）会转发给桥。
+- 每实例两个独立 fd、两个独立虚拟设备，默认名称为 `g98-wxN-touch-poc` 和 `g98-wxN-keyboard-poc`。`--device-suffix` 可改后缀（默认 `-poc`，空字符串得到 `g98-wxN-touch` / `g98-wxN-keyboard`）；`wx-touchd.py --uinput-device-suffix`（或 `G98_UINPUT_DEVICE_SUFFIX`）会转发给桥。因值以 `-` 开头，手工传参时须用等号形式 `--device-suffix=-poc` / `--uinput-device-suffix=-poc`；空值可用 `--device-suffix=`。
 - 触摸使用 type-B MT tracking ID、`BTN_TOUCH`、`ABS_MT_POSITION_X/Y` 和兼容的 `ABS_X/Y`，每个动作以 `SYN_REPORT` 结束。
 - 重复 D 会先释放上一个 contact；正常 U 或 T 完成后清除按下状态。
 - 如果 key-up 或 touch-up 写入失败，按下状态会保留，关闭时先重试释放，再执行 `UI_DEV_DESTROY` 和 `close`。
@@ -262,9 +262,9 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 
 - `host/console3.board.py` 新增 opt-in 分支：默认 `G98_TOUCH_BACKEND=inputd` 完全走原逻辑；只有显式设为 `uinput` 时，`input_ready`/`touch_send` 才通过 `host/touch_backend.py` 的 `UinputTouchClient` 访问 `/run/g98/wx-touch-<N>.sock`。该分支不会拉起或结束容器内 `inputd`，`input_prewarm`/`drop_daemon` 对 uinput 模式为 no-op，服务生命周期仍由独立 systemd 单元负责。
 - 同时设置 `G98_TOUCH_CLIPBOARD_HELPER=1`（必须与 wx-touchd 的 `--clipboard-helper` 一致）时，`type_text` 的 ASCII 与 Unicode 文本都通过 helper 的 `paste` 通路；helper 失败会返回错误，不回退到 `input text`。未开启 helper 标志时，ASCII 仍走原有 `input text`，不能视为完整受控文本通路。
-- 部署前置仍未自动化：需把 `touch_backend.py` 放到 `/root/`，由独立单元以 `--backend uinput --clipboard-helper` 启动 `wx-touchd`，并预装每实例的 uinput 节点、生成的 IDC/keylayout 与正式鉴权文本组件。`tests/test_touch_backend.py` 9 项离线测试通过，但尚未把这份 console3 适配部署到 wx1，也未验证容器重启生命周期、回滚脚本或与生产 console3 的并行切换；不要只设置环境变量就重启生产 console3。
+- 生产部署编排仍未自动化：需把 `touch_backend.py` 放到 `/root/`，由独立单元以 `--backend uinput --clipboard-helper` 启动 `wx-touchd`，并接入每实例的 uinput 节点、生成的 IDC/keylayout 与正式鉴权文本组件（容器侧资源可由下面的 `uinput_provision.py` 管理）。`tests/test_touch_backend.py` 9 项离线测试通过，但尚未把这份 console3 适配部署到 wx1，也未验证容器重启生命周期或与生产 console3 的并行切换；不要只设置环境变量就重启生产 console3。
 
-### 容器侧资源配置工具（离线实现，尚未真机部署）
+### 容器侧资源配置工具（已做真机隔离验证，尚未接入生产）
 
 `host/uinput-bridge/uinput_provision.py` 管理单个 wxN 容器中由本次 uinput 方案创建的节点、IDC/keylayout 与可选 helper。它只接线已经存在的宿主虚拟设备，**不启动、停止或重启 bridge、inputd、console3 或任何 systemd 单元**。
 
@@ -275,15 +275,17 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - 示例（以下 `/tmp` state-dir 仅用于隔离验证；生产默认 state-dir 需 root 权限）：
 
   ```sh
-  python3 uinput_provision.py up 1 --device-suffix -poc \
+  python3 uinput_provision.py up 1 --device-suffix=-poc \
     --helper-apk /path/to/g98-texthelper.apk --wait 20 \
     --state-dir /tmp/g98-prov-state
-  python3 uinput_provision.py status 1 --device-suffix -poc \
+  python3 uinput_provision.py status 1 --device-suffix=-poc \
     --state-dir /tmp/g98-prov-state
   python3 uinput_provision.py down 1 --state-dir /tmp/g98-prov-state
   ```
 
-- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用 `--device-suffix ""`；更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 10 项用 fake docker runner 与临时 sysfs 验证离线逻辑。2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过，并在 wx1 无宿主虚拟设备的条件下验证了 `up --wait 0` 超时回滚：manifest、`/data/system/devices` 及其 `idc`/`keylayout` 子目录均无残留；未执行会创建节点/helper 的完整 `up`，也**未接入 systemd 的 `ExecStartPost`/`ExecStopPost`**。不要把本工具当作已完成的生产部署。
+- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用空后缀；手工传参用等号形式 `--device-suffix=`（以及 `wx-touchd.py --uinput-device-suffix=`）。更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 10 项用 fake docker runner 与临时 sysfs 验证离线逻辑。
+- 2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过；在 wx1 无宿主虚拟设备时验证 `up --wait 0` 超时回滚无残留。随后启动真实宿主 bridge 与 wx-touchd（`--backend uinput --clipboard-helper`），执行完整 `up`：自动 `mknod` 两台设备、写入两份生成配置、安装 helper 并写 manifest，`status` 全部为真；`dumpsys input` 确认 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc` 已注册且分别加载 `/data/system/devices/idc/Vendor_6770_Product_7574.idc` 与 `/data/system/devices/keylayout/Vendor_6770_Product_756b.kl`。`down` 后 manifest、helper、节点、两份配置与新建的 `/data/system/devices` 均无残留，默认 IME 仍为 LatinIME；停止 bridge/touchd 后宿主无 `g98-*` 设备、无相关进程，wx1 容器仍运行。
+- 本轮验证发现并修复了 `-poc` 这类以 `-` 开头的后缀传给 argparse 时的解析错误：`wx-touchd.py` 改为向 bridge 传 `--device-suffix=<value>`，手工命令也使用等号形式。实际 wx-touchd 冒烟确认默认后缀可启动并创建 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc`，SIGTERM 后设备清理干净。上述验证仍只在 wx1 临时目录/临时 helper/临时 socket 上进行，**未接入 systemd 的 `ExecStartPost`/`ExecStopPost`、未改生产配置**，不要把本工具当作已完成的生产部署。
 
 ## 已实测（2026-12-16，wx1）
 
