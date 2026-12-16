@@ -164,17 +164,19 @@ docker exec wx1 ls -l /dev/input
 
 如果虚拟设备没有出现，不能据此判断 uinput 写入失败。当前仓库的 `vendor-init/vm.common.rc` 会在 early-init 删除并重建 `/dev/input`，而且容器不必然收到宿主 uevent。需要分别验证：
 
-1. **设备节点**：根据上一步 sysfs 中的 major:minor，在 wx1 为两台 PoC 设备分别建立专用字符节点，例如 `/dev/input/event-g98-touch-poc`。节点必须指向刚核对的虚拟设备，不能照抄示例编号。
+1. **设备节点**：根据上一步 sysfs 中的 major:minor，在 wx1 为两台 PoC 设备分别建立专用字符节点，例如 `/dev/input/event-g98-touch-poc`。节点必须指向刚核对的虚拟设备，不能照抄示例编号。**必须用 `mknod -m 0666` 原子带权限创建（或先在别处建好权限再 hardlink/rename 进 `/dev/input`）**：EventHub 只在 `IN_CREATE` 时 open（`EventHub.cpp:753` 监听 `IN_DELETE | IN_CREATE`）；先 `mknod`（默认 0644 root:root）再 `chown/chmod` 会被 EventHub 立刻 open 得到 `EACCES`（日志 `could not open ... Permission denied`），随后 chown/chmod 不产生新事件，不会重试。实测 `mknod -m 0666` 后 EventHub 立刻成功打开、InputReader 报 `Device added ... TOUCHSCREEN`/`KEYBOARD | DPAD`。
 2. **设备 cgroup**：即使 `mknod` 成功，Docker 设备 cgroup 仍可能拒绝 open。`getevent` 出现 `EACCES/EPERM` 时，需要为目标实例设计最小 `--device`/cgroup 授权；本 PoC 不重建 wx1，也不自动扩大权限。
-3. **Android 用户与 SELinux**：节点 owner/group/mode 必须允许 inputflinger，SELinux type 必须匹配目标 Android 策略。参考同容器正常节点的 `ls -lZ` 和 AVC denial；优先使用策略已有的 `restorecon`/类型，不要盲目 `chcon` 或关闭 SELinux。
-4. **热插拔**：`getevent` 能读只证明 evdev 节点可用，不等于 InputReader 已接收。检查 EventHub/InputReader 日志。若手动 mknod 没触发热插拔，需要后续做临时 uevent/init 集成；不要重启一个会在 early-init 清空这些节点的容器并期待它们保留。
+3. **Android 用户与 SELinux**：节点 owner/group/mode 必须允许 inputflinger，SELinux type 必须匹配目标 Android 策略。实测 wx1 现有 `event0..5` 与新建节点 xattr 均为 `u:object_r:tmpfs:s0`，`system_server` 在 permissive 域且 uid 1000:1000 可直接 O_RDWR 打开；**此环境下 EventHub 的 Permission denied 来自 IN_CREATE 竞态，不是 SELinux**。仍要参考同容器正常节点的 `ls -lZ` 和 AVC denial；不要盲目 `chcon` 或关闭 SELinux。
+4. **热插拔**：`getevent` 能读只证明 evdev 节点可用，不等于 InputReader 已接收。实测只要以最终权限原子创建节点，EventHub/InputReader 会通过 inotify 自动添加设备，无需重启容器；`dumpsys input` 可见 `Device ... g98-wx1-touch-poc`。
 
 一次性诊断节点的形式如下，**MAJOR/MINOR 必须替换为本次 sysfs 实值**：
 
 ```sh
-docker exec wx1 mknod /dev/input/event-g98-touch-poc c MAJOR MINOR
-docker exec wx1 mknod /dev/input/event-g98-keyboard-poc c MAJOR MINOR
-docker exec wx1 sh -c "chown root:input /dev/input/event-g98-*-poc; chmod 0660 /dev/input/event-g98-*-poc"
+docker exec wx1 mknod -m 0666 /dev/input/event-g98-touch-poc c MAJOR MINOR
+docker exec wx1 mknod -m 0666 /dev/input/event-g98-keyboard-poc c MAJOR MINOR
+docker exec wx1 chown root:input /dev/input/event-g98-*-poc
+docker exec wx1 ls -l /dev/input/event-g98-*-poc
+docker exec wx1 dumpsys input | grep -E 'g98-wx1'
 docker exec wx1 getevent -pl /dev/input/event-g98-touch-poc
 ```
 
@@ -211,7 +213,7 @@ PY
 分层判断：
 
 - **内核层**：down 有新 tracking ID 和 `BTN_TOUCH=1`，move 更新坐标，up 有 tracking ID `-1` 和 `BTN_TOUCH=0`；K4 在键盘节点产生 Linux `KEY_BACK` down/up。
-- **Android 层**：应用实际点击/返回，且 EventHub/InputReader 无异常。只有安装并加载匹配的 IDC/key layout 后，才能把 Android 坐标和 K 的完整语义视为已验收。
+- **Android 层**：应用实际点击/返回，且 EventHub/InputReader 无异常。2026-12-16 在 wx1 实测（未安装自定义 IDC/kl）：`T 540 760` 使顶层 Activity 从 `com.android.settings/.homepage.SettingsHomepageActivity` 变为 `com.android.settings/.SubSettings`；`K 4` 返回 Settings 首页；`K 3` 回到 `com.android.launcher3/.uioverrides.QuickstepLauncher`。顶层 Activity 变化证明触摸与按键被 Android 真正消费。IDC/kl 只对旋转、缩放、PASTE 等映射有意义，仍需另行安装验证。
 - **剪贴板层**：默认 P 返回 `CLIPBOARD_UNAVAILABLE` 是预期结果，不是触摸/键盘失败。
 
 ### 7. 回滚
@@ -232,13 +234,18 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 
 生产候选方案仍需单独实现和验证 binder 权限、Android 版本差异、目标包名、后台剪贴板限制与焦点状态。不得把“写入 uinput 成功”当成“剪贴板设置成功”。
 
+## 已实测（2026-12-16，wx1）
+
+- 目标板 `/dev/uinput`（10,223）存在，内核 `CONFIG_INPUT_UINPUT=y`、`CONFIG_INPUT_EVDEV=y`；`UI_SET_*BIT` 必须传 immediate int；`--stdio` 创建/销毁无残留。
+- `mknod -m 0666` 原子创建节点触发 EventHub `IN_CREATE`；InputReader 注册 `g98-wx1-touch-poc`（TOUCHSCREEN，1080x2400）与 `g98-wx1-keyboard-poc`（KEYBOARD | DPAD，Generic.kl）。xattr 与现有节点同为 `u:object_r:tmpfs:s0`，无需 relabel。
+- wx1 端到端：`am start` SettingsHomepageActivity → `T 540 760` 变为 `com.android.settings/.SubSettings` → `K 4` 返回 Settings 首页 → `K 3` 返回 `QuickstepLauncher`；清理后无节点、bridge 进程、临时目录或 sysfs 设备残留。
+
 ## 尚未验证的内核/容器边界
 
-- 目标板 `/dev/uinput`、模块、udev 和实际 ioctl/write ABI。
-- 每实例 event 节点分配、wx1 内可见性、设备 cgroup、SELinux 和 inputflinger 权限。
-- 手动节点是否触发 EventHub 热插拔，以及容器重启后的节点生命周期。
+- 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service` 切换到 `--backend uinput` 的集成。
 - IDC/key layout 的实际安装位置、context、加载和 Android 版本兼容性。
 - 显示旋转、缩放、真实面板坐标和单点触摸手势兼容性。
-- 独立剪贴板兼容层。
+- 独立剪贴板兼容层与受控 IME。
+- 多台实例并发 uinput 设备隔离与节点权限。
 
-因此当前结果只是“协议和事件状态机已由假设备测试验证的 PoC”，不是已完成 wx1 端到端验收，更不是可直接替换生产 inputd 的实现。
+因此当前结果是一个已完成 wx1 端到端触摸/按键验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需服务集成与回退验证）。
