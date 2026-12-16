@@ -270,6 +270,16 @@ class UinputWriteTests(unittest.TestCase):
         device._created = True
         return device
 
+    def test_set_bit_passes_immediate_integer(self):
+        device = ub.UinputDevice("bit-test", "touch", 1080, 2400)
+        device._fd = 42
+        calls = []
+        fake_fcntl = type("F", (), {"ioctl": staticmethod(lambda fd, req, arg: calls.append((fd, req, arg)))})
+        with mock.patch.object(ub, "fcntl", fake_fcntl):
+            device._set_bit("UI_SET_EVBIT(EV_KEY)", ub.UI_SET_EVBIT, ub.EV_KEY)
+        self.assertEqual(calls, [(42, ub.UI_SET_EVBIT, ub.EV_KEY)])
+        self.assertIsInstance(calls[0][2], int)
+
     def test_emit_packs_one_complete_native_input_event(self):
         device = self._open_fake_fd()
         with mock.patch.object(ub.os, "write", return_value=ub._EVENT_STRUCT.size) as write:

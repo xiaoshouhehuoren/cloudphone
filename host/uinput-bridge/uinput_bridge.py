@@ -368,7 +368,10 @@ class UinputDevice:
                 self.name, operation, exc.errno, exc.strerror)) from exc
 
     def _set_bit(self, operation: str, request: int, bit: int) -> None:
-        self._ioctl(operation, request, _INT_STRUCT.pack(bit))
+        # UI_SET_*BIT ioctls take the bit number as an immediate integer, not a
+        # pointer to an int; packing it makes the kernel read the buffer address
+        # as the bit index and fail with EINVAL (verified on 6.18.48-ophub-g98).
+        self._ioctl(operation, request, bit)
 
     def _setup_abs(self, code: int, maximum: int) -> None:
         self._set_bit("UI_SET_ABSBIT(%d)" % code, UI_SET_ABSBIT, code)

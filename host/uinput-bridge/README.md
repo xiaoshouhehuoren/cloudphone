@@ -77,9 +77,11 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 ```
 
-本次在 Windows 本机使用 Python 3.14.6 运行结果为 `Ran 27 tests ... OK`。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+本次在 Windows 本机使用 Python 3.14.6 运行结果为 `Ran 28 tests ... OK`。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
 
 这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
+
+2026-12-16 在 G98 真板宿主（`bdy-g98`，内核 `6.18.48-ophub-g98`，`/dev/uinput` 10,223，`CONFIG_INPUT_UINPUT=y`）上执行了一次 `--stdio` 创建/销毁验证：`printf 'T 540 1200\nK 4\n' | python3 uinput_bridge.py 1 --stdio --width 1080 --height 2400` 返回 `READY` 与两条 `ok: true`，退出码 0，无 g98 设备/进程残留（仅内核自动出现通用 `/dev/input/mice`）。期间修正了一处 ABI 细节：`UI_SET_EVBIT/UI_SET_KEYBIT/UI_SET_ABSBIT/UI_SET_PROPBIT` 必须把 bit 作为立即数整数传给 ioctl，不能传 `struct.pack("@i", bit)` 缓冲区，否则 6.18 内核返回 `EINVAL`。**容器内 event 节点可见性、EventHub 热插拔、IDC/kl 加载和剪贴板仍未验证。**
 
 ## wx1 隔离验证建议
 
