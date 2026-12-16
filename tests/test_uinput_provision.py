@@ -47,7 +47,13 @@ class FakeRunner:
             elif cmd == "test":
                 rc = 0 if args[2] in self.existing else 1
             elif cmd == "install":
-                self.existing.update(arg for arg in args if arg.startswith("/"))
+                for arg in args:
+                    if arg.startswith("/"):
+                        # install -d creates missing parents as well.
+                        path = Path(arg)
+                        while str(path) not in ("/", "."):
+                            self.existing.add(str(path))
+                            path = path.parent
             elif cmd == "sh":
                 path = args[-1]
                 self.existing.add(path)
@@ -146,6 +152,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(self.provisioner.state_path.exists())
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
+        self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
 
     def test_preexisting_helper_is_not_installed_or_uninstalled(self):
         self.runner.helper = True
@@ -174,6 +181,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(self.provisioner.state_path.exists())
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
+        self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
 
     def test_wait_timeout_rolls_back_before_any_node_is_wired(self):
         (self.sys_input / "event7" / "dev").write_text("13:999\n", encoding="utf-8")

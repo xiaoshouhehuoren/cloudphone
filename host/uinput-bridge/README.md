@@ -270,6 +270,7 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 
 - 前置：宿主 bridge 已以匹配的 `--device-suffix` 创建两台虚拟设备；工具从 `/sys/class/input` 按设备名精确发现它们，并核对容器 `sys.boot_completed=1`。
 - `up` 把容器 ID 与本次创建的资源写入 `state-dir/wxN.json`（默认 `/var/lib/g98/uinput-provision`）。首次运行若发现目标节点或配置已存在会拒绝覆盖；manifest 存在时才允许替换自己拥有的节点/配置。任何一步失败会回滚本次拥有的节点、配置、新装 helper 与 manifest。
+- `up` 会把本次新建的父目录 `/data/system/devices` 也记入 manifest；回滚/`down` 只 `rmdir` 这些由本工具新建的空目录，不删除既有目录或其他文件。
 - 只有传 `--helper-apk` 且 `com.g98.texthelper` 尚未安装时才会安装 helper；已有 helper 记为 preexisting，不升级、不卸载。`down` 只在 manifest 存在且容器 ID 匹配时删除 manifest 列出的资源，不删除原有 helper、不清应用数据、不删除整个 `/dev/input`。
 - 示例（以下 `/tmp` state-dir 仅用于隔离验证；生产默认 state-dir 需 root 权限）：
 
@@ -282,7 +283,7 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
   python3 uinput_provision.py down 1 --state-dir /tmp/g98-prov-state
   ```
 
-- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用 `--device-suffix ""`；更改 manifest 的 suffix 前先 `down`。当前 `tests/test_uinput_provision.py` 10 项仅用 fake docker runner 与临时 sysfs 验证离线逻辑，**尚未在 wx1/真实 docker 上执行，也未接入 systemd 的 `ExecStartPost`/`ExecStopPost`**；不要把本工具当作已验证的生产部署。
+- 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用 `--device-suffix ""`；更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 10 项用 fake docker runner 与临时 sysfs 验证离线逻辑。2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过，并在 wx1 无宿主虚拟设备的条件下验证了 `up --wait 0` 超时回滚：manifest、`/data/system/devices` 及其 `idc`/`keylayout` 子目录均无残留；未执行会创建节点/helper 的完整 `up`，也**未接入 systemd 的 `ExecStartPost`/`ExecStopPost`**。不要把本工具当作已完成的生产部署。
 
 ## 已实测（2026-12-16，wx1）
 

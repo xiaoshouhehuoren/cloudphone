@@ -30,6 +30,7 @@ DEFAULT_SYS_INPUT = "/sys/class/input"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 HELPER_PACKAGE = "com.g98.texthelper"
 HELPER_TEMP_APK = "/data/local/tmp/g98-uinput-texthelper.apk"
+DEVICES_DIR = "/data/system/devices"
 IDC_DIR = "/data/system/devices/idc"
 KEYLAYOUT_DIR = "/data/system/devices/keylayout"
 CONTAINER_RE = re.compile(r"^wx[1-9][0-9]?$")
@@ -310,7 +311,12 @@ class Provisioner:
                     raise ProvisionError(
                         "refusing to overwrite unmanaged container path: %s" % self.paths[key])
             installed = self._helper_installed()
-            created_dirs = [d for d in (IDC_DIR, KEYLAYOUT_DIR) if not self._exists(d)]
+            # ``install -d`` creates missing parents too, so record the whole
+            # chain that did not exist before this tool touched the container.
+            created_dirs = [
+                d for d in (DEVICES_DIR, IDC_DIR, KEYLAYOUT_DIR)
+                if not self._exists(d)
+            ]
             state = {
                 "version": 1,
                 "instance": self.instance,
