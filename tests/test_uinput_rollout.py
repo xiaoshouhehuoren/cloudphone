@@ -420,7 +420,7 @@ class SwitchPlanTests(unittest.TestCase):
             self.runner.on(
                 ("docker", "exec", "wx1", "test", "-e", target), returncode=1)
 
-    def plan(self, **overrides):
+    def plan(self, instance=1, **overrides):
         values = dict(
             snapshot_dir=str(self.snapshot), candidate_dir=str(self.candidate),
             runner=self.runner, state_dir=str(self.state_dir),
@@ -428,14 +428,14 @@ class SwitchPlanTests(unittest.TestCase):
             touch_backend_path=self.sources["touch_backend"],
             dashboard_unit="g98-dashboard.service",
             systemd_dir=str(self.systemd), unit_template=sd.DEFAULT_UNIT_TEMPLATE,
-            container="wx1", dev_uinput=str(self.dev_uinput),
+            container="wx%d" % instance, dev_uinput=str(self.dev_uinput),
             sys_input=str(self.sys_input),
             wx_touchd_path=self.sources["wx_touchd"],
             dashboard_unit_path=self.sources["dashboard_unit"],
             wx_touchd_template_path=self.sources["wx_touchd_template"],
         )
         values.update(overrides)
-        return rollout.switch_plan(1, **values)
+        return rollout.switch_plan(instance, **values)
 
     def codes(self, entries):
         return {entry["code"] for entry in entries}
@@ -507,6 +507,99 @@ class SwitchPlanTests(unittest.TestCase):
         result = self.plan()
         self.assertFalse(result["ready"])
         self.assertIn("dashboard_dropin_exists", self.codes(result["blockers"]))
+
+    def test_plan_merges_existing_managed_dashboard_map_for_next_instance(self):
+        dropin_dir = self.systemd / "g98-dashboard.service.d"
+        dropin_dir.mkdir()
+        existing = dropin_dir / "uinput-wx1.conf"
+        existing.write_text("\n".join([
+            rollout._DASHBOARD_DROPIN_MARKER,
+            "[Service]",
+            rollout._DASHBOARD_GLOBAL_LINE,
+            rollout._DASHBOARD_MAP_PREFIX + "wx1=uinput",
+            rollout._DASHBOARD_HELPER_LINE,
+            "",
+        ]), encoding="utf-8")
+        self.runner.rules = [
+            rule for rule in self.runner.rules
+            if rule[0] != ("systemctl", "show", "g98-dashboard.service")
+        ]
+        self.runner.on(
+            ("systemctl", "show", "g98-dashboard.service"),
+            stdout=(
+                "LoadState=loaded\nActiveState=active\n"
+                "Environment=G98_TOUCH_BACKEND=inputd "
+                "G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput "
+                "G98_TOUCH_CLIPBOARD_HELPER=1\n"))
+        unit2 = sd._unit_name(2)
+        self.runner.on(
+            ("systemctl", "show", unit2),
+            stdout="\n".join([
+                "LoadState=loaded", "ActiveState=inactive",
+                "FragmentPath=/etc/systemd/system/g98-wx-touchd@.service",
+                "DropInPaths=", "ExecStart={ path=/usr/bin/python3 ; }",
+            ]) + "\n")
+        self.runner.on(
+            ("docker", "inspect", "-f", "{{.State.Running}}", "wx2"),
+            stdout="true\n")
+        self.runner.on(
+            ("docker", "exec", "wx2", "getprop", "sys.boot_completed"),
+            stdout="1\n")
+        self.runner.on(
+            ("docker", "exec", "wx2", "pm", "path", rollout.DEFAULT_HELPER_PACKAGE),
+            returncode=1)
+        for target in up.container_paths(2, "").values():
+            self.runner.on(
+                ("docker", "exec", "wx2", "test", "-e", target), returncode=1)
+
+        shared = self.base / "shared"
+        shared.mkdir()
+        for name in ("uinput_bridge.py", "uinput_provision.py",
+                     "uinput_systemd.py", "uinput_rollout.py",
+                     "g98-texthelper.apk"):
+            (shared / name).write_bytes(self.candidate_files[name])
+
+        result = self.plan(2, install_dir=str(shared))
+        self.assertTrue(result["ready"], result["blockers"])
+        self.assertEqual(result["dashboard_instances"], ["wx1", "wx2"])
+        self.assertEqual(
+            result["reused_support"],
+            ["uinput_bridge", "uinput_provision", "uinput_systemd",
+             "uinput_rollout", "helper_apk"])
+        support_commands = result["steps"][0]["commands"]
+        self.assertFalse(any(
+            str(shared) in argument
+            for command in support_commands for argument in command))
+        self.assertTrue(any(
+            command[-1] == self.sources["touch_backend"]
+            for command in support_commands))
+        dashboard = result["steps"][2]["files"][0]
+        self.assertEqual(
+            Path(dashboard["path"]).name, "uinput-wx2.conf")
+        self.assertIn(
+            "Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput",
+            dashboard["content"])
+        self.assertIn(
+            "uinput-wx2.conf",
+            [Path(path).name for path in result["rollback_steps"][4]["remove_files"]])
+        removed_support = result["rollback_steps"][5]["remove_files"]
+        self.assertFalse(any(str(shared) in path for path in removed_support))
+        self.assertIn("wx1=uinput", existing.read_text(encoding="utf-8"))
+
+    def test_plan_blocks_when_dashboard_env_is_not_managed(self):
+        self.runner.rules = [
+            rule for rule in self.runner.rules
+            if rule[0] != ("systemctl", "show", "g98-dashboard.service")
+        ]
+        self.runner.on(
+            ("systemctl", "show", "g98-dashboard.service"),
+            stdout=(
+                "LoadState=loaded\nActiveState=active\n"
+                "Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput\n"))
+        result = self.plan()
+        self.assertFalse(result["ready"])
+        self.assertIn(
+            "dashboard_env_already_configured", self.codes(result["blockers"]))
 
     def test_plan_blocks_on_existing_unbacked_support_path(self):
         production = self.base / "redroid"

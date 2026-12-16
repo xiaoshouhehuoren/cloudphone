@@ -1,0 +1,331 @@
+{
+  "container_details": {
+    "wx1": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~GurF1SJwGoiN2faajwPPyQ==/com.g98.texthelper-dFFXbSK5GTjbZ7dWJtgJkg==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 04:24 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "7: g98-wx1-touch",
+        "8: g98-wx1-keyboard",
+        "Device 4: g98-wx1-touch",
+        "Device 5: g98-wx1-keyboard",
+        "Path: /dev/input/event-g98-wx1-keyboard",
+        "Path: /dev/input/event-g98-wx1-touch"
+      ],
+      "inputd_processes": [],
+      "journal_tail": [
+        "2026-12-17T04:21:32+08:00 bdy-g98 systemd[1]: g98-wx-touchd@1.service: Failed with result 'exit-code'.",
+        "2026-12-17T04:21:32+08:00 bdy-g98 systemd[1]: Failed to start g98-wx-touchd@1.service - G98 wx1 touch bridge.",
+        "2026-12-17T04:21:32+08:00 bdy-g98 systemd[1]: g98-wx-touchd@1.service: Consumed 2.008s CPU time, 42.6M memory peak.",
+        "2026-12-17T04:21:32+08:00 bdy-g98 systemd[1]: Stopped g98-wx-touchd@1.service - G98 wx1 touch bridge.",
+        "2026-12-17T04:21:32+08:00 bdy-g98 systemd[1]: g98-wx-touchd@1.service: Consumed 2.008s CPU time, 42.6M memory peak.",
+        "2026-12-17T04:24:26+08:00 bdy-g98 systemd[1]: Starting g98-wx-touchd@1.service - G98 wx1 touch bridge...",
+        "2026-12-17T04:24:26+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] screen 1080x2400",
+        "2026-12-17T04:24:26+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: READY",
+        "2026-12-17T04:24:26+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] uinput ready pid=360378",
+        "2026-12-17T04:24:26+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] waiting for provisioning marker /run/g98/wx-touch-1.ready",
+        "2026-12-17T04:24:30+08:00 bdy-g98 python3[360040]: provisioned wx1: nodes=2 configs=2 helper=managed",
+        "2026-12-17T04:24:30+08:00 bdy-g98 python3[360040]: ready file: /run/g98/wx-touch-1.ready",
+        "2026-12-17T04:24:30+08:00 bdy-g98 systemd[1]: Started g98-wx-touchd@1.service - G98 wx1 touch bridge.",
+        "2026-12-17T04:24:30+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] provisioning ready",
+        "2026-12-17T04:24:30+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] unix /run/g98/wx-touch-1.sock",
+        "2026-12-17T04:24:30+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] tcp 127.0.0.1:18101",
+        "2026-12-17T04:25:11+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"T 540 860\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:25:11+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"K 4\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:25:14+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"P Rzk4IHd4MSB1aW5wdXQg4pyF\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:25:17+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"K 3\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:24+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"T 540 860\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:32+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"T 540 760\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:32+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"K 4\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:36+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"P Rzk4IHd4MSB1aW5wdXQg4pyF\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:38+08:00 bdy-g98 python3[360038]: [wx-touchd wx1] inputd: {\"ok\": true, \"line\": \"K 3\", \"w\": 1080, \"h\": 2400}"
+      ],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 04:24 Vendor_6770_Product_756b.kl"
+      ],
+      "resumed_activity": "topResumedActivity=ActivityRecord{8d4f8f6 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t13}",
+      "sdk": "33",
+      "system_server": [
+        "system       26201 25788 18186192 325288 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": {
+        "exists": true,
+        "path": "/data/user/0/com.g98.texthelper/files/uinput_auth.token",
+        "stat": "600 10080 10080 65"
+      }
+    },
+    "wx2": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~brL-JWUPMg3lQIXPAWhayA==/com.g98.texthelper-NgElcAAgxRadbtS-dFfAwA==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 04:51 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "4: g98-wx2-touch",
+        "5: g98-wx2-keyboard",
+        "Device 4: g98-wx2-touch",
+        "Device 5: g98-wx2-keyboard",
+        "Path: /dev/input/event-g98-wx2-keyboard",
+        "Path: /dev/input/event-g98-wx2-touch"
+      ],
+      "inputd_processes": [],
+      "journal_tail": [
+        "2026-12-17T04:51:40+08:00 bdy-g98 systemd[1]: Starting g98-wx-touchd@2.service - G98 wx2 touch bridge...",
+        "2026-12-17T04:51:40+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] screen 1080x2400",
+        "2026-12-17T04:51:41+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] inputd: READY",
+        "2026-12-17T04:51:41+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] uinput ready pid=1149486",
+        "2026-12-17T04:51:41+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] waiting for provisioning marker /run/g98/wx-touch-2.ready",
+        "2026-12-17T04:51:45+08:00 bdy-g98 python3[1149154]: provisioned wx2: nodes=2 configs=2 helper=managed",
+        "2026-12-17T04:51:45+08:00 bdy-g98 python3[1149154]: ready file: /run/g98/wx-touch-2.ready",
+        "2026-12-17T04:51:45+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] provisioning ready",
+        "2026-12-17T04:51:45+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] unix /run/g98/wx-touch-2.sock",
+        "2026-12-17T04:51:45+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] tcp 127.0.0.1:18102",
+        "2026-12-17T04:51:45+08:00 bdy-g98 systemd[1]: Started g98-wx-touchd@2.service - G98 wx2 touch bridge.",
+        "2026-12-17T04:52:43+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] inputd: {\"ok\": true, \"line\": \"T 540 860\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:43+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] inputd: {\"ok\": true, \"line\": \"K 4\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:47+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] inputd: {\"ok\": true, \"line\": \"P Rzk4IHd4MiB1aW5wdXQg4pyF\", \"w\": 1080, \"h\": 2400}",
+        "2026-12-17T04:52:49+08:00 bdy-g98 python3[1149153]: [wx-touchd wx2] inputd: {\"ok\": true, \"line\": \"K 3\", \"w\": 1080, \"h\": 2400}"
+      ],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 04:51 Vendor_6770_Product_756b.kl"
+      ],
+      "resumed_activity": "topResumedActivity=ActivityRecord{793b2ce u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}",
+      "sdk": "33",
+      "system_server": [
+        "system         839   557 18190444 263204 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": {
+        "exists": true,
+        "path": "/data/user/0/com.g98.texthelper/files/uinput_auth.token",
+        "stat": "600 10080 10080 65"
+      }
+    }
+  },
+  "containers": [
+    "wx1 Up 13 hours",
+    "wx5 Up 14 hours",
+    "wx4 Up 14 hours",
+    "wx3 Up 14 hours",
+    "wx2 Up 14 hours"
+  ],
+  "dashboard_environment": [
+    "Environment=G98_OTA_PUBLIC=http://127.0.0.1:13080 G98_RTC_FPS=30 G98_RTC_FPS_SHARED=20 G98_RTC_MAX_SESSIONS=5 G98_TOUCH_BACKEND=inputd G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput G98_TOUCH_CLIPBOARD_HELPER=1"
+  ],
+  "host_files": [
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/root/console3.py",
+      "sha256": "46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27",
+      "size": 440209,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/root/touch_backend.py",
+      "sha256": "cc8e8a1c2da366a77895b8f93c471eaee4f3ceac5074cf19ccf3ffe36def85aa",
+      "size": 6289,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o755",
+      "path": "/srv/redroid/wx-touchd.py",
+      "sha256": "a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e",
+      "size": 21476,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_bridge.py",
+      "sha256": "bb8024e8357983434e4f121d7f3bdee3e539f6f29000f9be00f561ee26fcd6e0",
+      "size": 38152,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_provision.py",
+      "sha256": "7bd65da557b2dede699161c8207690865a8857ca04dbde34458c8568f726fa82",
+      "size": 29377,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_systemd.py",
+      "sha256": "998f081a8f3760b38d054e3c759cdfff0df63913076a4fc4d05e4557ae69ff13",
+      "size": 17241,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_rollout.py",
+      "sha256": "dc30b09e9cf73bcde1756b4112687ab08d1520b7da7b47039db38d62a89b4ebc",
+      "size": 43037,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/g98-texthelper.apk",
+      "sha256": "f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741",
+      "size": 12695,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf",
+      "sha256": "c12f5fad13c8d1a5209b6e6edc13b4385cb2304582aac848e0df9f7e3fdd0501",
+      "size": 219,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx2.conf",
+      "sha256": "be1b7d0e68ca2c1968648b97ec331caf27bf6b8f7d85bfed975ca8112462efa2",
+      "size": 230,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf",
+      "sha256": "2c51a42b5f4a2b9e78c25d6b87c63cb65da4312d309e9c27d088cdab71940d09",
+      "size": 1021,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@2.service.d/10-g98-uinput.conf",
+      "sha256": "d6a06df7bc907defb1e2db21df8045ab6567c9cbece6bd3538678e35790ca323",
+      "size": 1021,
+      "uid": 0
+    }
+  ],
+  "manifests": {
+    "wx1": {
+      "container": "wx1",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    },
+    "wx2": {
+      "container": "wx2",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    }
+  },
+  "sampled_at": "2026-12-17T04:54:39+0800",
+  "snapshots": {
+    "wx1": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx1-2026-12-17/manifest.json",
+      "sha256": "bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0",
+      "size": 2197,
+      "uid": 0
+    },
+    "wx2": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx2-2026-12-17/manifest.json",
+      "sha256": "d04ab446aa52ea6d3b1d52d4a8fe31aad0e065f3eb1a76a29154ebc44d98efee",
+      "size": 2164,
+      "uid": 0
+    }
+  },
+  "token_metadata": {
+    "wx1": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx1.token",
+      "size": 65,
+      "uid": 0
+    },
+    "wx2": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx2.token",
+      "size": 65,
+      "uid": 0
+    }
+  },
+  "tokens_distinct": true,
+  "units": {
+    "g98-dashboard.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=1152010\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 04:51:45 CST\nPartOf=\nAfter=docker.service basic.target sysinit.target g98-camd.service systemd-journald.socket system.slice\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-dashboard.service.d/ota-public.conf /etc/systemd/system/g98-dashboard.service.d/override.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx2.conf\nActiveEnterTimestamp=Thu 2026-12-17 04:51:45 CST"
+    },
+    "g98-wx-touchd@1.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=360038\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 04:24:26 CST\nPartOf=g98-wx@1.service\nAfter=g98-wx@1.service systemd-journald.socket sysinit.target basic.target docker.service \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\"\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 04:24:30 CST"
+    },
+    "g98-wx-touchd@2.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=1149153\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 04:51:40 CST\nPartOf=g98-wx@2.service\nAfter=sysinit.target \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" basic.target g98-wx@2.service systemd-journald.socket docker.service\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@2.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 04:51:45 CST"
+    },
+    "g98-wx@1.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:30:57 CST\nPartOf=\nAfter=docker.service sysinit.target basic.target \"system-g98\\\\x2dwx.slice\" systemd-journald.socket\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:32:04 CST"
+    },
+    "g98-wx@2.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:02:44 CST\nPartOf=\nAfter=docker.service sysinit.target basic.target systemd-journald.socket \"system-g98\\\\x2dwx.slice\"\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:04:05 CST"
+    }
+  }
+}

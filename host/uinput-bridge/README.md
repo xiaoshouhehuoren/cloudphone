@@ -1,6 +1,6 @@
 # uinput-bridge PoC
 
-原为**不接入生产**的 Linux Python 3 标准库 PoC；自 2026-12-17 04:24 +08:00 起，wx1 生产已单实例灰度启用（wx2–wx5 仍 inputd，见下文“生产灰度切换”）。每个 wx 实例创建一台虚拟单点触摸屏和一台虚拟键盘，用 `input_event` 替代 `app_process` / `InputManager.injectInputEvent` 反射通路。
+原为**不接入生产**的 Linux Python 3 标准库 PoC；自 2026-12-17 04:24 +08:00 起 wx1 生产已灰度启用，04:51 +08:00 起 wx2 也通过增量计划启用（wx3–wx5 仍 inputd，见下文“生产灰度切换”）。每个 wx 实例创建一台虚拟单点触摸屏和一台虚拟键盘，用 `input_event` 替代 `app_process` / `InputManager.injectInputEvent` 反射通路。
 
 真实后端只允许打开 `/dev/uinput`，不会打开、读取或写入已有的 `/dev/input/event*`，更不会操作宿主真实输入设备。读取 sysfs 来识别刚创建的虚拟设备不属于设备写入。
 
@@ -8,11 +8,11 @@
 
 - `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
 - `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
-- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 完成隔离验证和单实例生产切换；生产 unit 已通过 `g98-wx-touchd@1` 的托管 drop-in 启用，wx2–wx5 未切换）。
-- `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期，并写入容器单元的 `After`/`PartOf` 排序；已在隔离环境验证，并已安装到 wx1 生产 `g98-wx-touchd@1` 的 drop-in）。
-- `uinput_rollout.py`：生产接入前的**只读**工具：预检（检查暂存文件、console3 适配、systemd/drop-in 状态、容器与 `/dev/uinput` 前置条件）、只读快照/备份（把审核过的生产基线文件复制到新目录并写 SHA-256 清单）以及只输出 JSON 的切换/回滚计划 `plan`；不执行计划、不安装、不重启、不修改任何配置。wx1 生产切换使用另行审核的本地执行脚本应用其 plan，见“生产灰度切换”。
-- `console3-uinput-only.patch` 与 `console3-uinput-only.manifest.json`：针对 wx1 生产 `/root/console3.py` 快照生成的 uinput-only 补丁（8 个 hunk，明确排除仓库中另外 3 个 HWSIM/wifi hunk）；记录基线、补丁与打补丁后候选文件的 SHA-256，已于 2026-12-17 04:24 应用到 wx1 生产。
-- `wx-touchd-uinput-only.patch` 与 `wx-touchd-uinput-only.manifest.json`：针对 wx1 生产 `/srv/redroid/wx-touchd.py` 快照生成的 uinput-only 补丁（12 个 hunk）；保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`，不引入仓库中优先 `mtk-console` 的无关默认路径变更；记录基线、补丁与候选哈希，已于 2026-12-17 04:24 应用到 wx1 生产。
+- `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在 wx1 完成隔离验证和单实例生产切换；生产 unit 已通过 `g98-wx-touchd@1`、`g98-wx-touchd@2` 的托管 drop-in 启用，wx3–wx5 未切换）。
+- `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期，并写入容器单元的 `After`/`PartOf` 排序；已在隔离环境验证，并已安装到 wx1/wx2 生产 `g98-wx-touchd@1`/`g98-wx-touchd@2` 的 drop-in）。
+- `uinput_rollout.py`：生产接入前的**只读**工具：预检（检查暂存文件、console3 适配、systemd/drop-in 状态、容器与 `/dev/uinput` 前置条件）、只读快照/备份（把审核过的生产基线文件复制到新目录并写 SHA-256 清单）以及只输出 JSON 的切换/回滚计划 `plan`；后续实例的增量计划会合并已有托管 dashboard 实例映射、复用哈希一致的共享支持文件，并只回滚本次新增的 per-instance 资源。它不执行计划、不安装、不重启、不修改任何配置。wx1/wx2 生产切换使用另行审核的本地执行脚本应用其 plan，见“生产灰度切换”。
+- `console3-uinput-only.patch` 与 `console3-uinput-only.manifest.json`：针对 wx1 生产 `/root/console3.py` 快照生成的 uinput-only 补丁（8 个 hunk，明确排除仓库中另外 3 个 HWSIM/wifi hunk）；记录基线、补丁与打补丁后候选文件的 SHA-256，已于 2026-12-17 04:24 应用到 wx1 生产，04:51 的 wx2 增量切换沿用同一候选文件。
+- `wx-touchd-uinput-only.patch` 与 `wx-touchd-uinput-only.manifest.json`：针对 wx1 生产 `/srv/redroid/wx-touchd.py` 快照生成的 uinput-only 补丁（12 个 hunk）；保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`，不引入仓库中优先 `mtk-console` 的无关默认路径变更；记录基线、补丁与候选哈希，已于 2026-12-17 04:24 应用到 wx1 生产，04:51 的 wx2 增量切换沿用同一候选文件。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
 - `cloudphone/tests/test_uinput_rollout.py`：使用 fake systemctl/docker runner 与临时目录验证只读预检、快照备份及切换/回滚计划的便携测试。
@@ -20,7 +20,7 @@
 - `cloudphone/tests/test_uinput_wx_touchd_patch.py`：校验 wx-touchd 补丁/manifest/仓库参考哈希，并确认默认 inputd 启动命令未被改写。
 - `__init__.py`：空包标记。
 
-桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。默认后端和生产服务仍是 `inputd`，默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
+桥 PoC 本身不修改 `InputDaemon.java`、镜像、服务或线上板。`cloudphone/build/wx-touchd.py` 增加了默认关闭的 `--backend uinput` 前台隔离集成；`cloudphone/host/console3.board.py` 另有默认关闭的 uinput 适配（见下文）。未显式配置的实例和全局默认后端仍是 `inputd`；wx1/wx2 已通过 dashboard drop-in 按实例设为 uinput。PoC 默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同（生产由 drop-in 显式指定控制 socket）。
 
 当前 PoC 只实现单点触摸，不是完整的多点触控协议。K 的支持范围是程序中的显式 Android→Linux 映射表；未映射键返回 `UNSUPPORTED_KEY`，绝不把 Android keycode 错当成 Linux keycode 直接发出。
 
@@ -97,7 +97,7 @@ cd cloudphone
 python3 -m unittest tests.test_uinput_provision -v
 ```
 
-生产接入只读预检、快照与切换计划 `uinput_rollout.py` 另有 18 项离线测试通过：
+生产接入只读预检、快照与切换计划 `uinput_rollout.py` 另有 20 项离线测试通过（含后续实例合并托管 dashboard 映射、复用共享支持文件与拒绝未托管配置的用例）：
 
 ```sh
 cd cloudphone
@@ -283,14 +283,14 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 - 2026-12-16 wx-touchd 集成路径端到端证据（helper v1，尚无令牌）：前台启动 `python3 -B wx-touchd.py 1 --backend uinput --uinput-script .../uinput_bridge.py --clipboard-helper --socket /run/g98/wx-touch-1-poc.sock`；用 `wx-touch.py --socket ... 1 raw "T 540 635"` 打开设置搜索，再用 `wx-touch.py ... 1 paste "G98 服务集成 ✅ 第一段"`、`paste "｜第二段 🚀"`，两次均 rc=0、JSON `ok:true`，截图确认输入框先显示第一段，再滚动显示第一段后追加第二段，剪贴板浮层也同步更新。卸载 helper 后 `wx-touch.py ... 1 paste "不应粘贴"` 返回 rc=1 和 JSON `{"ok":false,"code":"CLIPBOARD_FAILED",...}`，截图文本未追加。`wx-touchd.py` 将 uinput 子进程的实际回执传回控制客户端（失败、超时或子进程退出均不再是异步写入成功）；`wx-touch.py` 的 `paste`/`clip` 走 JSON 协议，raw `P/C` 仍可用。`tests/test_wx_touchd_uinput.py` 12 项离线测试通过。
 - 该 PoC 不验证软键盘候选/组合输入。默认 `inputd` 通路未被改变，也没有切换 `g98-wx-touchd@N.service` 或任何生产运行配置；当前只是 `wx-touchd.py --backend uinput --clipboard-helper` 的可回滚前台隔离验证，正式服务切换、生产级鉴权组件与跨版本兼容仍未完成（helper v2 每实例令牌校验已在隔离 wx6 验证，见下）。
 
-### console3 默认关闭的 uinput 适配（隔离 wx6 联动验证；2026-12-17 04:24 已部署 wx1 生产，支持按实例覆盖）
+### console3 按实例 uinput 适配（隔离 wx6 验证；2026-12-17 04:24/04:51 已部署 wx1/wx2 生产）
 
 - `host/console3.board.py` 新增 opt-in 分支：默认 `G98_TOUCH_BACKEND=inputd` 完全走原逻辑；只有显式设为 `uinput` 时，`input_ready`/`touch_send` 才通过 `host/touch_backend.py` 的 `UinputTouchClient` 访问 `/run/g98/wx-touch-<N>.sock`。该分支不会拉起或结束容器内 `inputd`，`input_prewarm`/`drop_daemon` 对 uinput 模式为 no-op，服务生命周期仍由独立 systemd 单元负责。
 - `G98_TOUCH_BACKEND_BY_INSTANCE` 可写 `wx1=uinput,wx2=inputd`（逗号分隔，`wxN=inputd|uinput`）。每实例覆盖优先于全局值；未列出的实例仍用 `G98_TOUCH_BACKEND`，默认 `inputd`。因此可以只把单个 wxN 切到 uinput，也可在全局 uinput 时把某个 wxN 单独切回 inputd。解析在 `touch_backend.parse_instance_backend_map()`，非法实例/后端/重复项会让 console3 启动失败；该环境变量只在 console3 启动时读取，修改后需重启 console3。
 - 同时设置 `G98_TOUCH_CLIPBOARD_HELPER=1`（必须与 wx-touchd 的 `--clipboard-helper` 一致）时，`type_text` 的 ASCII 与 Unicode 文本都通过 helper 的 `paste` 通路；helper 失败会返回错误，不回退到 `input text`。未开启 helper 标志时，ASCII 仍走原有 `input text`，不能视为完整受控文本通路。
-- 仍需把 `touch_backend.py` 放到 `/root/`，并由下面的 `uinput_systemd.py` 为单个实例安装 drop-in 后显式重启对应 touchd 单元；生产级鉴权文本组件与生产 console3 重启切换尚未完成（helper v2 每实例令牌校验已在隔离 wx6 验证，见下）。`tests/test_touch_backend.py` 10 项离线测试通过，尚未把这份 console3 适配部署到生产。2026-12-17 03:13–03:20 已在隔离 wx6 用生产快照打 uinput-only 补丁的候选 `console3.py` 与候选 `wx-touchd.py` 联动实跑（`G98_TOUCH_BACKEND=inputd`、`G98_TOUCH_BACKEND_BY_INSTANCE=wx6=uinput`、`G98_TOUCH_CLIPBOARD_HELPER=1`）：`touch_send` 的 T/K 经 uinput 完成 Settings 子页进入/返回，`type_text` 经 helper 把 `G98 console3 uinput ✅` 粘贴到 `SearchAutoComplete`，`mInputShown=true`，容器内无 `inputd` 进程；清理后生产未变。容器重启生命周期也已在隔离 wx6 验证（见下节）；以上为 04:24 前隔离状态，wx1 生产切换/回滚已于 04:24 完成（见“生产灰度切换”），wx2–wx5 仍不要只设置环境变量就重启生产 console3。
+- 仍需把 `touch_backend.py` 放到 `/root/`，并由下面的 `uinput_systemd.py` 为单个实例安装 drop-in 后显式重启对应 touchd 单元；生产级鉴权文本组件仍未完成（helper v2 每实例令牌校验已在隔离 wx6 与 wx1/wx2 生产验证）。`tests/test_touch_backend.py` 10 项离线测试通过；该适配已于 04:24 部署到 wx1、04:51 部署到 wx2 生产。2026-12-17 03:13–03:20 已在隔离 wx6 用生产快照打 uinput-only 补丁的候选 `console3.py` 与候选 `wx-touchd.py` 联动实跑（`G98_TOUCH_BACKEND=inputd`、`G98_TOUCH_BACKEND_BY_INSTANCE=wx6=uinput`、`G98_TOUCH_CLIPBOARD_HELPER=1`）：`touch_send` 的 T/K 经 uinput 完成 Settings 子页进入/返回，`type_text` 经 helper 把 `G98 console3 uinput ✅` 粘贴到 `SearchAutoComplete`，`mInputShown=true`，容器内无 `inputd` 进程；清理后生产未变。容器重启生命周期也已在隔离 wx6 验证（见下节）；以上为 04:24 前隔离状态；wx1 生产切换/回滚已于 04:24 完成，wx2 增量切换已于 04:51 完成（见“生产灰度切换”）；wx3–wx5 仍不要只设置环境变量就重启生产 console3。
 
-### 容器侧资源配置工具（已做真机隔离验证，尚未接入生产）
+### 容器侧资源配置工具（已做真机隔离验证，已用于 wx1/wx2 生产）
 
 `host/uinput-bridge/uinput_provision.py` 管理单个 wxN 容器中由本次 uinput 方案创建的节点、IDC/keylayout 与可选 helper。它只接线已经存在的宿主虚拟设备，**不启动、停止或重启 bridge、inputd、console3 或任何 systemd 单元**。
 
@@ -311,9 +311,9 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 
 - 生产设备名需 bridge/`wx-touchd.py` 与 provision 同时使用空后缀；手工传参用等号形式 `--device-suffix=`（以及 `wx-touchd.py --uinput-device-suffix=`）。更改 manifest 的 suffix 前先 `down`。`tests/test_uinput_provision.py` 19 项用 fake docker runner 与临时 sysfs 验证离线逻辑（含 helper v2 令牌）。
 - 2026-12-16 在宿主真实 docker 上对 wx1–wx5 执行只读 `status` 均通过；在 wx1 无宿主虚拟设备时验证 `up --wait 0` 超时回滚无残留。随后启动真实宿主 bridge 与 wx-touchd（`--backend uinput --clipboard-helper`），执行完整 `up`：自动 `mknod` 两台设备、写入两份生成配置、安装 helper 并写 manifest，`status` 全部为真；`dumpsys input` 确认 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc` 已注册且分别加载 `/data/system/devices/idc/Vendor_6770_Product_7574.idc` 与 `/data/system/devices/keylayout/Vendor_6770_Product_756b.kl`。`down` 后 manifest、helper、节点、两份配置与新建的 `/data/system/devices` 均无残留，默认 IME 仍为 LatinIME；停止 bridge/touchd 后宿主无 `g98-*` 设备、无相关进程，wx1 容器仍运行。
-- 本轮验证发现并修复了 `-poc` 这类以 `-` 开头的后缀传给 argparse 时的解析错误：`wx-touchd.py` 改为向 bridge 传 `--device-suffix=<value>`，手工命令也使用等号形式。实际 wx-touchd 冒烟确认默认后缀可启动并创建 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc`，SIGTERM 后设备清理干净。上述验证仍只在 wx1 临时目录/临时 helper/临时 socket 上进行，**生产配置未改**；独立模板的 systemd 生命周期验证见下节，不要把本工具当作已完成的生产部署。
+- 本轮验证发现并修复了 `-poc` 这类以 `-` 开头的后缀传给 argparse 时的解析错误：`wx-touchd.py` 改为向 bridge 传 `--device-suffix=<value>`，手工命令也使用等号形式。实际 wx-touchd 冒烟确认默认后缀可启动并创建 `g98-wx1-touch-poc`/`g98-wx1-keyboard-poc`，SIGTERM 后设备清理干净。以上是 2026-12-16 隔离验证当时的状态，**当时生产配置未改**；独立模板的 systemd 生命周期验证见下节。2026-12-17 04:24/04:51 后该工具已用于 wx1/wx2 生产，wx3–wx5 仍未接入。
 
-### 每实例 systemd drop-in 管理器（wx1 独立模板与隔离容器重启已验证，生产未安装）
+### 每实例 systemd drop-in 管理器（独立模板/容器重启已验证，已安装 wx1/wx2 生产）
 
 `host/uinput-bridge/uinput_systemd.py` 只管理单个实例的托管 drop-in 文件和所有权标记，不修改模板 unit，不重启服务，也不自动切换任何 wx 实例。
 
@@ -339,15 +339,15 @@ python3 uinput_systemd.py install 1 \
 - 渲染结果默认针对 `g98-wx-touchd@1.service`：用 `ExecStart=` 清空原启动行后改为显式 `--uinput-script <install-dir>/uinput_bridge.py --backend uinput --clipboard-helper --uinput-device-suffix=`，并加入 `ExecStartPost=... uinput_provision.py up %i --device-suffix= ... --wait 30` 与 `ExecStopPost=... uinput_provision.py down %i ...`；`TimeoutStartSec=180`、`TimeoutStopSec=120`。默认使用生产设备名（空后缀）；隔离验证需显式 `--device-suffix=-poc`（以 `=` 传递）。`--unit-template` 必须是合法的 `name@%i.service` 模板，`--socket` 可覆盖，`--tcp-port` 缺省为 `18100 + N`（避免实例号 ≥10 时拼出非法端口）。显式 `--uinput-script` 很重要：当 `--install-dir` 不是 `/srv/redroid` 时，否则 `wx-touchd.py` 仍会寻找默认路径而启动失败。drop-in 还会写入 `[Unit]` 的 `After=<容器单元>` 与 `PartOf=<容器单元>`，默认容器模板为 `g98-wx@%i.service`，隔离测试用 `--container-unit-template` 覆盖。必须保证容器先启动、touchd 先停止，否则容器重启时旧的 `/data/system/devices` 配置和 helper 会变成无 manifest 的残留，导致下一次 `up` 拒绝覆盖。
 - 就绪握手：drop-in 为 `wx-touchd` 与 provision 的 `up`/`down` 传入同一个 `--ready-file`（默认 `/run/g98/wx-touch-N.ready`；指定 `--socket` 时默认 `<socket>.ready`）。`provision up` 只在节点、配置与 helper 全部完成后写带实例所有权的 marker；`wx-touchd` 在 marker 有效前不会绑定控制 socket，超时或 bridge 退出会停止服务；`down` 只删除自己拥有的 marker。未传 `--ready-file` 时保持原有前台行为。离线测试通过；2026-12-17 已在 wx1 独立 systemd 模板上验证真实就绪握手，见下节。
 - `install` 会先确认 install-dir 下 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py` 与 helper APK 都已存在。drop-in 写入 `<unit>.d/10-g98-uinput.conf`，同目录 `.g98-managed` 记录内容 SHA-256；拒绝覆盖未托管文件或已被手工修改的托管文件，只有 `--replace` 且标记校验通过才更新。`uninstall` 只删除标记匹配的本工具文件，目录中其它 drop-in 保留。
-- 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。若旧版 drop-in 已存在，使用 `install --replace` 重新渲染以加入 `[Unit]` 排序；不要只改模板的 `After` 而漏掉 drop-in 的 `PartOf`。不要只安装 drop-in 就认为已经切换。`tests/test_uinput_systemd.py` 12 项离线测试通过（含 `--clipboard-token-file` 透传）；wx1 独立模板的启动、文本输入和停止回滚证据见下节。
+- 本工具**不重启服务**。真正启用前需人工确认渲染内容并执行 `systemctl daemon-reload`（`install` 默认已执行）和 `systemctl restart g98-wx-touchd@1.service`。回滚时先在 drop-in 仍在位时 `systemctl stop g98-wx-touchd@1.service`，让 `ExecStopPost` 执行 `uinput_provision.py down` 并清理节点/配置/helper；确认清理完成后再 `uinput_systemd.py uninstall 1`（默认会 reload），最后启动 touchd，让它回到模板的 inputd 路径。不要先卸载 drop-in 再重启，否则 systemd 已看不到 `ExecStopPost`，容器里可能遗留本次 uinput 资源。若旧版 drop-in 已存在，使用 `install --replace` 重新渲染以加入 `[Unit]` 排序；不要只改模板的 `After` 而漏掉 drop-in 的 `PartOf`。不要只安装 drop-in 就认为已经切换。`tests/test_uinput_systemd.py` 12 项离线测试通过（含 `--clipboard-token-file` 透传）；wx1 独立模板以及 wx1/wx2 生产的启动、文本输入和停止回滚证据见下节。
 
-### 生产接入只读预检（2026-12-17 已对 wx1 实跑，仍存在阻塞项）
+### 生产接入只读预检（切换前只读记录；wx1/wx2 已分别于 04:24/04:51 切换）
 
 `host/uinput-bridge/uinput_rollout.py preflight 1` 只读取主机与容器状态并输出 JSON，**不安装、不重启、不写 drop-in、不修改容器**。退出码 0 表示没有阻塞项，1 表示仍有阻塞项；`ready` 只代表前置条件通过，不代表已经切换。检查内容包括：`/srv/redroid` 下的 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py` 与 helper APK；`/root/touch_backend.py` 和生产 console3 是否带 `G98_TOUCH_BACKEND`/`G98_TOUCH_CLIPBOARD_HELPER` 开关；systemd 目标 touchd、dashboard 状态与 dashboard 的 uinput 环境变量；托管/未托管/已修改 drop-in；`/dev/uinput`、已有 G98 设备、provision manifest；wxN 是否运行/启动完成，以及是否已有 helper 或目标容器路径。未托管/被修改的 drop-in、缺失文件和缺失 console3 适配都会阻塞。
 
-2026-12-17 对 wx1 的真机只读结果为 `ready=false`：生产 `/srv/redroid` 目前只有 `wx-touchd.py`，缺少 `uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py` 和 `g98-texthelper.apk`；`/root/touch_backend.py` 缺失；`/root/console3.py` 是旧版本（8532 行），两个 uinput 开关都没有。非阻塞事实：`g98-dashboard.service` active，生产 `g98-wx-touchd@1.service` 仍为 inactive，wx1 运行且已启动完成，容器无 helper、无目标配置路径，宿主 `/dev/uinput` 存在且无已有 G98 虚拟设备；仅 `dashboard_env_not_configured` 警告。另需注意：仓库 `host/console3.board.py` 与生产 `/root/console3.py` 的差异除 uinput 适配外还包含无关的 HWSIM/wifi 改动，切换前应制作/审核 uinput-only 补丁，不能直接整文件覆盖。本次证据保存为 `docs/evidence/uinput-production-preflight-2026-12-17.json`。生产切换与生产级鉴权文本组件仍未验证（helper v2 每实例令牌校验已在隔离 wx6 验证，见下）；容器重启生命周期已在隔离 wx6 验证（见下节），本工具不能替代这些验证。
+2026-12-17 对 wx1 的真机只读结果为 `ready=false`：生产 `/srv/redroid` 目前只有 `wx-touchd.py`，缺少 `uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py` 和 `g98-texthelper.apk`；`/root/touch_backend.py` 缺失；`/root/console3.py` 是旧版本（8532 行），两个 uinput 开关都没有。非阻塞事实：`g98-dashboard.service` active，生产 `g98-wx-touchd@1.service` 仍为 inactive，wx1 运行且已启动完成，容器无 helper、无目标配置路径，宿主 `/dev/uinput` 存在且无已有 G98 虚拟设备；仅 `dashboard_env_not_configured` 警告。另需注意：仓库 `host/console3.board.py` 与生产 `/root/console3.py` 的差异除 uinput 适配外还包含无关的 HWSIM/wifi 改动，切换前应制作/审核 uinput-only 补丁，不能直接整文件覆盖。本次证据保存为 `docs/evidence/uinput-production-preflight-2026-12-17.json`。以上为切换前只读结果；wx1/wx2 已分别于 04:24/04:51 完成生产切换。生产级鉴权文本组件仍未完成（helper v2 每实例令牌校验已在隔离 wx6 与 wx1/wx2 生产验证）；容器重启生命周期已在隔离 wx6 验证（见下节），本工具不能替代这些验证。
 
-### 生产基线只读快照（2026-12-17 已在 wx1 实跑）
+### 生产基线只读快照（2026-12-17 已在 wx1、wx2 实跑）
 
 `uinput_rollout.py snapshot` 只读取审核过的生产文件，把它们复制到一个**新的**输出目录，并在其中写入 `manifest.json`；不修改源文件、systemd、服务或容器。默认必选源是 `/root/console3.py`、`/srv/redroid/wx-touchd.py`、`/etc/systemd/system/g98-dashboard.service` 与 `/etc/systemd/system/g98-wx-touchd@.service`；可选 `/root/touch_backend.py` 若不存在会记入 `missing_optional`。`--expect LABEL=SHA256` 可对任意源强制校验基线哈希；缺失必选文件、符号链接、非普通文件、哈希不匹配或目标目录已存在时都会拒绝，且不会留下半成品目录。快照先在目标同级的临时目录中组装，成功后再原子改名。
 
@@ -360,26 +360,31 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 
 2026-12-17 02:38 +08:00 已对 wx1 宿主实跑：四个必选源均以预期哈希通过，快照写入 `/var/backups/g98-uinput-rollout-wx1-2026-12-17`（目录 mode 0700），其中 `manifest.json` 记录四个文件的源路径、备份路径、SHA-256、字节数、权限位与属主；独立复核副本哈希与源一致、`source_files_modified=false`、`missing_optional=["touch_backend"]`。清单 SHA-256 为 `bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0`，仓库证据见 `docs/evidence/uinput-production-snapshot-2026-12-17.txt` 与同名 `.json`。这份快照只覆盖上述四个基线文件，不包含现有 dashboard drop-in 或容器数据，也不是自动回滚工具；以上为当时状态，04:24 后 wx1 生产已切换，见“生产灰度切换”。
 
-### 生产接入候选包与 uinput-only 补丁（2026-12-17 只读预检通过；04:24 已应用到 wx1 生产）
+2026-12-17 04:46 +08:00 在 wx2 增量切换前又对宿主创建 `/var/backups/g98-uinput-rollout-wx2-2026-12-17`（目录 0700）：此时 `touch_backend.py` 已存在，因此五个源文件全部纳入快照，`missing_optional=[]`、`source_files_modified=false`；`console3`/`wx_touchd` 哈希分别为 `46660fcc...`/`a05feac1...`，与 wx1 切换后的生产一致。证据见 `docs/evidence/uinput-production-wx2-snapshot-2026-12-17.json`（SHA-256 `b7a22dc1f94c79a0e369bf57b7aa689f98bc430567f807db01ae89c4d6c22da9`）。
+
+### 生产接入候选包与 uinput-only 补丁（2026-12-17 只读预检通过；04:24 应用于 wx1，04:51 沿用至 wx2）
 
 - 已从生产 `/root/console3.py` 的当前快照（8532 行，SHA-256 `82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858`）生成 `console3-uinput-only.patch`。补丁只包含 8 个触摸/文本相关 hunk，明确排除仓库相对生产多出的 3 个 HWSIM/wifi hunk（网络恢复验收调用、HWSIM 状态函数、重置门禁）。在隔离副本上 `git apply` 干净应用，得到 8598 行候选文件（SHA-256 `46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27`），`python3 -m py_compile` 通过。基线、补丁、结果与仓库参考哈希记录在 `console3-uinput-only.manifest.json`。
 - 同日从生产 `/srv/redroid/wx-touchd.py` 当前快照（335 行，SHA-256 `8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa`）生成 `wx-touchd-uinput-only.patch`：仅取 uinput 相关 12 个 hunk，并保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`；仓库版本在 `866332c` 中还把默认启动改为优先 `/system/bin/mtk-console`，wx1 两个可执行文件都存在，因此该无关变更被明确排除。隔离副本 `git apply` 干净应用得到 521 行候选（SHA-256 `a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e`），`py_compile` 通过；helper v2 改造后已重新生成该补丁并更新 `wx-touchd-uinput-only.manifest.json` 中的仓库参考哈希，`tests/test_uinput_wx_touchd_patch.py` 3 项完整性测试通过。
 - 在宿主 **`/tmp/g98-uinput-candidate`**（不是生产路径）曾暂存 helper v1 初版候选包（当时 wx-touchd 哈希 `f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9`）：打过 `wx-touchd-uinput-only` 补丁的 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py`、`uinput_rollout.py`、`g98-texthelper.apk`、`touch_backend.py` 与打过 `console3-uinput-only` 补丁的 `console3.py`。使用预检的 `--install-dir/--helper-apk/--console3/--touch-backend` 指向该临时目录后，对 wx1 真机实跑得到 **`ready=true`、0 个 blocker**，唯一警告仍为 `dashboard_env_not_configured`；确认候选包文件齐全、console3 两个开关存在、生产 touchd 仍 inactive、wx1 已启动完成、容器无 helper/目标路径、宿主 `/dev/uinput` 可用且无残留 G98 设备。证据见 `docs/evidence/uinput-candidate-preflight-2026-12-17.json`；加入 wx-touchd 候选补丁后复跑结果与已保存证据一致。
-- 该 `ready=true` 只针对临时候选包，**没有把任何文件写入 `/srv/redroid`、`/root/console3.py`、`/root/touch_backend.py` 或 systemd**，也没有安装 helper、修改 dashboard 环境、重启 wx1 或切换生产 touchd。临时候选目录在采集证据后删除。实际生产切换前仍需：审核并备份当前生产文件（四个基线文件已在 2026-12-17 02:38 快照到 `/var/backups/g98-uinput-rollout-wx1-2026-12-17`）、原子替换 `wx-touchd.py` 与 console3（保留可回滚副本）、把其余文件与 helper 放入约定路径、更新 dashboard 环境、按 README 顺序执行 drop-in/systemd 切换与回滚演练；生产级鉴权文本组件仍待完善（helper v2 每实例令牌鉴权已在隔离 wx6 验证，见下），容器重启生命周期已在隔离 wx6 验证（见下节）。以上为 04:24 前的历史状态；wx1 生产已于 04:24 完成切换，见下节。
+- 该 `ready=true` 只针对临时候选包，**没有把任何文件写入 `/srv/redroid`、`/root/console3.py`、`/root/touch_backend.py` 或 systemd**，也没有安装 helper、修改 dashboard 环境、重启 wx1 或切换生产 touchd。临时候选目录在采集证据后删除。实际生产切换前仍需：审核并备份当前生产文件（四个基线文件已在 2026-12-17 02:38 快照到 `/var/backups/g98-uinput-rollout-wx1-2026-12-17`）、原子替换 `wx-touchd.py` 与 console3（保留可回滚副本）、把其余文件与 helper 放入约定路径、更新 dashboard 环境、按 README 顺序执行 drop-in/systemd 切换与回滚演练；生产级鉴权文本组件仍待完善（helper v2 每实例令牌鉴权已在隔离 wx6 验证，见下），容器重启生命周期已在隔离 wx6 验证（见下节）。以上为 04:24 前的历史状态；wx1 生产已于 04:24 完成切换，wx2 于 04:51 完成增量切换，见下节。
 
-### 生产切换只读计划（2026-12-17 04:05 只读实跑；04:24 已执行）
+### 生产切换只读计划（2026-12-17 04:05 对 wx1 实跑；04:24 执行，04:51 对 wx2 增量执行）
 
-`uinput_rollout.py plan 1 --snapshot-dir <已审核快照> --candidate-dir <候选包>` 只读取并校验快照 manifest、备份哈希与当前生产源文件，确认候选文件齐全且预检通过，然后输出包含 **7 个切换步骤与 6 个回滚步骤** 的 JSON；它**不执行任何步骤、不写生产文件、不重启服务**。计划要求快照源仍与当前生产一致、快照备份哈希未变、候选文件齐全、dashboard 没有已存在的 uinput drop-in，也没有未备份的 uinput/helper 支持文件；任一检查失败都会返回 `ready=false` 并给出 blockers。计划内的回滚顺序是先停止 touchd（此时 drop-in 仍在位，让 `ExecStopPost` 清理资源）、禁用并卸载托管 drop-in、移除 dashboard 环境 drop-in 并重载/重启 dashboard、从快照恢复 console3 与 wx-touchd，最后移除本次新增的支持文件。
+`uinput_rollout.py plan N --snapshot-dir <已审核快照> --candidate-dir <候选包>` 只读取并校验快照 manifest、备份哈希与当前生产源文件，确认候选文件齐全且预检通过，然后输出包含 **7 个切换步骤与 6 个回滚步骤** 的 JSON；它**不执行任何步骤、不写生产文件、不重启服务**。计划要求快照源仍与当前生产一致、快照备份哈希未变、候选文件齐全、候选文件与已存在的托管支持文件哈希一致时复用、dashboard 环境已由本工具托管时合并实例映射而不是覆盖；未托管/被修改的 dashboard drop-in、冲突的未备份支持文件或已有目标实例仍会阻塞。当前计划内的回滚顺序是先停止 touchd（此时 drop-in 仍在位，让 `ExecStopPost` 清理资源）、禁用并卸载托管 drop-in、从快照恢复 console3 与 wx-touchd、移除 dashboard 环境 drop-in 并重载/重启 dashboard，最后移除本次新增的支持文件。wx1 04:05 的历史计划曾把 `restore_dashboard` 放在 `restore_snapshot_runtime_files` 之前；wx2 的增量计划改为先恢复运行文件再重启 dashboard，避免 dashboard 重启后仍加载候选 console3。
 
 2026-12-17 04:05 +08:00 在 wx1 宿主以 `/var/backups/g98-uinput-rollout-wx1-2026-12-17` 和 `/tmp/g98-uinput-plan` 候选包实跑 `plan 1`，退出码 0，得到 **`ready=true`、0 个 blocker**，唯一警告为 `dashboard_env_not_configured`，并明确记录 `production_changes_made=false`、`requires_manual_approval=true`。计划列出的 7 个切换步骤是：`install_support_files`、`replace_runtime_files`、`write_dashboard_environment`、`install_touchd_dropin`、`enable_and_start_touchd`、`restart_dashboard`、`verify`；6 个回滚步骤是：`stop_touchd_while_dropin_present`、`disable_touchd`、`uninstall_touchd_dropin`、`restore_dashboard`、`restore_snapshot_runtime_files`、`remove_added_support_files`。运行后只读复核确认生产哈希未变（console3 `82012b34...`、wx-touchd `8684f75d...`）、dashboard active、生产 touchd 仍 inactive/disabled、wx1–wx5 仍运行、生产支持路径与 helper 均不存在；临时候选目录已删除。证据：`docs/evidence/uinput-switch-plan-2026-12-17.json`（SHA-256 `b501bf22...`）与 `docs/evidence/uinput-switch-plan-verify-2026-12-17.txt`。`ready=true` 只表示快照、候选包与回滚排序自洽，不代表已经切换或演练完成；以上为 04:24 前的只读计划状态，04:24 已按审核计划完成 wx1 切换，并在首次失败时实际执行回滚，见下节。
 
-### 生产灰度切换（2026-12-17 04:24 +08:00，wx1 已执行并验证）
+2026-12-17 04:51 切换前，对 wx2 以 `/var/backups/g98-uinput-rollout-wx2-2026-12-17`、候选包 `/tmp/g98-uinput-wx2-candidate` 和工具副本 `/tmp/g98-uinput-wx2-tools/uinput_rollout.py` 实跑 `plan 2`：`ready=true`、0 个 blocker，唯一警告为 `dashboard_already_configured`；计划保留既有 `wx1=uinput` 并合并为 `wx1=uinput,wx2=uinput`，`reused_support` 列出六个哈希一致的共享文件（`uinput_bridge`、`uinput_provision`、`uinput_systemd`、`uinput_rollout`、`helper_apk`、`touch_backend`），因此 `install_support_files` 无命令、回滚的 `remove_added_support_files` 为空；只新增 `/etc/systemd/system/g98-dashboard.service.d/uinput-wx2.conf`、wx2 的 touchd drop-in 与 wx2 实例资源。新计划的 6 个回滚步骤为 `stop_touchd_while_dropin_present`、`disable_touchd`、`uninstall_touchd_dropin`、`restore_snapshot_runtime_files`、`restore_dashboard`、`remove_added_support_files`，不会移除 wx1 的配置/资源，也不会删除共享支持文件。证据：`docs/evidence/uinput-production-wx2-preflight-2026-12-17.json`、`uinput-production-wx2-plan-2026-12-17.json`（SHA-256 `d2d01786850e0440077e95d2b9adc6d593ea0f8b393a9de3b1c2943ae55ba9a3`）。
+
+### 生产灰度切换（2026-12-17 04:24 wx1；04:51 wx2 增量切换，均已执行并验证）
 
 - 使用已审核快照 `/var/backups/g98-uinput-rollout-wx1-2026-12-17` 与 `/tmp/g98-uinput-plan` 候选包（helper v2 APK SHA-256 `f41b1bad...`、console3 `46660fcc...`、wx-touchd `a05feac1...`、uinput 支持文件与 `touch_backend.py`），通过另行审核的本地执行脚本应用 `uinput_rollout.py plan 1`；该模块自身仍只读。**只切换 wx1**：dashboard 仅新增 `G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput` 与 `G98_TOUCH_CLIPBOARD_HELPER=1`，全局默认仍 `inputd`，wx2–wx5 未切换。
 - 首次 04:21 尝试在 `systemctl enable/restart g98-wx-touchd@1` 阶段失败（rc=1），执行器自动回滚于 04:21:35 完成：dashboard active、touchd inactive/disabled、console3/wx-touchd 哈希恢复为生产原值（`82012b34...`/`8684f75d...`）、支持文件无残留、wx1–wx5 容器继续运行。结合日志，此前排查时使用 `dumpsys activity | grep -m1` 提前退出管道，触发了 framework watchdog 重启 system_server；生产排查已禁用此类无界/早退诊断管道。
 - 04:24:23 重新执行同一审核流程，04:24:31 成功：`g98-wx-touchd@1` active/enabled，dashboard active，容器内 `inputd` 进程为 0，默认 IME 仍 LatinIME；`wx-touchd.py` 为 0755、console3/touch_backend/uinput_* 为 0644，helper APK 已安装；容器 token 0600/uid10080、宿主 token 0600 root，manifest 与快照在位。回滚脚本 `/tmp/g98-uinput-rollback.sh` 曾在首次失败时真实执行成功，并已持久化到 `/root/g98-uinput-rollback-wx1-2026-12-17.sh`（0700，SHA-256 `ed66ba225191b51b419eec45a3fa4d78196f2ac4174f7a2ef3ce6d8a88f34830`）与 `/root/g98-uinput-switch-plan-wx1-2026-12-17.json`（0600，证据 `docs/evidence/uinput-production-switch-persistence-2026-12-17.txt`）；回滚顺序为先停 touchd（drop-in 仍在）→ 禁用/卸载托管 drop-in → 恢复 console3/wx-touchd（保持 0755）→ 移除 dashboard drop-in 并重启 → 清理新增支持文件。
 - 切换后经生产 console3/候选 wx-touchd 路径实测：uinput `T 540 860` 打开 Settings `SubSettings`、`K 4` 返回、`K 3` 回桌面；`type_text` 将 `G98 wx1 uinput ✅` 粘贴到 `SearchAutoComplete`（截图确认），容器内无 `inputd`，默认 IME 仍 LatinIME。证据归档：`docs/evidence/uinput-production-switch-state-2026-12-17.json`（令牌哈希已脱敏）、`uinput-production-switch-probe-2026-12-17.json`、`uinput-production-switch-wx1-2026-12-17.png`、`uinput-production-switch-apply-2026-12-17.log`、`uinput-production-switch-first-attempt-failed-2026-12-17.log`。
-- 限制未变：仅 wx1 生产灰度；wx2–wx5、多实例并发、微信业务回归与 FBE 仍未验证；helper v2 是公开 SDK PoC（receiver `exported`、令牌经 `am` 命令行、测试签名），不是生产级鉴权组件；`uinput_rollout.py` 自身仍不执行切换，真实切换脚本与计划需按生产审批流程另行保留/执行。
+- wx1 切换当时的限制（wx2 增量切换见下）：仅 wx1 生产灰度；wx2–wx5、多实例并发、微信业务回归与 FBE 仍未验证；helper v2 是公开 SDK PoC（receiver `exported`、令牌经 `am` 命令行、测试签名），不是生产级鉴权组件；`uinput_rollout.py` 自身仍不执行切换，真实切换脚本与计划需按生产审批流程另行保留/执行。
+- 2026-12-17 04:51:38–04:51:46 +08:00：执行审核过的 wx2 增量计划，`replace_runtime_files` 沿用相同候选哈希（console3 `46660fcc...`、wx-touchd `a05feac1...`），只新增 `uinput-wx2.conf` 与 wx2 的 `g98-wx-touchd@2` 托管 drop-in；dashboard 映射合并为 `wx1=uinput,wx2=uinput`，全局默认仍 `inputd`。随后 `g98-wx-touchd@2` active/enabled、`NRestarts=0`，dashboard 与 `g98-wx@1/2` active；wx1 与 wx2 均无 `inputd` 进程，默认 IME 仍 LatinIME，wx1/wx2 token 均 0600 且互不相同，manifest/快照/回滚脚本在位。wx1 在 wx2 切换后复测仍可粘贴 `G98 wx1 uinput ✅`，wx2 可粘贴 `G98 wx2 uinput ✅` 到 Settings `SearchAutoComplete`（`mInputShown=true`），两张截图均已归档；wx3–wx5 保持 inputd。证据：`docs/evidence/uinput-production-wx2-switch-apply-2026-12-17.log`、`uinput-production-wx2-probe-2026-12-17.json`、`uinput-production-wx2-2026-12-17.png`（SHA-256 `0a491879...`）、`uinput-production-wx1-recheck-2026-12-17.json`、`uinput-production-wx1-after-wx2-2026-12-17.png`（SHA-256 `b992631f...`）、`uinput-production-wx2-state-2026-12-17.json`（令牌哈希已脱敏）。宿主持久化文件：`/root/g98-uinput-switch-plan-wx2-2026-12-17.json`（0600）、`/root/g98-uinput-rollback-wx2-2026-12-17.sh`（0700）、`/root/g98-uinput-apply-wx2-2026-12-17.sh`（0700）、`/root/g98-uinput-wx2-switch.log`。
 
 ## 已实测（2026-12-16，wx1）
 
@@ -400,11 +405,11 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 
 ## 尚未验证的内核/容器边界
 
-- wx1 的生产 `g98-wx-touchd@1`/console3 已切到 uinput 并完成触摸、按键与文本验证（见上），首次失败时已真实自动回滚一次；wx2–wx5 尚未切换，多实例并发与更大范围灰度回滚仍未验证。
-- ready marker 握手已覆盖离线单测、wx1 独立模板和 wx1 生产启动；stop 阶段 `cleanup errors:` 告警已定位并修复（见上）。容器重启竞态已在隔离生产式单元链验证；wx1 生产 `g98-wx-touchd@1` 已启用该握手，wx2–wx5 尚未启用。
+- wx1、wx2 的生产 `g98-wx-touchd@1`/`g98-wx-touchd@2` 与 console3 已分别切到 uinput 并完成触摸、按键与文本验证（见上）；wx1 首次失败时已真实自动回滚一次，wx2 为增量切换且未移除 wx1 资源。wx3–wx5 尚未切换，wx1/wx2 同时高频并发输入、联合回滚与更大范围灰度仍未验证。
+- ready marker 握手已覆盖离线单测、wx1 独立模板以及 wx1/wx2 生产启动；stop 阶段 `cleanup errors:` 告警已定位并修复（见上）。容器重启竞态已在隔离生产式单元链验证；wx1/wx2 生产已启用该握手，wx3–wx5 尚未启用。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
 - 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及生产级鉴权剪贴板组件（受鉴权窄 Binder/服务或受控 IME）；当前只有带每实例令牌校验的公开 SDK helper PoC。
-- 多台实例并发 uinput 设备隔离与节点权限。
+- 多台实例并发 uinput 设备隔离与节点权限（wx1/wx2 顺序切换通过，尚未做同时高频输入与联合回滚演练）。
 
-因此当前结果是：wx1 生产已完成单实例 uinput 灰度切换（触摸/按键、helper v2 文本通路、systemd drop-in、快照与一次真实回滚均验证通过）；wx2–wx5 仍使用默认 inputd。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需 wx2–wx5 灰度与回滚演练、跨 Android 版本与旋转/缩放适配、受控 IME、多实例并发以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1 生产验证，但仍是公开 SDK PoC）。
+因此当前结果是：wx1、wx2 生产已完成 uinput 灰度切换（wx1 单实例切换及一次真实回滚、wx2 增量切换；触摸/按键、helper v2 文本通路、systemd drop-in、快照与回滚文件均验证通过）；wx3–wx5 仍使用默认 inputd。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需 wx3–wx5 灰度与联合回滚演练、跨 Android 版本与旋转/缩放适配、受控 IME、多实例并发以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1/wx2 生产验证，但仍是公开 SDK PoC）。

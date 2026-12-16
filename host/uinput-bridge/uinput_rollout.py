@@ -638,6 +638,72 @@ def _snapshot_baseline(
     }
 
 
+_DASHBOARD_DROPIN_MARKER = (
+    "# Managed by G98 uinput switch plan. Keep this file until rollback completes.")
+_DASHBOARD_GLOBAL_LINE = "Environment=G98_TOUCH_BACKEND=inputd"
+_DASHBOARD_HELPER_LINE = "Environment=G98_TOUCH_CLIPBOARD_HELPER=1"
+_DASHBOARD_MAP_PREFIX = "Environment=G98_TOUCH_BACKEND_BY_INSTANCE="
+_DASHBOARD_INSTANCE_RE = re.compile(r"^wx([1-9][0-9]*)$")
+
+
+def _managed_dashboard_map(dropin_dir: Path) -> Dict[str, Any]:
+    """Read only the dashboard drop-ins owned by this rollout.
+
+    A later instance gets a lexicographically later ``uinput-wxN.conf`` whose
+    per-instance map is the union of all managed maps plus the new instance.
+    The existing drop-ins are left untouched so rollback can simply remove the
+    new file and keep earlier instances enabled.
+    """
+    files: List[Dict[str, Any]] = []
+    mapping: Dict[str, str] = {}
+    errors: List[str] = []
+    if not dropin_dir.is_dir():
+        return {"files": files, "map": mapping, "errors": errors}
+    for path in sorted(dropin_dir.glob("*.conf")):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            errors.append("cannot read dashboard drop-in %s: %s" % (path, exc))
+            continue
+        managed_name = (path.name.startswith("uinput-wx")
+                        and path.name.endswith(".conf"))
+        if not managed_name:
+            if "G98_TOUCH_BACKEND" in text or "G98_TOUCH_CLIPBOARD_HELPER" in text:
+                errors.append("unmanaged dashboard touch drop-in: %s" % path)
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if (not lines or lines[0] != _DASHBOARD_DROPIN_MARKER
+                or _DASHBOARD_GLOBAL_LINE not in lines
+                or _DASHBOARD_HELPER_LINE not in lines):
+            errors.append("unmanaged or modified dashboard uinput drop-in: %s" % path)
+            continue
+        map_lines = [line for line in lines if line.startswith(_DASHBOARD_MAP_PREFIX)]
+        if len(map_lines) != 1:
+            errors.append("dashboard uinput drop-in has no single instance map: %s" % path)
+            continue
+        local: Dict[str, str] = {}
+        for item in map_lines[0][len(_DASHBOARD_MAP_PREFIX):].split(","):
+            item = item.strip()
+            if "=" not in item:
+                errors.append("dashboard uinput map entry is malformed: %s" % item)
+                continue
+            name, backend = (part.strip() for part in item.split("=", 1))
+            if not _DASHBOARD_INSTANCE_RE.match(name) or backend not in ("inputd", "uinput"):
+                errors.append("dashboard uinput map entry is invalid: %s=%s" % (name, backend))
+                continue
+            if name in local and local[name] != backend:
+                errors.append("dashboard uinput map repeats conflicting %s" % name)
+                continue
+            local[name] = backend
+        for name, backend in local.items():
+            if name in mapping and mapping[name] != backend:
+                errors.append("dashboard uinput maps conflict for %s" % name)
+                continue
+            mapping[name] = backend
+        files.append({"path": str(path), "name": path.name, "map": local})
+    return {"files": files, "map": mapping, "errors": errors}
+
+
 def switch_plan(
     instance: int,
     *,
@@ -710,18 +776,54 @@ def switch_plan(
         },
         blockers=blockers)
 
-    if preflight_result["checks"]["dashboard"]["touch_env_configured"]:
-        blockers.append({
-            "code": "dashboard_env_already_configured",
-            "message": "dashboard already has a G98_TOUCH_BACKEND setting; use a reviewed manual plan",
-        })
-    dashboard_dropin = (Path(systemd_dir) / (dashboard_unit + ".d")
-                        / ("uinput-wx%d.conf" % instance))
+    dashboard_dropin_dir = Path(systemd_dir) / (dashboard_unit + ".d")
+    dashboard_dropin = dashboard_dropin_dir / ("uinput-wx%d.conf" % instance)
     if dashboard_dropin.exists() or dashboard_dropin.is_symlink():
         blockers.append({
             "code": "dashboard_dropin_exists",
             "message": "dashboard uinput drop-in already exists: %s" % dashboard_dropin,
         })
+    dashboard_configured = preflight_result["checks"]["dashboard"]["touch_env_configured"]
+    existing_dashboard = _managed_dashboard_map(dashboard_dropin_dir)
+    for message in existing_dashboard["errors"]:
+        blockers.append({"code": "dashboard_env_unmanaged", "message": message})
+    merged_dashboard_map: Dict[str, str] = {}
+    target_name = "wx%d" % instance
+    if dashboard_configured:
+        if existing_dashboard["files"] and not existing_dashboard["errors"]:
+            if existing_dashboard["map"].get(target_name) == "uinput":
+                blockers.append({
+                    "code": "dashboard_instance_already_enabled",
+                    "message": "dashboard already enables uinput for %s" % target_name,
+                })
+            else:
+                merged_dashboard_map = dict(existing_dashboard["map"])
+                merged_dashboard_map[target_name] = "uinput"
+                latest_name = max(item["name"] for item in existing_dashboard["files"])
+                if dashboard_dropin.name <= latest_name:
+                    blockers.append({
+                        "code": "dashboard_dropin_order",
+                        "message": (
+                            "new dashboard drop-in %s would not sort after existing "
+                            "managed drop-in %s; add instances in ascending order"
+                            % (dashboard_dropin.name, latest_name)),
+                    })
+        elif not existing_dashboard["files"] and not existing_dashboard["errors"]:
+            blockers.append({
+                "code": "dashboard_env_already_configured",
+                "message": (
+                    "dashboard has a G98_TOUCH_BACKEND setting but no managed "
+                    "uinput-wx*.conf drop-in; review it manually"),
+            })
+    elif existing_dashboard["files"] and not existing_dashboard["errors"]:
+        blockers.append({
+            "code": "dashboard_env_not_configured",
+            "message": (
+                "managed dashboard uinput drop-ins exist but systemd does not "
+                "report the touch environment; reload or review it first"),
+        })
+    if not merged_dashboard_map:
+        merged_dashboard_map = {target_name: "uinput"}
 
     destinations = {label: str(Path(install_dir) / filename)
                     for label, filename in _SUPPORT_DESTINATIONS}
@@ -731,19 +833,26 @@ def switch_plan(
         "console3": console3_path,
         "wx_touchd": wx_touchd_path,
     })
+    reused_support: List[str] = []
     for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
                   "uinput_rollout", "helper_apk", "touch_backend"):
         path = Path(destinations[label])
         if path.exists() or path.is_symlink():
+            existing = _regular_record(path)
+            candidate_record = candidate_records.get(label, {})
+            if (existing.get("present")
+                    and existing.get("sha256") == candidate_record.get("sha256")):
+                reused_support.append(label)
+                continue
+            if label == "touch_backend" and label in baseline["files"]:
+                # The snapshot captured it, so it may be replaced and restored.
+                continue
             blockers.append({
                 "code": "production_support_exists",
-                "message": "production support path already exists and is not in the snapshot: %s" % path,
+                "message": (
+                    "production support path already exists with a different "
+                    "content hash and is not in the snapshot: %s" % path),
             })
-    if "touch_backend" in baseline["files"]:
-        # The snapshot captured it, so it may be replaced and restored.
-        blockers[:] = [item for item in blockers
-                       if item.get("code") != "production_support_exists"
-                       or not item.get("message", "").endswith(touch_backend_path)]
 
     ready = not blockers
     steps: List[Dict[str, Any]] = []
@@ -752,6 +861,8 @@ def switch_plan(
         support_commands: List[List[str]] = []
         for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
                       "uinput_rollout", "helper_apk", "touch_backend"):
+            if label in reused_support:
+                continue
             baseline_record = baseline["files"].get(label, {})
             support_commands.extend(_atomic_install_commands(
                 candidate_records[label]["path"], destinations[label],
@@ -778,17 +889,22 @@ def switch_plan(
             "commands": runtime_commands,
         })
 
+        ordered_instances = sorted(
+            merged_dashboard_map.items(), key=lambda item: int(item[0][2:]))
         dashboard_content = "\n".join([
-            "# Managed by G98 uinput switch plan. Keep this file until rollback completes.",
+            _DASHBOARD_DROPIN_MARKER,
             "[Service]",
-            "Environment=G98_TOUCH_BACKEND=inputd",
-            "Environment=G98_TOUCH_BACKEND_BY_INSTANCE=wx%d=uinput" % instance,
-            "Environment=G98_TOUCH_CLIPBOARD_HELPER=1",
+            _DASHBOARD_GLOBAL_LINE,
+            _DASHBOARD_MAP_PREFIX + ",".join(
+                "%s=%s" % item for item in ordered_instances),
+            _DASHBOARD_HELPER_LINE,
             "",
         ])
         steps.append({
             "id": "write_dashboard_environment",
-            "description": "Write the reviewed dashboard drop-in so only wxN opts into uinput.",
+            "description": (
+                "Write the reviewed dashboard drop-in so wxN opts into uinput "
+                "and every previously managed instance keeps its backend."),
             "files": [{"path": str(dashboard_dropin), "mode": "0644",
                        "content": dashboard_content}],
         })
@@ -873,7 +989,7 @@ def switch_plan(
         })
         remove_support = [destinations[label] for label in (
             "uinput_bridge", "uinput_provision", "uinput_systemd",
-            "uinput_rollout", "helper_apk")]
+            "uinput_rollout", "helper_apk") if label not in reused_support]
         if "touch_backend" not in baseline["files"]:
             remove_support.append(touch_backend_path)
         rollback_steps.append({
@@ -899,6 +1015,9 @@ def switch_plan(
         },
         "destinations": destinations,
         "dashboard_dropin": str(dashboard_dropin),
+        "dashboard_instances": sorted(
+            merged_dashboard_map, key=lambda name: int(name[2:])),
+        "reused_support": reused_support,
         "steps": steps,
         "rollback_steps": rollback_steps,
     }
