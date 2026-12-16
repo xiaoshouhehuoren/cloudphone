@@ -1,0 +1,8 @@
+wx1 production uinput rollback artifacts persisted under /root (2026-12-17 04:36 +08:00)
+
+-rwx------. 1 root root 3341 Dec 17 04:36 /root/g98-uinput-rollback-wx1-2026-12-17.sh
+-rw-------. 1 root root 9752 Dec 17 04:36 /root/g98-uinput-switch-plan-wx1-2026-12-17.json
+ed66ba225191b51b419eec45a3fa4d78196f2ac4174f7a2ef3ce6d8a88f34830  /root/g98-uinput-rollback-wx1-2026-12-17.sh
+ed66ba225191b51b419eec45a3fa4d78196f2ac4174f7a2ef3ce6d8a88f34830  /tmp/g98-uinput-rollback.sh
+
+The /root copy is the persistent rollback entrypoint; /tmp/g98-uinput-rollback.sh was copied byte-for-byte.
