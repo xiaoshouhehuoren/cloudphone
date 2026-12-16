@@ -1,0 +1,18 @@
+# hx1 hidden-API enforcement evidence (captured 2026-12-17 +08:00)
+image=g98/redroid-panthor-rt:13-fuxi-v14-hiddenapi
+ro.build.version.sdk=33
+ro.debuggable=0
+ro.build.type=user
+ro.build.tags=release-keys
+persist.debug.dalvik.vm.core_platform_api_policy=[]
+riskcheck installed=versionName=v126
+
+## ART hidden-API denials observed in logcat
+12-16 17:29:44.226  1142  1144 W dex2oat32: Accessing hidden method Landroid/window/BackEvent;->getProgress()F (blocked, linking, denied)
+12-16 17:29:44.226  1142  1144 W dex2oat32: Accessing hidden method Landroid/window/BackEvent;->getSwipeEdge()I (blocked, linking, denied)
+12-16 17:29:44.226  1142  1144 W dex2oat32: Accessing hidden method Landroid/window/BackEvent;->getTouchX()F (blocked, linking, denied)
+12-16 17:29:44.226  1142  1144 W dex2oat32: Accessing hidden method Landroid/window/BackEvent;->getTouchY()F (blocked, linking, denied)
+
+## dexopt flags for third-party riskcheck v126
+12-16 17:31:12.206   696   768 I PackageDexOptimizer: Running dexopt (dexoptNeeded=1) on: /data/app/~~9SVuwYSAkB6OaXKX8ua69A==/com.mtk.audit-LXNFmNnTEWGtkH6yZqwedA==/base.apk pkg=com.mtk.audit isa=arm64 dexoptFlags=boot_complete,profile_guided,public,enable_hidden_api_checks targetFilter=speed-profile oatDir=/data/app/~~9SVuwYSAkB6OaXKX8ua69A==/com.mtk.audit-LXNFmNnTEWGtkH6yZqwedA==/oat classLoaderContext=PCL[]{}
+12-16 17:39:54.413   696   768 I PackageDexOptimizer: Running dexopt (dexoptNeeded=1) on: /data/app/~~BkAObqzDJcma11L4fatLFA==/com.mtk.audit-Z-92mSUmSdT3wqhezEZETQ==/base.apk pkg=com.mtk.audit isa=arm64 dexoptFlags=boot_complete,profile_guided,public,enable_hidden_api_checks targetFilter=speed-profile oatDir=/data/app/~~BkAObqzDJcma11L4fatLFA==/com.mtk.audit-Z-92mSUmSdT3wqhezEZETQ==/oat classLoaderContext=PCL[]{}
