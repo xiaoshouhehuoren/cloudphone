@@ -81,7 +81,7 @@ python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 
 这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
 
-2026-12-16 在 G98 真板宿主（`bdy-g98`，内核 `6.18.48-ophub-g98`，`/dev/uinput` 10,223，`CONFIG_INPUT_UINPUT=y`）上执行了一次 `--stdio` 创建/销毁验证：`printf 'T 540 1200\nK 4\n' | python3 uinput_bridge.py 1 --stdio --width 1080 --height 2400` 返回 `READY` 与两条 `ok: true`，退出码 0，无 g98 设备/进程残留（仅内核自动出现通用 `/dev/input/mice`）。期间修正了一处 ABI 细节：`UI_SET_EVBIT/UI_SET_KEYBIT/UI_SET_ABSBIT/UI_SET_PROPBIT` 必须把 bit 作为立即数整数传给 ioctl，不能传 `struct.pack("@i", bit)` 缓冲区，否则 6.18 内核返回 `EINVAL`。**容器内 event 节点可见性、EventHub 热插拔、IDC/kl 加载和剪贴板仍未验证。**
+2026-12-16 在 G98 真板宿主（`bdy-g98`，内核 `6.18.48-ophub-g98`，`/dev/uinput` 10,223，`CONFIG_INPUT_UINPUT=y`）上执行了一次 `--stdio` 创建/销毁验证：`printf 'T 540 1200\nK 4\n' | python3 uinput_bridge.py 1 --stdio --width 1080 --height 2400` 返回 `READY` 与两条 `ok: true`，退出码 0，无 g98 设备/进程残留（仅内核自动出现通用 `/dev/input/mice`）。期间修正了一处 ABI 细节：`UI_SET_EVBIT/UI_SET_KEYBIT/UI_SET_ABSBIT/UI_SET_PROPBIT` 必须把 bit 作为立即数整数传给 ioctl，不能传 `struct.pack("@i", bit)` 缓冲区，否则 6.18 内核返回 `EINVAL`。后续 wx1 实测已确认容器内节点可触发 EventHub 热插拔，生成的 IDC/kl 可被 InputReader 加载；剪贴板仍未验证（见“已实测”小节）。
 
 ## wx1 隔离验证建议
 
@@ -119,9 +119,9 @@ python3 uinput_bridge.py --print-key-layout > Vendor_6770_Product_756b.kl
 ```
 
 - IDC 文件名必须匹配触摸设备的 vendor/product：`Vendor_6770_Product_7574.idc`。它声明 `touchScreen` 且关闭 orientation-aware 二次旋转。
-- key layout 文件名必须匹配键盘：`Vendor_6770_Product_756b.kl`。它把本 PoC 的 Linux keycode 映射回要求的 Android keycode，包括 BACK、DPAD_CENTER 和 PASTE。
-- Android 通常从 `/vendor/usr/{idc,keylayout}`、`/system/usr/{idc,keylayout}` 等 INPUT 配置目录加载文件。放到 `/data/local/tmp` **不会**让 InputReader 自动加载。
-- 若这些分区只读，本次只能做内核事件验证。不要擅自 remount 线上镜像。要在 Android UI 层验证完整 K/触摸语义，需要在可回滚镜像、overlay 或临时挂载中安装这两个 root-owned、mode 0644、正确 SELinux context 的文件，并重载 InputReader。
+- key layout 文件名必须匹配键盘：`Vendor_6770_Product_756b.kl`。它把本 PoC 的 Linux keycode 映射回要求的 Android keycode，包括 HOME、BACK、DPAD_CENTER 和 PASTE；wx1 的默认 `/system/usr/keylayout/Generic.kl` 把 Linux `key 102` 映射为 `MOVE_HOME`，所以 `K 3`（HOME）依赖这份 per-device `.kl`。
+- Android 通常从 `/vendor/usr/{idc,keylayout}`、`/system/usr/{idc,keylayout}` 等 INPUT 配置目录加载文件；放到 `/data/local/tmp` **不会**让 InputReader 自动加载。wx1（Android 13）实测可把生成文件临时放到 `/data/system/devices/idc/` 和 `/data/system/devices/keylayout/`，EventHub 会按设备 vendor/product 自动选中。
+- wx1 验证时 `/data/system/devices` 原本不存在；创建 `idc`/`keylayout` 子目录并以 root:root、mode 0644 写入上述文件，再启动 bridge、创建节点，`dumpsys input` 即显示对应的 `ConfigurationFile` 和 `KeyLayoutFile`。这条路径无需重启 InputReader 或容器，也无需改只读分区。若目标环境无法写该目录，不要擅自 remount 线上镜像；改用可回滚镜像/overlay，或只做内核层验证。验证后只删除这两个 PoC 文件及本次新建且已空的目录。
 
 ### 3. 前台启动独立 PoC
 
@@ -213,7 +213,9 @@ PY
 分层判断：
 
 - **内核层**：down 有新 tracking ID 和 `BTN_TOUCH=1`，move 更新坐标，up 有 tracking ID `-1` 和 `BTN_TOUCH=0`；K4 在键盘节点产生 Linux `KEY_BACK` down/up。
-- **Android 层**：应用实际点击/返回，且 EventHub/InputReader 无异常。2026-12-16 在 wx1 实测（未安装自定义 IDC/kl）：`T 540 760` 使顶层 Activity 从 `com.android.settings/.homepage.SettingsHomepageActivity` 变为 `com.android.settings/.SubSettings`；`K 4` 返回 Settings 首页；`K 3` 回到 `com.android.launcher3/.uioverrides.QuickstepLauncher`。顶层 Activity 变化证明触摸与按键被 Android 真正消费。IDC/kl 只对旋转、缩放、PASTE 等映射有意义，仍需另行安装验证。
+- **Android 层**：应用实际点击/返回，且 EventHub/InputReader 无异常。2026-12-16 在 wx1（Android 13）做了两组对照：
+  - 未安装自定义 IDC/kl：键盘回退到 `/system/usr/keylayout/Generic.kl`。`T 540 760` 使顶层 Activity 从 `com.android.settings/.homepage.SettingsHomepageActivity` 变为 `com.android.settings/.SubSettings`，`K 4` 返回 SettingsHomepageActivity，但 `K 3` 虽返回 `{"ok": true}`，顶层仍停在 SettingsHomepageActivity。默认 `.kl` 把 Linux `key 102` 映射为 `MOVE_HOME`，不是 Android HOME。
+  - 临时安装生成的 IDC/kl 并重新创建虚拟设备：`dumpsys input` 确认触摸 `ConfigurationFile: /data/system/devices/idc/Vendor_6770_Product_7574.idc`、键盘 `KeyLayoutFile: /data/system/devices/keylayout/Vendor_6770_Product_756b.kl`。随后 `T 540 760` → `com.android.settings/.SubSettings`，`K 4` → `com.android.settings/.homepage.SettingsHomepageActivity`，`K 3` → `com.android.launcher3/.uioverrides.QuickstepLauncher`。顶层 Activity 变化证明触摸、BACK 和生成 `.kl` 下的 HOME 都被 Android 真正消费；`{"ok": true}` 只代表 bridge/uinput 写入成功，不能代替 UI 验收。
 - **剪贴板层**：默认 P 返回 `CLIPBOARD_UNAVAILABLE` 是预期结果，不是触摸/键盘失败。
 
 ### 7. 回滚
@@ -226,7 +228,7 @@ rm -f /tmp/g98-wx1-uinput-poc.sock
 rm -rf /tmp/g98-uinput-poc
 ```
 
-如果曾安装 IDC/key layout，只删除对应两个 PoC 文件并恢复之前的镜像/overlay/挂载，再在可回滚环境中重载 InputReader。不要删除整个 `/dev/input`，不要回滚或重启现有 `wx-touchd.py`。现有 InputDaemon 通路未被本 PoC 修改，可继续作为生产回退。
+如果曾安装 IDC/key layout，只删除对应的两个 PoC 文件；若 `idc`、`keylayout` 和 `devices` 目录是本次新建且已空，再依次 `rmdir /data/system/devices/idc /data/system/devices/keylayout /data/system/devices`。若使用了镜像/overlay/临时挂载，则恢复原状。不要删除整个 `/dev/input`，不要回滚或重启现有 `wx-touchd.py`；本次实测清理无需重启 InputReader/容器。现有 InputDaemon 通路未被本 PoC 修改，可继续作为生产回退。
 
 ## 剪贴板兼容层
 
@@ -237,15 +239,17 @@ uinput 只能产生输入事件，不能替代 Android ClipboardService。`Input
 ## 已实测（2026-12-16，wx1）
 
 - 目标板 `/dev/uinput`（10,223）存在，内核 `CONFIG_INPUT_UINPUT=y`、`CONFIG_INPUT_EVDEV=y`；`UI_SET_*BIT` 必须传 immediate int；`--stdio` 创建/销毁无残留。
-- `mknod -m 0666` 原子创建节点触发 EventHub `IN_CREATE`；InputReader 注册 `g98-wx1-touch-poc`（TOUCHSCREEN，1080x2400）与 `g98-wx1-keyboard-poc`（KEYBOARD | DPAD，Generic.kl）。xattr 与现有节点同为 `u:object_r:tmpfs:s0`，无需 relabel。
-- wx1 端到端：`am start` SettingsHomepageActivity → `T 540 760` 变为 `com.android.settings/.SubSettings` → `K 4` 返回 Settings 首页 → `K 3` 返回 `QuickstepLauncher`；清理后无节点、bridge 进程、临时目录或 sysfs 设备残留。
+- `mknod -m 0666` 原子创建节点触发 EventHub `IN_CREATE`；InputReader 注册 `g98-wx1-touch-poc`（TOUCHSCREEN，1080x2400）与 `g98-wx1-keyboard-poc`（KEYBOARD | DPAD；未装自定义配置时回退 `/system/usr/keylayout/Generic.kl`）。节点 xattr 与现有节点同为 `u:object_r:tmpfs:s0`，无需 relabel。
+- IDC/kl 临时安装（wx1，Android 13）：生成的 `Vendor_6770_Product_7574.idc`（124 B，`touchScreen`、`orientationAware=0`）和 `Vendor_6770_Product_756b.kl`（2676 B，含 `key 102 HOME`）写入 `/data/system/devices/{idc,keylayout}`，root:root、mode 0644，内容 SHA-256 与 `--print-idc`/`--print-key-layout` 输出一致。`dumpsys input` 的触摸 `ConfigurationFile` 和键盘 `KeyLayoutFile` 分别指向这两份文件，EventHub 的 `New device` 日志也引用相同路径；无需重启 InputReader 或容器。
+- K 3 HOME 对照：默认 `Generic.kl` 下 `K 3` 的 bridge 回执为 `{"ok": true}`，但 `SettingsHomepageActivity` 不变；安装生成的 `.kl` 后，`SettingsHomepageActivity` → `T 540 760` → `SubSettings` → `K 4` → `SettingsHomepageActivity` → `K 3` → `QuickstepLauncher`。触摸、BACK、HOME 均由顶层 Activity 变化确认；IDC 加载下这次单点坐标点击也命中预期设置项。
+- 清理后无 PoC 节点、bridge 进程、临时目录、sysfs 设备或 `/data/system/devices` 配置残留，wx1 顶层恢复为 `QuickstepLauncher`。
 
 ## 尚未验证的内核/容器边界
 
 - 容器重启后的节点生命周期，以及生产 `g98-wx-touchd@N.service` 切换到 `--backend uinput` 的集成。
-- IDC/key layout 的实际安装位置、context、加载和 Android 版本兼容性。
-- 显示旋转、缩放、真实面板坐标和单点触摸手势兼容性。
+- IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
+- 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
 - 独立剪贴板兼容层与受控 IME。
 - 多台实例并发 uinput 设备隔离与节点权限。
 
-因此当前结果是一个已完成 wx1 端到端触摸/按键验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需服务集成与回退验证）。
+因此当前结果是一个已在 wx1 完成端到端触摸/按键（含生成 IDC/key layout 下的 `K 3` HOME）验收的 PoC，仍不是可直接替换生产 inputd 的实现（还需服务集成、跨 Android 版本与旋转/缩放适配、剪贴板/IME 和回退验证）。
