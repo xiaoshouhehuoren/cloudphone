@@ -1,0 +1,242 @@
+# uinput-bridge PoC
+
+这是一个**不接入生产**的 Linux Python 3 标准库 PoC。每个 wx 实例创建一台虚拟单点触摸屏和一台虚拟键盘，用 `input_event` 替代 `app_process` / `InputManager.injectInputEvent` 反射通路。
+
+真实后端只允许打开 `/dev/uinput`，不会打开、读取或写入已有的 `/dev/input/event*`，更不会操作宿主真实输入设备。读取 sysfs 来识别刚创建的虚拟设备不属于设备写入。
+
+## 文件与边界
+
+- `uinput_bridge.py`：协议解析、uinput 后端、事件状态机、Unix socket / stdio 服务。
+- `test_uinput_bridge.py`：使用 fake device 的便携单元测试，不需要 Linux、root 或 `/dev/uinput`。
+- `__init__.py`：空包标记。
+
+本目录没有修改 `InputDaemon.java`、`wx-touchd.py`、`console3.board.py`、镜像、服务或线上板。默认 socket 名称也刻意与现有 `wx-touch-N.sock` 不同。
+
+当前 PoC 只实现单点触摸，不是完整的多点触控协议。K 的支持范围是程序中的显式 Android→Linux 映射表；未映射键返回 `UNSUPPORTED_KEY`，绝不把 Android keycode 错当成 Linux keycode 直接发出。
+
+## 保留的命令与坐标语义
+
+### Raw（每行一条）
+
+```text
+T 540 1200       # down，35 ms，up
+D 540 1200       # down
+M 560 1300       # move
+U 560 1300       # up
+K 4              # Android KEYCODE_BACK，经映射后发送 Linux KEY_BACK
+P aGVsbG8=       # 设置剪贴板为 hello，再发送 Android KEYCODE_PASTE
+C aGVsbG8=       # 只设置剪贴板
+```
+
+P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有剪贴板适配器，所以这两条会明确返回 `CLIPBOARD_UNAVAILABLE`，且 P 不会继续发送粘贴键。
+
+### JSON（每行一个对象）
+
+```json
+{"a":"t","fx":0.5,"fy":0.5}
+{"a":"d","x":540,"y":1200}
+{"a":"m","x":560,"y":1300}
+{"a":"u","x":560,"y":1300}
+{"a":"k","code":4}
+{"a":"raw","line":"T 540 1200"}
+{"a":"p","data":"aGVsbG8="}
+{"a":"c","data":"aGVsbG8="}
+```
+
+动作别名保留 `tap/down/move/up/key`；另外提供 `paste/clip/clipboard`。成功响应保持现有核心字段：
+
+```json
+{"ok":true,"line":"T 540 1200","w":1080,"h":2400}
+```
+
+错误响应为 `{"ok":false,"error":"...","code":"..."}`。协议错误不终止进程；设备创建、写入或清理错误是致命错误，服务会进入清理并退出。
+
+坐标规则与 `wx-touchd.py` 一致：
+
+1. 同时给出 `x/y` 时使用绝对像素；只给其中一个会报错。
+2. 否则使用 `fx/fy`，缺省均为 `0.5`，分别乘以 `(width-1)` / `(height-1)`。
+3. 钳制到 `[0,width-1]` / `[0,height-1]`，再按现有 Python 桥的 `round` 语义转为整数。
+4. raw 浮点像素也按同样的钳制和取整规则落到整数 ABS 轴。
+
+默认屏幕为 `1080x2400`，运行时必须用 wx1 实际 `wm size` 核对，必要时传 `--width/--height`。旋转、显示缩放和 Android InputReader 的坐标映射仍需在目标机上验证。
+
+## 生命周期与故障恢复
+
+- 每实例两个独立 fd、两个独立虚拟设备，名称分别为 `g98-wxN-touch-poc` 和 `g98-wxN-keyboard-poc`。
+- 触摸使用 type-B MT tracking ID、`BTN_TOUCH`、`ABS_MT_POSITION_X/Y` 和兼容的 `ABS_X/Y`，每个动作以 `SYN_REPORT` 结束。
+- 重复 D 会先释放上一个 contact；正常 U 或 T 完成后清除按下状态。
+- 如果 key-up 或 touch-up 写入失败，按下状态会保留，关闭时先重试释放，再执行 `UI_DEV_DESTROY` 和 `close`。
+- SIGINT/SIGTERM、stdio EOF、致命设备错误都会进入清理。即使 SIGKILL 无法运行 Python 清理，内核也会在本进程最后一个 uinput fd 关闭时销毁其虚拟设备。
+- Unix socket 只替换同路径的 stale socket；活跃 socket 或非 socket 文件会被拒绝。退出时只在 inode 仍匹配的情况下删除自己创建的 socket。
+
+## 本机单元测试
+
+在仓库根目录运行：
+
+```sh
+python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
+```
+
+本次在 Windows 本机使用 Python 3.14.6 运行结果为 `Ran 27 tests ... OK`。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+
+这些测试**不验证**真实 ioctl 是否被目标内核接受，也不验证 Android 是否识别设备。
+
+## wx1 隔离验证建议
+
+以下步骤应只在可回滚的 wx1 验证环境中执行。不要停止或替换现有 `g98-wx-touchd@1`，不要复用生产 socket，不要把 PoC 写成系统服务。所有节点名都使用 PoC 专用名称。
+
+### 1. 暂存并做只读预检
+
+在宿主机执行：
+
+```sh
+install -d -m 0700 /tmp/g98-uinput-poc
+install -m 0600 cloudphone/host/uinput-bridge/uinput_bridge.py /tmp/g98-uinput-poc/
+install -m 0600 cloudphone/host/uinput-bridge/test_uinput_bridge.py /tmp/g98-uinput-poc/
+
+python3 --version
+uname -a
+ls -l /dev/uinput
+test -c /dev/uinput || sudo modprobe uinput
+docker inspect -f "{{.State.Running}}" wx1
+docker exec wx1 getprop sys.boot_completed
+docker exec wx1 wm size
+docker exec wx1 sh -c "ls -ld /dev/input; command -v getevent; getenforce"
+```
+
+内核需要 `CONFIG_INPUT=y`、evdev（通常 `CONFIG_INPUT_EVDEV=y`）以及 `CONFIG_INPUT_UINPUT=y` 或 `=m`。可根据目标机情况检查 `/proc/config.gz` 或 `/boot/config-$(uname -r)`。宿主进程必须能读写 `/dev/uinput`；容器是否能看到它并不是宿主 PoC 的前提。
+
+如果 uinput 是模块且目标策略允许，可在验证宿主上 `modprobe uinput`。不要为绕过错误而使用 `--privileged`、放宽整台容器或 `setenforce 0`。
+
+### 2. 生成 Android INPUT 配置（此步骤不创建输入设备）
+
+```sh
+cd /tmp/g98-uinput-poc
+python3 uinput_bridge.py --print-idc > Vendor_6770_Product_7574.idc
+python3 uinput_bridge.py --print-key-layout > Vendor_6770_Product_756b.kl
+```
+
+- IDC 文件名必须匹配触摸设备的 vendor/product：`Vendor_6770_Product_7574.idc`。它声明 `touchScreen` 且关闭 orientation-aware 二次旋转。
+- key layout 文件名必须匹配键盘：`Vendor_6770_Product_756b.kl`。它把本 PoC 的 Linux keycode 映射回要求的 Android keycode，包括 BACK、DPAD_CENTER 和 PASTE。
+- Android 通常从 `/vendor/usr/{idc,keylayout}`、`/system/usr/{idc,keylayout}` 等 INPUT 配置目录加载文件。放到 `/data/local/tmp` **不会**让 InputReader 自动加载。
+- 若这些分区只读，本次只能做内核事件验证。不要擅自 remount 线上镜像。要在 Android UI 层验证完整 K/触摸语义，需要在可回滚镜像、overlay 或临时挂载中安装这两个 root-owned、mode 0644、正确 SELinux context 的文件，并重载 InputReader。
+
+### 3. 前台启动独立 PoC
+
+根据实际 `wm size` 调整参数：
+
+```sh
+cd /tmp/g98-uinput-poc
+python3 uinput_bridge.py 1 --width 1080 --height 2400 \
+  --socket /tmp/g98-wx1-uinput-poc.sock
+```
+
+看到 `READY /tmp/g98-wx1-uinput-poc.sock` 后再继续。也可使用 `--stdio`，它打印 `READY` 后逐行读取命令，但 EOF 会立即销毁设备，不适合观察长期状态。
+
+启动失败时记录完整 errno。常见原因包括节点不存在、模块未加载、宿主用户无权限、内核不支持 `UI_DEV_SETUP/UI_ABS_SETUP` 或安全策略拒绝。当前后端使用 Linux 通用 `_IOC` 编码和原生 `input_event` ABI，尚未在目标 ARM/内核版本上实测。
+
+### 4. 按名称发现虚拟 event 节点
+
+event 编号不稳定，禁止硬编码。另开宿主终端：
+
+```sh
+for n in /sys/class/input/event*/device/name; do
+  name=$(cat "$n")
+  case "$name" in
+    g98-wx1-touch-poc|g98-wx1-keyboard-poc)
+      e=${n%/device/name}
+      printf "%s %s major:minor=%s\n" "$name" "$e" "$(cat "$e/dev")"
+      ;;
+  esac
+done
+```
+
+先按名称确认，再用 `evtest`（若宿主已安装）或 Android `getevent` 只读观察对应虚拟节点。不要对任何匹配到真实鼠标、键盘或触摸屏的节点执行写入。
+
+### 5. 检查 wx1 容器设备节点、设备 cgroup 与 SELinux
+
+```sh
+docker exec wx1 getevent -pl
+docker exec wx1 ls -l /dev/input
+```
+
+如果虚拟设备没有出现，不能据此判断 uinput 写入失败。当前仓库的 `vendor-init/vm.common.rc` 会在 early-init 删除并重建 `/dev/input`，而且容器不必然收到宿主 uevent。需要分别验证：
+
+1. **设备节点**：根据上一步 sysfs 中的 major:minor，在 wx1 为两台 PoC 设备分别建立专用字符节点，例如 `/dev/input/event-g98-touch-poc`。节点必须指向刚核对的虚拟设备，不能照抄示例编号。
+2. **设备 cgroup**：即使 `mknod` 成功，Docker 设备 cgroup 仍可能拒绝 open。`getevent` 出现 `EACCES/EPERM` 时，需要为目标实例设计最小 `--device`/cgroup 授权；本 PoC 不重建 wx1，也不自动扩大权限。
+3. **Android 用户与 SELinux**：节点 owner/group/mode 必须允许 inputflinger，SELinux type 必须匹配目标 Android 策略。参考同容器正常节点的 `ls -lZ` 和 AVC denial；优先使用策略已有的 `restorecon`/类型，不要盲目 `chcon` 或关闭 SELinux。
+4. **热插拔**：`getevent` 能读只证明 evdev 节点可用，不等于 InputReader 已接收。检查 EventHub/InputReader 日志。若手动 mknod 没触发热插拔，需要后续做临时 uevent/init 集成；不要重启一个会在 early-init 清空这些节点的容器并期待它们保留。
+
+一次性诊断节点的形式如下，**MAJOR/MINOR 必须替换为本次 sysfs 实值**：
+
+```sh
+docker exec wx1 mknod /dev/input/event-g98-touch-poc c MAJOR MINOR
+docker exec wx1 mknod /dev/input/event-g98-keyboard-poc c MAJOR MINOR
+docker exec wx1 sh -c "chown root:input /dev/input/event-g98-*-poc; chmod 0660 /dev/input/event-g98-*-poc"
+docker exec wx1 getevent -pl /dev/input/event-g98-touch-poc
+```
+
+如果任何一步被 cgroup 或 SELinux 拒绝，记录错误并停止在该边界；不要改用特权容器绕过。
+
+### 6. 发送命令并分层验收
+
+先用 `getevent -lt` 观察**已确认属于 PoC** 的触摸节点，再用标准库客户端发送：
+
+```sh
+python3 - /tmp/g98-wx1-uinput-poc.sock <<'PY'
+import socket
+import sys
+
+commands = [
+    '{"a":"t","fx":0.5,"fy":0.5}',
+    'D 100 200',
+    'M 150 250',
+    'U 150 250',
+    '{"a":"k","code":4}',
+    '{"a":"raw","line":"T 540 1200"}',
+    'P aGVsbG8=',
+]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    sock.connect(sys.argv[1])
+    stream = sock.makefile("rwb")
+    for command in commands:
+        stream.write(command.encode("utf-8") + b"\n")
+        stream.flush()
+        print(stream.readline().decode("utf-8").strip())
+PY
+```
+
+分层判断：
+
+- **内核层**：down 有新 tracking ID 和 `BTN_TOUCH=1`，move 更新坐标，up 有 tracking ID `-1` 和 `BTN_TOUCH=0`；K4 在键盘节点产生 Linux `KEY_BACK` down/up。
+- **Android 层**：应用实际点击/返回，且 EventHub/InputReader 无异常。只有安装并加载匹配的 IDC/key layout 后，才能把 Android 坐标和 K 的完整语义视为已验收。
+- **剪贴板层**：默认 P 返回 `CLIPBOARD_UNAVAILABLE` 是预期结果，不是触摸/键盘失败。
+
+### 7. 回滚
+
+前台按 Ctrl-C 或向 PoC PID 发 SIGTERM。进程应释放按下状态、销毁两台虚拟设备并删除自己的 socket。然后只清理本次创建的资源：
+
+```sh
+docker exec wx1 rm -f /dev/input/event-g98-touch-poc /dev/input/event-g98-keyboard-poc
+rm -f /tmp/g98-wx1-uinput-poc.sock
+rm -rf /tmp/g98-uinput-poc
+```
+
+如果曾安装 IDC/key layout，只删除对应两个 PoC 文件并恢复之前的镜像/overlay/挂载，再在可回滚环境中重载 InputReader。不要删除整个 `/dev/input`，不要回滚或重启现有 `wx-touchd.py`。现有 InputDaemon 通路未被本 PoC 修改，可继续作为生产回退。
+
+## 剪贴板兼容层
+
+uinput 只能产生输入事件，不能替代 Android ClipboardService。`InputBridge(..., clipboard=callback)` 预留了独立适配器：callback 接收 Unicode 文本，必须明确返回 `True` 才视为成功。C 只调用适配器；P 在成功后才发送 Android keycode 279（PASTE）。
+
+生产候选方案仍需单独实现和验证 binder 权限、Android 版本差异、目标包名、后台剪贴板限制与焦点状态。不得把“写入 uinput 成功”当成“剪贴板设置成功”。
+
+## 尚未验证的内核/容器边界
+
+- 目标板 `/dev/uinput`、模块、udev 和实际 ioctl/write ABI。
+- 每实例 event 节点分配、wx1 内可见性、设备 cgroup、SELinux 和 inputflinger 权限。
+- 手动节点是否触发 EventHub 热插拔，以及容器重启后的节点生命周期。
+- IDC/key layout 的实际安装位置、context、加载和 Android 版本兼容性。
+- 显示旋转、缩放、真实面板坐标和单点触摸手势兼容性。
+- 独立剪贴板兼容层。
+
+因此当前结果只是“协议和事件状态机已由假设备测试验证的 PoC”，不是已完成 wx1 端到端验收，更不是可直接替换生产 inputd 的实现。

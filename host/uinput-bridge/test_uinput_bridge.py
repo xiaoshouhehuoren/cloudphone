@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Portable tests; no test opens /dev/uinput or any event node."""
+import base64
+import unittest
+from unittest import mock
+
+import uinput_bridge as ub
+
+
+class FakeDevice:
+    def __init__(self):
+        self.events = []
+        self.close_count = 0
+        self.fail_at = None
+        self.emit_count = 0
+
+    def emit(self, event_type, code, value):
+        self.emit_count += 1
+        if self.emit_count == self.fail_at:
+            raise ub.UinputError("injected emit failure")
+        self.events.append((event_type, code, value))
+
+    def syn(self):
+        self.events.append((ub.EV_SYN, ub.SYN_REPORT, 0))
+
+    def close(self):
+        self.close_count += 1
+
+    def frames(self):
+        frames = []
+        current = []
+        for event in self.events:
+            if event[:2] == (ub.EV_SYN, ub.SYN_REPORT):
+                frames.append(current)
+                current = []
+            else:
+                current.append(event)
+        if current:
+            frames.append(current)
+        return frames
+
+
+class BridgeTestCase(unittest.TestCase):
+    def setUp(self):
+        self.touch = FakeDevice()
+        self.keyboard = FakeDevice()
+        self.sleeps = []
+        self.bridge = ub.InputBridge(
+            self.touch, self.keyboard, sleeper=self.sleeps.append,
+        )
+
+    def tearDown(self):
+        self.bridge.close()
+
+    def assertOK(self, line):
+        response = self.bridge.handle_line(line)
+        self.assertIsNotNone(response)
+        self.assertTrue(response["ok"], response)
+        return response
+
+
+class ParsingTests(BridgeTestCase):
+    def test_json_absolute_coordinates_take_precedence(self):
+        command = ub.parse_json('{"a":"down","x":5.4,"y":6.6,"fx":1,"fy":1}')
+        self.assertEqual((command.action, command.x, command.y), ("D", 5, 7))
+
+    def test_json_normalized_defaults_and_center(self):
+        command = ub.parse_json('{"a":"t"}')
+        self.assertEqual((command.x, command.y), (540, 1200))
+        partial = ub.parse_json('{"a":"m","fx":0,"fy":1}')
+        self.assertEqual((partial.x, partial.y), (0, 2399))
+
+    def test_coordinate_boundaries_and_clamping(self):
+        cases = [
+            ("T -100 9999", (0, 2399)),
+            ('{"a":"t","fx":-1,"fy":2}', (0, 2399)),
+            ('{"a":"t","x":1079.4,"y":2399.4}', (1079, 2399)),
+            ('{"a":"t","x":0,"y":0}', (0, 0)),
+        ]
+        for line, expected in cases:
+            with self.subTest(line=line):
+                command = ub.parse_line(line)
+                self.assertEqual((command.x, command.y), expected)
+
+    def test_raw_alias_and_keycode(self):
+        command = ub.parse_json('{"a":"raw","line":"T 12 34"}')
+        self.assertEqual((command.action, command.x, command.y), ("T", 12, 34))
+        key = ub.parse_json('{"a":"key","code":"4"}')
+        self.assertEqual((key.action, key.keycode), ("K", 4))
+
+    def test_raw_subpixel_coordinates_round_like_existing_python_bridge(self):
+        command = ub.parse_raw("M 1.2 3.6")
+        self.assertEqual((command.x, command.y), (1, 4))
+
+    def test_blank_line_is_ignored(self):
+        self.assertIsNone(self.bridge.handle_line("  \n"))
+        self.assertEqual(self.touch.events, [])
+
+    def test_invalid_input_never_emits(self):
+        invalid = [
+            "nonsense", "t 1 2", "T 1", "T 1 2 3", "T nan 2", "T inf 2",
+            "K", "K -1", "K 1001", "K 1.5", "P", "P %%%",
+            "[]", "{bad json}", '{"a":4}', '{"a":"unknown"}',
+            '{"a":"t","x":1}', '{"a":"t","x":true,"y":2}',
+            '{"a":"t","fx":"nan"}', '{"a":"k"}',
+            '{"a":"k","code":true}', '{"a":"k","code":1.5}',
+            '{"a":"raw","line":3}', '{"a":"p","data":"%%%"}',
+            '{"a":"c","data":"/+A="}', '{"a":"p","data":null}',
+        ]
+        for line in invalid:
+            with self.subTest(line=line):
+                response = self.bridge.handle_line(line)
+                self.assertIsNotNone(response)
+                self.assertFalse(response["ok"], response)
+                self.assertIn("error", response)
+        self.assertEqual(self.touch.events, [])
+        self.assertEqual(self.keyboard.events, [])
+
+
+class TouchEventTests(BridgeTestCase):
+    def test_down_move_up_frames(self):
+        self.assertOK("D 10 20")
+        self.assertOK("M 30 40")
+        self.assertOK("U 30 40")
+        frames = self.touch.frames()
+        self.assertEqual(len(frames), 3)
+        down, move, up = frames
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, 1), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_X, 10), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_Y, 20), down)
+        self.assertIn((ub.EV_KEY, ub.BTN_TOUCH, 1), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_X, 10), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_Y, 20), down)
+        self.assertNotIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, 1), move)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_X, 30), move)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_Y, 40), move)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1), up)
+        self.assertIn((ub.EV_KEY, ub.BTN_TOUCH, 0), up)
+
+    def test_tracking_ids_change_between_contacts(self):
+        self.assertOK("D 1 1")
+        self.assertOK("U 1 1")
+        self.assertOK("D 2 2")
+        self.assertOK("U 2 2")
+        tracking = [
+            value
+            for frame in self.touch.frames()
+            for event_type, code, value in frame
+            if (event_type, code) == (ub.EV_ABS, ub.ABS_MT_TRACKING_ID) and value >= 0
+        ]
+        self.assertEqual(tracking, [1, 2])
+
+    def test_repeated_down_recovers_previous_contact(self):
+        self.assertOK("D 1 1")
+        self.assertOK("D 2 2")
+        frames = self.touch.frames()
+        self.assertEqual(len(frames), 3)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1), frames[1])
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, 2), frames[2])
+
+    def test_tap_preserves_35ms_delay(self):
+        response = self.assertOK('{"a":"tap","fx":0.5,"fy":0.5}')
+        self.assertEqual(response["line"], "T 540 1200")
+        self.assertEqual(response["w"], 1080)
+        self.assertEqual(response["h"], 2400)
+        self.assertEqual(self.sleeps, [0.035])
+        self.assertEqual(len(self.touch.frames()), 2)
+
+    def test_tap_releases_when_sleep_is_interrupted(self):
+        def interrupted(_delay):
+            raise RuntimeError("interrupted")
+        self.bridge.sleeper = interrupted
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.bridge.execute(ub.Command("T", x=1, y=2))
+        frames = self.touch.frames()
+        self.assertEqual(len(frames), 2)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1), frames[-1])
+
+    def test_close_releases_active_touch_and_destroys_devices(self):
+        self.assertOK("D 100 200")
+        self.bridge.close()
+        self.assertIn(
+            (ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1),
+            self.touch.frames()[-1],
+        )
+        self.assertEqual(self.touch.close_count, 1)
+        self.assertEqual(self.keyboard.close_count, 1)
+        self.bridge.close()
+        self.assertEqual(self.touch.close_count, 1)
+        self.assertEqual(self.keyboard.close_count, 1)
+
+    def test_failed_release_is_retried_by_close(self):
+        self.assertOK("D 1 2")
+        before_failure = self.touch.emit_count
+        self.touch.fail_at = before_failure + 1
+        with self.assertRaises(ub.UinputError):
+            self.bridge.handle_line("U 1 2")
+        self.assertTrue(self.bridge._touch_active)
+        self.bridge.close()
+        self.assertFalse(self.bridge._touch_active)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1), self.touch.frames()[-1])
+
+
+class KeyAndClipboardTests(BridgeTestCase):
+    def test_android_keycodes_map_to_linux_down_up(self):
+        self.assertOK('{"a":"k","code":4}')
+        self.assertOK("K 66")
+        self.assertEqual(self.keyboard.events, [
+            (ub.EV_KEY, 158, 1), (ub.EV_SYN, ub.SYN_REPORT, 0),
+            (ub.EV_KEY, 158, 0), (ub.EV_SYN, ub.SYN_REPORT, 0),
+            (ub.EV_KEY, 28, 1), (ub.EV_SYN, ub.SYN_REPORT, 0),
+            (ub.EV_KEY, 28, 0), (ub.EV_SYN, ub.SYN_REPORT, 0),
+        ])
+
+    def test_letter_mapping_is_not_linear_linux_keycode_arithmetic(self):
+        self.assertEqual(ub.ANDROID_TO_LINUX_KEY[29], 30)  # A
+        self.assertEqual(ub.ANDROID_TO_LINUX_KEY[30], 48)  # B
+        self.assertEqual(ub.ANDROID_TO_LINUX_KEY[54], 44)  # Z
+
+    def test_unmapped_key_fails_without_events(self):
+        for code in (0, 999):
+            response = self.bridge.handle_line("K %d" % code)
+            self.assertFalse(response["ok"])
+            self.assertEqual(response["code"], "UNSUPPORTED_KEY")
+        self.assertEqual(self.keyboard.events, [])
+
+    def test_failed_key_up_is_released_on_close(self):
+        self.keyboard.fail_at = 2
+        with self.assertRaises(ub.UinputError):
+            self.bridge.handle_line("K 4")
+        self.bridge.close()
+        self.assertEqual(self.keyboard.events[-2:], [
+            (ub.EV_KEY, 158, 0), (ub.EV_SYN, ub.SYN_REPORT, 0),
+        ])
+
+    def test_clipboard_requires_independent_adapter(self):
+        payload = base64.b64encode("你好".encode("utf-8")).decode("ascii")
+        for action in ("P", "C"):
+            response = self.bridge.handle_line("%s %s" % (action, payload))
+            self.assertFalse(response["ok"])
+            self.assertEqual(response["code"], "CLIPBOARD_UNAVAILABLE")
+        self.assertEqual(self.keyboard.events, [])
+
+    def test_clipboard_adapter_and_paste_key(self):
+        texts = []
+        self.bridge.clipboard = lambda text: texts.append(text) or True
+        payload = base64.b64encode("你好".encode("utf-8")).decode("ascii")
+        self.assertOK("C %s" % payload)
+        self.assertEqual(self.keyboard.events, [])
+        self.assertOK('{"a":"paste","data":"%s"}' % payload)
+        self.assertEqual(texts, ["你好", "你好"])
+        self.assertEqual(self.keyboard.events, [
+            (ub.EV_KEY, 135, 1), (ub.EV_SYN, ub.SYN_REPORT, 0),
+            (ub.EV_KEY, 135, 0), (ub.EV_SYN, ub.SYN_REPORT, 0),
+        ])
+
+    def test_rejected_clipboard_never_sends_paste_key(self):
+        self.bridge.clipboard = lambda _text: False
+        payload = base64.b64encode(b"text").decode("ascii")
+        response = self.bridge.handle_line("P %s" % payload)
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["code"], "CLIPBOARD_FAILED")
+        self.assertEqual(self.keyboard.events, [])
+
+
+class UinputWriteTests(unittest.TestCase):
+    def _open_fake_fd(self):
+        device = ub.UinputDevice("write-test", "keyboard", 1080, 2400)
+        device._fd = 123
+        device._created = True
+        return device
+
+    def test_emit_packs_one_complete_native_input_event(self):
+        device = self._open_fake_fd()
+        with mock.patch.object(ub.os, "write", return_value=ub._EVENT_STRUCT.size) as write:
+            device.emit(ub.EV_KEY, 158, 1)
+        self.assertEqual(write.call_count, 1)
+        fd, packet = write.call_args[0]
+        self.assertEqual(fd, 123)
+        self.assertEqual(len(packet), ub._EVENT_STRUCT.size)
+        _sec, _usec, event_type, code, value = ub._EVENT_STRUCT.unpack(packet)
+        self.assertEqual((event_type, code, value), (ub.EV_KEY, 158, 1))
+
+    def test_short_input_event_write_is_fatal_not_split(self):
+        device = self._open_fake_fd()
+        with mock.patch.object(ub.os, "write", return_value=ub._EVENT_STRUCT.size - 1) as write:
+            with self.assertRaisesRegex(ub.UinputError, "short input_event write"):
+                device.emit(ub.EV_KEY, 158, 1)
+        self.assertEqual(write.call_count, 1)
+
+
+class ConfigurationAndSafetyTests(unittest.TestCase):
+    def test_real_backend_rejects_event_nodes_before_platform_checks(self):
+        for path in ("/dev/input/event0", "/tmp/not-uinput"):
+            with self.subTest(path=path):
+                device = ub.UinputDevice("safety-test", "touch", 1080, 2400, path=path)
+                with self.assertRaisesRegex(ub.UinputError, "refusing non-uinput path"):
+                    device.create()
+
+    def test_generated_android_input_configuration(self):
+        layout = ub.key_layout_text()
+        self.assertIn("Vendor_6770_Product_756b.kl", layout)
+        self.assertIn("key 158 BACK", layout)
+        self.assertIn("key 353 DPAD_CENTER", layout)
+        self.assertIn("key 135 PASTE", layout)
+        idc = ub.idc_text()
+        self.assertIn("Vendor_6770_Product_7574.idc", idc)
+        self.assertIn("touch.deviceType = touchScreen", idc)
+        self.assertIn("touch.orientationAware = 0", idc)
+
+    def test_linux_key_mapping_is_one_to_one(self):
+        linux_codes = list(ub.ANDROID_TO_LINUX_KEY.values())
+        self.assertEqual(len(linux_codes), len(set(linux_codes)))
+
+    def test_native_uinput_setup_layout_sizes(self):
+        self.assertEqual(ub._SETUP_STRUCT.size, 92)
+        self.assertEqual(ub._ABS_SETUP_STRUCT.size, 28)
+        self.assertIn(ub._EVENT_STRUCT.size, (16, 24))
+
+
+if __name__ == "__main__":
+    unittest.main()
