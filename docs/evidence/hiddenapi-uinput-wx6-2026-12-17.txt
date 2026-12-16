@@ -1,0 +1,88 @@
+# hidden-API image uinput isolation evidence (2026-12-17 02:28–02:31 +08:00)
+
+Host: wx1 cloudphone host (same host as production wx1–wx5).
+Image: g98/redroid-panthor-rt:13-fuxi-v14-hiddenapi
+Image ID: sha256:3cdae6a5083b381e1a1560dcf9eaf99e917efe4d4d3cc7959fb37b1265b6252a
+Container: wx6 (temporary, --network none, empty /tmp/g98-hiddenapi-uinput-data)
+Service: g98-hiddenapi-uinput-poc@6.service (temporary isolated template + managed drop-in)
+Staging: /srv/g98-hiddenapi-uinput-poc (candidate files; not production paths)
+Screenshot: docs/evidence/hiddenapi-uinput-wx6-2026-12-17.png
+Screenshot SHA-256: 4f720387e3a3bf5d249d9c25b7355cc538450cba59e55929bd3ebb7c14a8a331 (101430 bytes)
+
+## Container and service before test
+
+BOOT_COMPLETED after 76s
+ro.build.type=user
+ro.debuggable=0
+ro.build.tags=release-keys
+sdk=33
+policy=
+
+START_RC=0 elapsed=4s
+ActiveState=active
+SubState=running
+ExecMainStatus=0
+Result=success
+
+provisioned wx6: nodes=2 configs=2 helper=managed
+ready file: /run/g98/wx-touch-6-poc.sock.ready
+provisioning ready
+
+## Input registration and device config
+
+    2: g98-wx6-keyboard-poc
+      KeyLayoutFile: /data/system/devices/keylayout/Vendor_6770_Product_756b.kl
+    1: g98-wx6-touch-poc
+      ConfigurationFile: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+  Device 3: g98-wx6-keyboard-poc
+  Device 2: g98-wx6-touch-poc
+
+Host /sys/class/input:
+/sys/class/input/event6/device/name: g98-wx6-touch-poc
+/sys/class/input/event7/device/name: g98-wx6-keyboard-poc
+
+Default IME: com.android.inputmethod.latin/.LatinIME
+Helper package: package:com.g98.texthelper
+Config directory: /data/system/devices (created by provisioning)
+
+## UI actions through the isolated uinput service
+
+T 540 860  -> SettingsHomepageActivity -> com.android.settings/.SubSettings
+K 4        -> SettingsHomepageActivity
+T 540 635  -> returned ok=true but did not focus the search field (same limitation as wx1)
+System `input tap 540 635` -> com.android.settings.intelligence/.search.SearchActivity
+mInputShown=true
+mServedView=android.widget.SearchView$SearchAutoComplete{... android:id/search_src_text ...}
+Paste `G98 hiddenAPI 输入 ✅` through uinput bridge (base64 Rzk4IGhpZGRlbkFQSSDovpPlhaUg4pyF)
+-> {"ok": true, ...}
+
+After paste:
+topResumedActivity=com.android.settings.intelligence/.search.SearchActivity
+mInputShown=true
+Screenshot shows `G98 hiddenAPI 输入 ✅` in the focused search field.
+The helper paste was performed while LatinIME remained the default IME.
+
+## Cleanup verification
+
+systemctl stop g98-hiddenapi-uinput-poc@6.service -> STOP_RC=0
+Journal: stopping -> removed wx6 -> Deactivated successfully; ExecMainStatus=0, Result=success
+uinput_systemd.py uninstall 6 -> {"removed": true}
+Containers after cleanup: wx1 wx2 wx3 wx4 wx5 only (wx6 removed)
+Template/staging/state/data/tar: ABSENT
+Temporary unit LoadState=not-found; ActiveState=inactive
+Host g98 devices: none
+Socket leftovers: NONE
+
+## Production untouched after cleanup
+
+/srv/redroid/wx-touchd.py sha256 8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa
+/root/console3.py       sha256 82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858
+Production g98-wx-touchd service: inactive
+wx1 container: running
+wx1 helper package: absent
+wx1 /data/system/devices: ABSENT
+wx1 default IME: com.android.inputmethod.latin/.LatinIME
+
+No production console3, wx-touchd, touch_backend, dashboard environment, or production container
+was modified or restarted in this test. The temporary hidden-API container wx6 was created with
+--network none and empty data and removed after the test.
