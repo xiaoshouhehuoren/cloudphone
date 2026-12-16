@@ -12,6 +12,8 @@ set -euo pipefail
 WORK_DIR="${1:-/root/rt_v89}"
 TAG="${2:-g98/redroid-panthor-rt:13-fuxi-v6}"
 VINTF_SRC="${3:-}"
+BASE_IMAGE="${G98_BASE_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v3}"
+ENFORCE_HIDDEN_API="${G98_ENFORCE_HIDDEN_API:-0}"
 
 cd "$WORK_DIR"
 
@@ -65,9 +67,17 @@ chmod 0644 framework_v89.jar rt.dex libsalespartner_rt.so agent-signed.apk probe
   redroid.common.rc hwcomposer.mt6983.so hwcomposer.redroid.so atmodem.rc
 chmod 0755 g98-sensors.sh camera.provider-2.4-service gpu_config.sh mtk-radio-engine
 
+# Opt-in hidden-API enforcement: build a separate cleaned base image (never overwrite the
+# source tag) and derive the RT image from it.  Disabled by default.
+if [[ "$ENFORCE_HIDDEN_API" == "1" ]]; then
+  CLEAN_BASE="${BASE_IMAGE}-hiddenapi"
+  bash "$(dirname -- "$0")/build_hiddenapi_enforced.sh" "$BASE_IMAGE" "$CLEAN_BASE"
+  BASE_IMAGE="$CLEAN_BASE"
+fi
+
 # NOTE: Redroid container image has no /bin/sh for Dockerfile RUN layers; use host chmod + pure COPY.
-cat > Dockerfile <<'EOF'
-FROM g98/redroid-panthor-rt:13-fuxi-v3
+cat > Dockerfile <<EOF
+FROM $BASE_IMAGE
 
 COPY camera.provider-2.4-service /vendor/bin/hw/android.hardware.camera.provider@2.4-service
 COPY framework_v89.jar /system/framework/framework.jar

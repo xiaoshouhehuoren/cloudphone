@@ -35,11 +35,17 @@ SOCK_DIR = "/run/g98"
 DEFAULT_SCREEN = (1080, 2400)
 ENV_KEYS = ("ANDROID_", "BOOTCLASSPATH=", "SYSTEMSERVERCLASSPATH=")
 RAW_RE = re.compile(r"^[DMTUK](?:\s+-?\d+(?:\.\d+)?){1,2}$")
+UINPUT_SCRIPT = "/srv/redroid/uinput_bridge.py"
+BACKENDS = ("inputd", "uinput")
 
 
 class Bridge:
-    def __init__(self, n):
+    def __init__(self, n, backend="inputd", uinput_script=UINPUT_SCRIPT):
+        if backend not in BACKENDS:
+            raise ValueError("unknown touch backend: %s" % backend)
         self.n = n
+        self.backend = backend
+        self.uinput_script = uinput_script
         self.name = "wx%d" % n
         self.sock_path = os.path.join(SOCK_DIR, "wx-touch-%d.sock" % n)
         self.env_path = os.path.join(SOCK_DIR, "wx-touch-%d.env" % n)
@@ -155,21 +161,33 @@ class Bridge:
                 self._kill_locked()
             if not self.wait_container():
                 raise RuntimeError("container %s not booted" % self.name)
-            self.ensure_jar()
-            env_ok = False
-            for _ in range(30):
-                if self.build_env():
-                    env_ok = True
-                    break
-                time.sleep(1)
-            if not env_ok:
-                raise RuntimeError("cannot obtain Android boot classpath")
+            if self.backend == "inputd":
+                self.ensure_jar()
+                env_ok = False
+                for _ in range(30):
+                    if self.build_env():
+                        env_ok = True
+                        break
+                    time.sleep(1)
+                if not env_ok:
+                    raise RuntimeError("cannot obtain Android boot classpath")
             self.refresh_screen()
             self.ready.clear()
-            cmd = [
-                "docker", "exec", "-i", "--env-file", self.env_path,
-                self.name, "sh", "-c", "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi",
-            ]
+            if self.backend == "uinput":
+                # Host-side uinput PoC: same READY/stdio protocol, no app_process or
+                # docker exec delivers events.  Requires the bridge script and a
+                # working /dev/uinput; containers must still see the event nodes.
+                if not os.path.isfile(self.uinput_script):
+                    raise RuntimeError("missing uinput bridge: %s" % self.uinput_script)
+                cmd = [
+                    sys.executable, self.uinput_script, str(self.n), "--stdio",
+                    "--width", str(self.screen[0]), "--height", str(self.screen[1]),
+                ]
+            else:
+                cmd = [
+                    "docker", "exec", "-i", "--env-file", self.env_path,
+                    self.name, "sh", "-c", "if [ -x /system/bin/mtk-console ]; then exec /system/bin/mtk-console /data/local/tmp inputd.InputDaemon; else exec /system/bin/app_process /data/local/tmp inputd.InputDaemon; fi",
+                ]
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=True,
@@ -177,7 +195,7 @@ class Bridge:
             threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         if not self.ready.wait(45):
             raise RuntimeError("inputd did not print READY")
-        self.log("inputd ready pid=%s" % self.proc.pid)
+        self.log("%s ready pid=%s" % (self.backend, self.proc.pid))
 
     def _kill_locked(self):
         p, self.proc = self.proc, None
@@ -246,7 +264,10 @@ class Bridge:
         return {"ok": True, "line": line, "w": self.screen[0], "h": self.screen[1]}
 
 
-class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+_UnixBase = getattr(socketserver, "UnixStreamServer", socketserver.TCPServer)
+
+
+class _UnixServer(socketserver.ThreadingMixIn, _UnixBase):
     daemon_threads = True
     allow_reuse_address = True
 
@@ -286,12 +307,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("n", type=int, help="container number, e.g. 1 for wx1")
     parser.add_argument("--tcp", default="", help="optional loopback TCP bind, e.g. 127.0.0.1:18101")
+    parser.add_argument("--backend", default=os.environ.get("G98_TOUCH_BACKEND", "inputd"), choices=BACKENDS, help="touch backend (default inputd)")
+    parser.add_argument("--uinput-script", default=os.environ.get("G98_UINPUT_SCRIPT", UINPUT_SCRIPT), help="host uinput bridge script for --backend uinput")
     args = parser.parse_args()
     if not 1 <= args.n <= 99:
         parser.error("n must be 1..99")
 
     os.makedirs(SOCK_DIR, exist_ok=True)
-    bridge = Bridge(args.n)
+    bridge = Bridge(args.n, backend=args.backend, uinput_script=args.uinput_script)
     _Handler.bridge = bridge
     try:
         os.unlink(bridge.sock_path)

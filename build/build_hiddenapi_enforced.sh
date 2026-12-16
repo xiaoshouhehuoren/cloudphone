@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT INT TERM HUP
 
 CID=$(docker create --entrypoint /system/bin/true "$BASE")
-for rel in vendor/build.prop system/build.prop product/build.prop system_ext/build.prop odm/build.prop; do
+for rel in system/build.prop vendor/build.prop odm/etc/build.prop product/etc/build.prop system_ext/etc/build.prop vendor_dlkm/etc/build.prop vendor/odm_dlkm/etc/build.prop; do
   mkdir -p -- "$WORK/$(dirname -- "$rel")"
   # Missing partition-specific files are normal; docker cp failure is not fatal here.
   docker cp "$CID:/$rel" "$WORK/$rel" >/dev/null 2>&1 || rm -f -- "$WORK/$rel"
