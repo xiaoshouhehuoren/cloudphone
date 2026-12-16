@@ -1,0 +1,59 @@
+G98 uinput production baseline snapshot — wx1 host
+=================================================
+
+Date: 2026-12-17 02:38 +08:00 (manifest created_at 2026-12-16T18:38:07+00:00)
+Host: bdy-g98 (wx1)
+Tool: cloudphone/host/uinput-bridge/uinput_rollout.py snapshot
+Destination: /var/backups/g98-uinput-rollout-wx1-2026-12-17 (new directory, mode 0700)
+
+This action only reads production files and writes a new backup directory. It
+does not edit, restart, or reconfigure any production service or container.
+
+Verified source files
+---------------------
+console3              /root/console3.py
+  sha256 82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858
+  bytes 437393, mode 0644, owner 0:0
+wx_touchd             /srv/redroid/wx-touchd.py
+  sha256 8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa
+  bytes 11726, mode 0755, owner 0:0
+dashboard_unit        /etc/systemd/system/g98-dashboard.service
+  sha256 503815c3b4e39655cce4846192c6bd1ebbdbd670f3165c5da9416dd2a12036e0
+  bytes 231, mode 0644, owner 0:0
+wx_touchd_template    /etc/systemd/system/g98-wx-touchd@.service
+  sha256 720d89ecb57f79d80955b7ed8e3ef905fb559cee449928fc04db3b9ebe493133
+  bytes 306, mode 0644, owner 0:0
+touch_backend         /root/touch_backend.py
+  absent (optional pre-switch source; recorded in missing_optional)
+
+The four required source hashes matched the expected values passed with
+--expect before the snapshot was written. A second sha256sum over the copied
+files matched the source hashes, and the copied modes remained 0644, 0755,
+0644, and 0644.
+
+Manifest
+--------
+Path: /var/backups/g98-uinput-rollout-wx1-2026-12-17/manifest.json
+sha256 bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0
+source_files_modified=false
+files=4
+missing_optional=touch_backend
+Repository copy: docs/evidence/uinput-production-snapshot-2026-12-17.json
+
+Restore note
+------------
+This backup captures the reviewed production baseline files only. Existing
+dashboard drop-ins (ota-public.conf and override.conf) were not copied because
+the planned switch leaves them untouched. Any future switch must add and later
+remove only the new G98-managed opt-in; restore the four files from this backup
+only if their hashes no longer match the manifest.
+
+Post-snapshot check
+-------------------
+The temporary host tool staging directory /tmp/g98-uinput-snapshot-tool was
+removed. The backup remains in place. Production source hashes were unchanged
+after the snapshot: console3 82012b34..., wx-touchd 8684f75d..., dashboard
+unit 503815c3..., touchd template 720d89ec.... g98-dashboard.service remained
+active, production g98-wx-touchd@1 remained inactive, wx1 remained running on
+g98/redroid-panthor-rt:13-fuxi-v14, wx1 had no helper package, and the host
+had no g98-* input devices. No production service or container was restarted.

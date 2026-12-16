@@ -6,6 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import contextlib
+import hashlib
+import io
+import json
+import os
+import stat
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -228,6 +234,114 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(rollout._has_touch_env('FOO=1 "G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput"'))
         self.assertFalse(rollout._has_touch_env("G98_RTC_FPS=30"))
         self.assertFalse(rollout._has_touch_env("XG98_TOUCH_BACKEND=uinput"))
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="g98-uinput-snapshot-")
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.prod = self.base / "prod"
+        self.prod.mkdir()
+        self.contents = {
+            "console3": b"# production console3\n",
+            "wx_touchd": b"# production wx-touchd\n",
+            "dashboard_unit": b"[Service]\nExecStart=/usr/bin/python3 /root/console3.py\n",
+            "wx_touchd_template": b"[Service]\nExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i\n",
+        }
+        self.sources = {
+            "console3": str(self.prod / "console3.py"),
+            "wx_touchd": str(self.prod / "wx-touchd.py"),
+            "dashboard_unit": str(self.prod / "g98-dashboard.service"),
+            "wx_touchd_template": str(self.prod / "g98-wx-touchd@.service"),
+            "touch_backend": str(self.prod / "missing-touch-backend.py"),
+        }
+        for label in self.contents:
+            path = Path(self.sources[label])
+            path.write_bytes(self.contents[label])
+            os.chmod(path, 0o640)
+        self.expected = {
+            label: hashlib.sha256(data).hexdigest()
+            for label, data in self.contents.items()
+        }
+        self.output = self.base / "backup"
+
+    def snapshot(self, **overrides):
+        values = dict(sources=self.sources, expected_sha256=self.expected)
+        values.update(overrides)
+        return rollout.snapshot(str(self.output), **values)
+
+    def test_snapshot_copies_required_sources_and_writes_manifest(self):
+        manifest = self.snapshot()
+        self.assertEqual(
+            set(manifest["files"]), set(self.contents))
+        self.assertEqual(manifest["missing_optional"], ["touch_backend"])
+        self.assertFalse(manifest["source_files_modified"])
+        self.assertEqual(manifest["output_dir"], str(self.output.resolve()))
+        for label, data in self.contents.items():
+            record = manifest["files"][label]
+            copied = self.output / record["backup_path"]
+            self.assertEqual(copied.read_bytes(), data)
+            self.assertEqual(stat.S_IMODE(copied.stat().st_mode), 0o640)
+            self.assertEqual(record["sha256"], self.expected[label])
+            self.assertEqual(record["bytes"], len(data))
+            self.assertEqual(record["source_path"], self.sources[label])
+            self.assertTrue(record["required"])
+        on_disk = json.loads((self.output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["files"], manifest["files"])
+        self.assertEqual(on_disk["expected_sha256"], self.expected)
+        self.assertFalse(any(self.base.glob("backup.tmp-*")))
+
+    def test_snapshot_refuses_existing_output_without_overwriting(self):
+        self.output.mkdir()
+        marker = self.output / "keep.txt"
+        marker.write_text("keep", encoding="utf-8")
+        with self.assertRaisesRegex(rollout.RolloutError, "already exists"):
+            self.snapshot()
+        self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_snapshot_refuses_hash_mismatch_without_creating_output(self):
+        wrong = dict(self.expected)
+        wrong["console3"] = "0" * 64
+        with self.assertRaisesRegex(rollout.RolloutError, "sha256 mismatch for console3"):
+            self.snapshot(expected_sha256=wrong)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(any(self.base.glob("backup.tmp-*")))
+
+    def test_snapshot_refuses_missing_required_source_without_creating_output(self):
+        Path(self.sources["console3"]).unlink()
+        with self.assertRaisesRegex(rollout.RolloutError, "missing required source console3"):
+            self.snapshot()
+        self.assertFalse(self.output.exists())
+
+    def test_snapshot_refuses_symlink_source(self):
+        target = self.prod / "real-console3.py"
+        target.write_bytes(self.contents["console3"])
+        Path(self.sources["console3"]).unlink()
+        Path(self.sources["console3"]).symlink_to(target)
+        with self.assertRaisesRegex(rollout.RolloutError, "refusing symlink source console3"):
+            self.snapshot()
+        self.assertFalse(self.output.exists())
+
+    def test_cli_snapshot_writes_manifest(self):
+        stdout = io.StringIO()
+        argv = [
+            "snapshot",
+            "--output-dir", str(self.output),
+            "--console3", self.sources["console3"],
+            "--wx-touchd", self.sources["wx_touchd"],
+            "--dashboard-unit-path", self.sources["dashboard_unit"],
+            "--wx-touchd-template-path", self.sources["wx_touchd_template"],
+            "--touch-backend", self.sources["touch_backend"],
+        ]
+        for label, digest in self.expected.items():
+            argv.extend(["--expect", "%s=%s" % (label, digest)])
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(rollout.main(argv), 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["missing_optional"], ["touch_backend"])
+        self.assertTrue((self.output / "manifest.json").is_file())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,69 @@
+{
+  "created_at": "2026-12-16T18:38:07+00:00",
+  "expected_sha256": {
+    "console3": "82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858",
+    "dashboard_unit": "503815c3b4e39655cce4846192c6bd1ebbdbd670f3165c5da9416dd2a12036e0",
+    "wx_touchd": "8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa",
+    "wx_touchd_template": "720d89ecb57f79d80955b7ed8e3ef905fb559cee449928fc04db3b9ebe493133"
+  },
+  "files": {
+    "console3": {
+      "backup_path": "files/console3__console3.py",
+      "bytes": 437393,
+      "gid": 0,
+      "mode": "0644",
+      "present": true,
+      "required": true,
+      "sha256": "82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858",
+      "source_path": "/root/console3.py",
+      "uid": 0
+    },
+    "dashboard_unit": {
+      "backup_path": "files/dashboard_unit__g98-dashboard.service",
+      "bytes": 231,
+      "gid": 0,
+      "mode": "0644",
+      "present": true,
+      "required": true,
+      "sha256": "503815c3b4e39655cce4846192c6bd1ebbdbd670f3165c5da9416dd2a12036e0",
+      "source_path": "/etc/systemd/system/g98-dashboard.service",
+      "uid": 0
+    },
+    "wx_touchd": {
+      "backup_path": "files/wx_touchd__wx-touchd.py",
+      "bytes": 11726,
+      "gid": 0,
+      "mode": "0755",
+      "present": true,
+      "required": true,
+      "sha256": "8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa",
+      "source_path": "/srv/redroid/wx-touchd.py",
+      "uid": 0
+    },
+    "wx_touchd_template": {
+      "backup_path": "files/wx_touchd_template__g98-wx-touchd@.service",
+      "bytes": 306,
+      "gid": 0,
+      "mode": "0644",
+      "present": true,
+      "required": true,
+      "sha256": "720d89ecb57f79d80955b7ed8e3ef905fb559cee449928fc04db3b9ebe493133",
+      "source_path": "/etc/systemd/system/g98-wx-touchd@.service",
+      "uid": 0
+    }
+  },
+  "hostname": "bdy-g98",
+  "kind": "g98-uinput-production-snapshot",
+  "missing_optional": [
+    "touch_backend"
+  ],
+  "output_dir": "/var/backups/g98-uinput-rollout-wx1-2026-12-17",
+  "required_sources": [
+    "console3",
+    "wx_touchd",
+    "dashboard_unit",
+    "wx_touchd_template"
+  ],
+  "schema": 1,
+  "source_files_modified": false
+}
