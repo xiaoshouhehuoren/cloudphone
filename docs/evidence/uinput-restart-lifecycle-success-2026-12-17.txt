@@ -1,0 +1,168 @@
+== timestamp ==
+2026-12-17T03:03:12+08:00
+== units ==
+MainPID=0
+Result=success
+NRestarts=0
+ExecMainStatus=0
+Id=g98-restart-poc@6.service
+PartOf=
+After=systemd-journald.socket sysinit.target "system-g98\\x2drestart\\x2dpoc.slice" docker.service basic.target
+ActiveState=active
+SubState=exited
+
+MainPID=2091455
+Result=success
+NRestarts=0
+ExecMainStatus=0
+Id=g98-restart-poc-touchd@6.service
+PartOf=g98-restart-poc@6.service
+After=docker.service basic.target systemd-journald.socket sysinit.target g98-restart-poc@6.service "system-g98\\x2drestart\\x2dpoc\\x2dtouchd.slice"
+ActiveState=active
+SubState=running
+== unit files ==
+# /etc/systemd/system/g98-restart-poc-touchd@.service
+[Unit]
+Description=G98 isolated production-like wx-touchd
+After=docker.service
+PartOf=g98-restart-poc@%i.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /srv/g98-restart-poc/wx-touchd.py %i --tcp 127.0.0.1:18196
+ExecStopPost=-/bin/rm -f /run/g98/wx-touch-%i-poc.sock
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/g98-restart-poc-touchd@6.service.d/10-g98-uinput.conf
+# Managed by G98 uinput_systemd.py for g98-restart-poc-touchd@6.service. Do not edit by hand.
+[Unit]
+# Stop before the container unit is removed (clean up while wxN still
+# exists), and start only after its container unit has finished booting.
+After=g98-restart-poc@6.service
+PartOf=g98-restart-poc@6.service
+
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 /srv/g98-restart-poc/wx-touchd.py %i --tcp 127.0.0.1:18196 --socket /run/g98/wx-touch-6-poc.sock --uinput-script /srv/g98-restart-poc/uinput_bridge.py --backend uinput --clipboard-helper --uinput-device-suffix=-poc --ready-file /run/g98/wx-touch-6-poc.sock.ready
+ExecStartPost=/usr/bin/python3 /srv/g98-restart-poc/uinput_provision.py up %i --device-suffix=-poc --helper-apk /srv/g98-restart-poc/g98-texthelper.apk --state-dir /var/lib/g98/uinput-restart-poc --wait 30 --ready-file /run/g98/wx-touch-6-poc.sock.ready
+ExecStopPost=/usr/bin/python3 /srv/g98-restart-poc/uinput_provision.py down %i --device-suffix=-poc --state-dir /var/lib/g98/uinput-restart-poc --ready-file /run/g98/wx-touch-6-poc.sock.ready
+TimeoutStartSec=180
+TimeoutStopSec=120
+== container ==
+id=73795f1a9d61d791e4b63a12b3ec919dbca3c9087f8c9c4874078f177bde019b status=running started=2026-12-16T19:01:14.681180264Z
+1
+package:com.g98.texthelper
+/data/system/devices/idc:
+total 4
+-rw-r--r-- 1 root root 124 2026-12-16 19:02 Vendor_6770_Product_7574.idc
+
+/data/system/devices/keylayout:
+total 4
+-rw-r--r-- 1 root root 2676 2026-12-16 19:02 Vendor_6770_Product_756b.kl
+default_ime=com.android.inputmethod.latin/.LatinIME
+== host state ==
+srw-------. 1 root root   0 Dec 17 03:02 /run/g98/wx-touch-6-poc.sock
+-rw-------. 1 root root 197 Dec 17 03:02 /run/g98/wx-touch-6-poc.sock.ready
+{
+  "configs": {
+    "idc": "/data/system/devices/idc/Vendor_6770_Product_7574.idc",
+    "keylayout": "/data/system/devices/keylayout/Vendor_6770_Product_756b.kl"
+  },
+  "container": "wx6",
+  "container_id": "73795f1a9d61d791e4b63a12b3ec919dbca3c9087f8c9c4874078f177bde019b",
+  "created_dirs": [
+    "/data/system/devices",
+    "/data/system/devices/idc",
+    "/data/system/devices/keylayout"
+  ],
+  "device_suffix": "-poc",
+  "helper": {
+    "installed_by_us": true,
+    "package": "com.g98.texthelper",
+    "preexisting": false
+  },
+  "instance": 6,
+  "nodes": {
+    "keyboard": "/dev/input/event-g98-wx6-keyboard",
+    "touch": "/dev/input/event-g98-wx6-touch"
+  },
+  "version": 1
+}
+== host input names ==
+/sys/class/input/event6/device/name: g98-wx6-touch-poc
+/sys/class/input/event7/device/name: g98-wx6-keyboard-poc
+== recent touchd journal ==
+2026-12-17T02:55:31.246717+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] uinput ready pid=1864160
+2026-12-17T02:55:31.246717+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:55:39.836088+08:00 bdy-g98 python3[1863303]: provisioned wx6: nodes=2 configs=2 helper=managed
+2026-12-17T02:55:39.836088+08:00 bdy-g98 python3[1863303]: ready file: /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:55:39.856858+08:00 bdy-g98 systemd[1]: Started g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:55:39.868904+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] provisioning ready
+2026-12-17T02:55:39.869324+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] unix /run/g98/wx-touch-6-poc.sock
+2026-12-17T02:55:39.869471+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] tcp 127.0.0.1:18196
+2026-12-17T02:55:48.858775+08:00 bdy-g98 python3[1863302]: [wx-touchd wx6] stopping
+2026-12-17T02:55:48.859158+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:55:51.078835+08:00 bdy-g98 python3[1875201]: removed wx6
+2026-12-17T02:55:51.102092+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Deactivated successfully.
+2026-12-17T02:55:51.102979+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:55:51.103126+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Consumed 1.867s CPU time, 44.1M memory peak.
+2026-12-17T02:56:46.899682+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:56:47.960163+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:56:48.120464+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:56:48.120715+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] uinput ready pid=1907781
+2026-12-17T02:56:48.120715+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:56:56.781198+08:00 bdy-g98 python3[1907413]: provisioned wx6: nodes=2 configs=2 helper=managed
+2026-12-17T02:56:56.781198+08:00 bdy-g98 python3[1907413]: ready file: /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:56:56.796237+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] provisioning ready
+2026-12-17T02:56:56.796651+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] unix /run/g98/wx-touch-6-poc.sock
+2026-12-17T02:56:56.797300+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] tcp 127.0.0.1:18196
+2026-12-17T02:56:56.805288+08:00 bdy-g98 systemd[1]: Started g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:57:32.823326+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] inputd: {"ok": true, "line": "T 540 635", "w": 1080, "h": 2400}
+2026-12-17T02:57:35.849168+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IHJlc3RhcnQgYWZ0ZXIg4pyF", "w": 1080, "h": 2400}
+2026-12-17T03:01:10.813068+08:00 bdy-g98 python3[1907368]: [wx-touchd wx6] stopping
+2026-12-17T03:01:10.813929+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T03:01:13.292724+08:00 bdy-g98 python3[2055503]: removed wx6
+2026-12-17T03:01:13.320622+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Deactivated successfully.
+2026-12-17T03:01:13.321049+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T03:01:13.321125+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Consumed 1.992s CPU time, 52.2M memory peak.
+2026-12-17T03:02:13.353719+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T03:02:14.399045+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T03:02:14.530166+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] inputd: READY
+2026-12-17T03:02:14.530844+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] uinput ready pid=2092704
+2026-12-17T03:02:14.531188+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T03:02:21.405080+08:00 bdy-g98 python3[2091457]: provisioned wx6: nodes=2 configs=2 helper=managed
+2026-12-17T03:02:21.405080+08:00 bdy-g98 python3[2091457]: ready file: /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T03:02:21.454797+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] provisioning ready
+2026-12-17T03:02:21.455296+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] unix /run/g98/wx-touch-6-poc.sock
+2026-12-17T03:02:21.455296+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] tcp 127.0.0.1:18196
+2026-12-17T03:02:21.458810+08:00 bdy-g98 systemd[1]: Started g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T03:02:46.456794+08:00 bdy-g98 python3[2091455]: [wx-touchd wx6] inputd: {"ok": true, "line": "P Rzk4IHJlc3RhcnQgdHdpY2Ug4pyF", "w": 1080, "h": 2400}
+== recent target journal ==
+2026-12-17T02:51:45.900067+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:52:48.230486+08:00 bdy-g98 flock[1732700]: BOOT_COMPLETED wx6
+2026-12-17T02:52:48.231444+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:54:09.969355+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:54:10.581850+08:00 bdy-g98 docker[1818816]: wx6
+2026-12-17T02:54:10.591820+08:00 bdy-g98 systemd[1]: g98-restart-poc@6.service: Deactivated successfully.
+2026-12-17T02:54:10.592584+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:54:18.321696+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:55:30.144291+08:00 bdy-g98 flock[1824428]: BOOT_COMPLETED wx6
+2026-12-17T02:55:30.145398+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:55:51.108291+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:55:52.016623+08:00 bdy-g98 docker[1876556]: wx6
+2026-12-17T02:55:52.021996+08:00 bdy-g98 systemd[1]: g98-restart-poc@6.service: Deactivated successfully.
+2026-12-17T02:55:52.023383+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:55:52.029196+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:56:46.857469+08:00 bdy-g98 flock[1876944]: BOOT_COMPLETED wx6
+2026-12-17T02:56:46.858660+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T03:01:13.323654+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T03:01:14.170961+08:00 bdy-g98 docker[2057745]: wx6
+2026-12-17T03:01:14.174569+08:00 bdy-g98 systemd[1]: g98-restart-poc@6.service: Deactivated successfully.
+2026-12-17T03:01:14.174876+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T03:01:14.178227+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T03:02:13.345160+08:00 bdy-g98 flock[2058698]: BOOT_COMPLETED wx6
+2026-12-17T03:02:13.348750+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.

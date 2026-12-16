@@ -39,6 +39,11 @@ class SystemdDropinTests(unittest.TestCase):
     def test_render_overrides_service_and_wires_lifecycle(self):
         text = sd.render_dropin(1)
         lines = text.splitlines()
+        self.assertIn("[Unit]", lines)
+        self.assertIn("After=g98-wx@1.service", lines)
+        self.assertIn("PartOf=g98-wx@1.service", lines)
+        self.assertLess(lines.index("After=g98-wx@1.service"),
+                        lines.index("[Service]"))
         self.assertIn("ExecStart=", lines)
         self.assertIn(
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
@@ -68,8 +73,11 @@ class SystemdDropinTests(unittest.TestCase):
     def test_render_isolated_unit_template_socket_and_tcp_port(self):
         text = sd.render_dropin(
             10, unit_template="g98-uinput-poc@%i.service",
+            container_unit_template="g98-uinput-poc@%i.service",
             socket="/run/g98/wx-touch-10-poc.sock", tcp_port=18191)
         self.assertIn("for g98-uinput-poc@10.service.", text)
+        self.assertIn("After=g98-uinput-poc@10.service", text)
+        self.assertIn("PartOf=g98-uinput-poc@10.service", text)
         self.assertIn(
             "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
             "--tcp 127.0.0.1:18191 --socket /run/g98/wx-touch-10-poc.sock "
@@ -90,6 +98,8 @@ class SystemdDropinTests(unittest.TestCase):
             {"wait": 301},
             {"unit_template": "g98-wx-touchd@.service"},
             {"unit_template": "g98-wx-touchd@%i.service;rm"},
+            {"container_unit_template": "g98-wx@.service"},
+            {"container_unit_template": "g98-wx@%i.service;rm"},
             {"socket": "relative.sock"},
             {"ready_file": "relative.ready"},
             {"ready_file": "/run/g98/x;rm"},
@@ -170,6 +180,7 @@ class SystemdDropinTests(unittest.TestCase):
         template = "g98-uinput-poc@%i.service"
         result = sd.install_dropin(
             3, unit_template=template, socket="/run/g98/wx-touch-3-poc.sock",
+            container_unit_template=template,
             tcp_port=18193, **self.install_args())
         self.assertTrue(result["changed"])
         isolated = self.systemd / "g98-uinput-poc@3.service.d" / sd.DROPIN_NAME

@@ -1,0 +1,265 @@
+== units ==
+Result=success
+NRestarts=0
+ExecMainStatus=0
+Id=g98-restart-poc@6.service
+ActiveState=active
+SubState=exited
+
+Result=exit-code
+NRestarts=28
+ExecMainStatus=15
+Id=g98-restart-poc-touchd@6.service
+ActiveState=activating
+SubState=auto-restart
+== unit ordering ==
+Requires=sysinit.target "system-g98\\x2drestart\\x2dpoc\\x2dtouchd.slice"
+Wants=
+PartOf=g98-restart-poc@6.service
+Before=shutdown.target
+After=systemd-journald.socket "system-g98\\x2drestart\\x2dpoc\\x2dtouchd.slice" docker.service sysinit.target basic.target
+== container ==
+id=d946cbbe1034941439b21c1449baffd8adee3aac685a853391dbccf171a05404 status=running started=2026-12-16T18:51:46.417777447Z
+package:com.g98.texthelper
+/data/system/devices/idc:
+total 4
+-rw-r--r-- 1 root root 124 2026-12-16 18:50 Vendor_6770_Product_7574.idc
+
+/data/system/devices/keylayout:
+total 4
+-rw-r--r-- 1 root root 2676 2026-12-16 18:50 Vendor_6770_Product_756b.kl
+== host state ==
+ls: cannot access '/run/g98/wx-touch-6-poc*': No such file or directory
+total 0
+== touchd journal ==
+2026-12-17T02:52:02.403545+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:02.618567+08:00 bdy-g98 python3[1742001]: nothing to remove wx6
+2026-12-17T02:52:02.644199+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:02.646010+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:05.882190+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 5.
+2026-12-17T02:52:05.885172+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:06.146117+08:00 bdy-g98 python3[1744621]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:06.166301+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:06.299568+08:00 bdy-g98 python3[1744873]: nothing to remove wx6
+2026-12-17T02:52:06.325131+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:06.325548+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:09.382313+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 6.
+2026-12-17T02:52:09.385437+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:09.642374+08:00 bdy-g98 python3[1746459]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:09.665420+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:09.831481+08:00 bdy-g98 python3[1746546]: nothing to remove wx6
+2026-12-17T02:52:09.858143+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:09.878229+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:12.882255+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 7.
+2026-12-17T02:52:12.886602+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:13.630101+08:00 bdy-g98 python3[1748179]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:13.670874+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:13.815791+08:00 bdy-g98 python3[1748839]: nothing to remove wx6
+2026-12-17T02:52:13.837979+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:13.838984+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:16.883279+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 8.
+2026-12-17T02:52:16.888582+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:17.144859+08:00 bdy-g98 python3[1750153]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:17.166607+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:17.300794+08:00 bdy-g98 python3[1750440]: nothing to remove wx6
+2026-12-17T02:52:17.322190+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:17.322575+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:20.383400+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 9.
+2026-12-17T02:52:20.390382+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:20.923181+08:00 bdy-g98 python3[1752172]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:20.946573+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:21.079112+08:00 bdy-g98 python3[1752464]: nothing to remove wx6
+2026-12-17T02:52:21.099908+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:21.100844+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:24.138488+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 10.
+2026-12-17T02:52:24.145314+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:24.428806+08:00 bdy-g98 python3[1753693]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:24.452475+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:24.629355+08:00 bdy-g98 python3[1753996]: nothing to remove wx6
+2026-12-17T02:52:24.651616+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:24.652223+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:27.883205+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 11.
+2026-12-17T02:52:27.889098+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:28.452368+08:00 bdy-g98 python3[1755960]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:28.478064+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:28.656859+08:00 bdy-g98 python3[1756290]: nothing to remove wx6
+2026-12-17T02:52:28.681682+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:28.683635+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:31.882278+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 12.
+2026-12-17T02:52:31.887794+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:32.146670+08:00 bdy-g98 python3[1758060]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:32.172884+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:32.351384+08:00 bdy-g98 python3[1758397]: nothing to remove wx6
+2026-12-17T02:52:32.392016+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:32.392734+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:35.400941+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 13.
+2026-12-17T02:52:35.414584+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:35.752752+08:00 bdy-g98 python3[1761629]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:35.770873+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:35.948077+08:00 bdy-g98 python3[1761720]: nothing to remove wx6
+2026-12-17T02:52:35.972759+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:35.973318+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:39.133617+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 14.
+2026-12-17T02:52:39.146739+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:39.451645+08:00 bdy-g98 python3[1763502]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:39.477311+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:39.596894+08:00 bdy-g98 python3[1763872]: nothing to remove wx6
+2026-12-17T02:52:39.619499+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:39.620901+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:42.632429+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 15.
+2026-12-17T02:52:42.636630+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:42.924109+08:00 bdy-g98 python3[1765177]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:42.952096+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:43.105578+08:00 bdy-g98 python3[1765473]: nothing to remove wx6
+2026-12-17T02:52:43.132970+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:43.134227+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:46.134508+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 16.
+2026-12-17T02:52:46.144222+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:46.381039+08:00 bdy-g98 python3[1767755]: uinput-provision: error: container wx6 is not booted
+2026-12-17T02:52:46.402733+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:46.877071+08:00 bdy-g98 python3[1768080]: nothing to remove wx6
+2026-12-17T02:52:46.900172+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:46.900664+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:50.132250+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 17.
+2026-12-17T02:52:50.139890+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:50.850570+08:00 bdy-g98 python3[1769764]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:52:50.994288+08:00 bdy-g98 python3[1769764]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:52:50.994288+08:00 bdy-g98 python3[1769764]: [wx-touchd wx6] uinput ready pid=1770456
+2026-12-17T02:52:50.994288+08:00 bdy-g98 python3[1769764]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:52:51.437667+08:00 bdy-g98 python3[1769767]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:52:51.489933+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:51.626150+08:00 bdy-g98 python3[1770911]: nothing to remove wx6
+2026-12-17T02:52:51.651202+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:51.652226+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:54.883291+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 18.
+2026-12-17T02:52:54.889624+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:55.444493+08:00 bdy-g98 python3[1774567]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:52:55.557023+08:00 bdy-g98 python3[1774570]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:52:55.577686+08:00 bdy-g98 python3[1774567]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:52:55.578151+08:00 bdy-g98 python3[1774567]: [wx-touchd wx6] uinput ready pid=1775119
+2026-12-17T02:52:55.578151+08:00 bdy-g98 python3[1774567]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:52:55.582651+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:55.749200+08:00 bdy-g98 python3[1775309]: nothing to remove wx6
+2026-12-17T02:52:55.772959+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:55.773425+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:52:58.883424+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 19.
+2026-12-17T02:52:58.886320+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:52:59.439652+08:00 bdy-g98 python3[1776887]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:52:59.565711+08:00 bdy-g98 python3[1776887]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:52:59.565958+08:00 bdy-g98 python3[1776887]: [wx-touchd wx6] uinput ready pid=1777369
+2026-12-17T02:52:59.565958+08:00 bdy-g98 python3[1776887]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:52:59.633042+08:00 bdy-g98 python3[1776888]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:52:59.669756+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:52:59.818447+08:00 bdy-g98 python3[1777556]: nothing to remove wx6
+2026-12-17T02:52:59.843844+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:52:59.850296+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:02.883117+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 20.
+2026-12-17T02:53:02.888220+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:03.232746+08:00 bdy-g98 python3[1778981]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:03.349286+08:00 bdy-g98 python3[1778981]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:03.349413+08:00 bdy-g98 python3[1778981]: [wx-touchd wx6] uinput ready pid=1779178
+2026-12-17T02:53:03.349447+08:00 bdy-g98 python3[1778981]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:03.648565+08:00 bdy-g98 python3[1778983]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:03.674154+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:03.775741+08:00 bdy-g98 python3[1779307]: nothing to remove wx6
+2026-12-17T02:53:03.797360+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:03.798300+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:06.882727+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 21.
+2026-12-17T02:53:06.887785+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:07.226705+08:00 bdy-g98 python3[1780867]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:07.384797+08:00 bdy-g98 python3[1780867]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:07.384925+08:00 bdy-g98 python3[1780867]: [wx-touchd wx6] uinput ready pid=1781205
+2026-12-17T02:53:07.384958+08:00 bdy-g98 python3[1780867]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:07.417286+08:00 bdy-g98 python3[1780869]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:07.437949+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:07.614862+08:00 bdy-g98 python3[1781474]: nothing to remove wx6
+2026-12-17T02:53:07.636721+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:07.637441+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:10.883802+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 22.
+2026-12-17T02:53:10.888129+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:11.216385+08:00 bdy-g98 python3[1782720]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:11.329557+08:00 bdy-g98 python3[1782720]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:11.329557+08:00 bdy-g98 python3[1782720]: [wx-touchd wx6] uinput ready pid=1783092
+2026-12-17T02:53:11.329557+08:00 bdy-g98 python3[1782720]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:11.509154+08:00 bdy-g98 python3[1782721]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:11.530667+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:11.649131+08:00 bdy-g98 python3[1783471]: nothing to remove wx6
+2026-12-17T02:53:11.672297+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:11.672658+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:14.883087+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 23.
+2026-12-17T02:53:14.886982+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:15.258375+08:00 bdy-g98 python3[1786757]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:15.365587+08:00 bdy-g98 python3[1786757]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:15.365724+08:00 bdy-g98 python3[1786757]: [wx-touchd wx6] uinput ready pid=1786939
+2026-12-17T02:53:15.365724+08:00 bdy-g98 python3[1786757]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:15.468593+08:00 bdy-g98 python3[1786758]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:15.496717+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:15.645596+08:00 bdy-g98 python3[1786993]: nothing to remove wx6
+2026-12-17T02:53:15.667653+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:15.669172+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:18.882814+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 24.
+2026-12-17T02:53:18.887325+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:19.267797+08:00 bdy-g98 python3[1788688]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:19.370346+08:00 bdy-g98 python3[1788688]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:19.370559+08:00 bdy-g98 python3[1788688]: [wx-touchd wx6] uinput ready pid=1789078
+2026-12-17T02:53:19.370559+08:00 bdy-g98 python3[1788688]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:19.438198+08:00 bdy-g98 python3[1788689]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:19.465211+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:19.611847+08:00 bdy-g98 python3[1789151]: nothing to remove wx6
+2026-12-17T02:53:19.632876+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:19.633821+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:22.882615+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 25.
+2026-12-17T02:53:22.887540+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:23.268405+08:00 bdy-g98 python3[1790520]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:23.418974+08:00 bdy-g98 python3[1790520]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:23.419096+08:00 bdy-g98 python3[1790520]: [wx-touchd wx6] uinput ready pid=1790943
+2026-12-17T02:53:23.419096+08:00 bdy-g98 python3[1790520]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:23.658805+08:00 bdy-g98 python3[1790522]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:23.688136+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:23.853354+08:00 bdy-g98 python3[1791302]: nothing to remove wx6
+2026-12-17T02:53:23.874061+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:23.874566+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:26.885893+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 26.
+2026-12-17T02:53:26.891716+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:27.252744+08:00 bdy-g98 python3[1792492]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:27.367750+08:00 bdy-g98 python3[1792492]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:27.367980+08:00 bdy-g98 python3[1792492]: [wx-touchd wx6] uinput ready pid=1792827
+2026-12-17T02:53:27.367980+08:00 bdy-g98 python3[1792492]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:27.462711+08:00 bdy-g98 python3[1792493]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:27.489667+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:27.632431+08:00 bdy-g98 python3[1793032]: nothing to remove wx6
+2026-12-17T02:53:27.654815+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:27.655863+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:30.882745+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 27.
+2026-12-17T02:53:30.887608+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:31.286883+08:00 bdy-g98 python3[1794726]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:31.414281+08:00 bdy-g98 python3[1794726]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:31.414501+08:00 bdy-g98 python3[1794726]: [wx-touchd wx6] uinput ready pid=1794924
+2026-12-17T02:53:31.414501+08:00 bdy-g98 python3[1794726]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:31.461256+08:00 bdy-g98 python3[1794727]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:31.700598+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:31.869415+08:00 bdy-g98 python3[1795083]: nothing to remove wx6
+2026-12-17T02:53:31.890804+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:31.891280+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+2026-12-17T02:53:35.132649+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Scheduled restart job, restart counter is at 28.
+2026-12-17T02:53:35.138303+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd...
+2026-12-17T02:53:35.485646+08:00 bdy-g98 python3[1798410]: [wx-touchd wx6] screen 1080x2400
+2026-12-17T02:53:35.592588+08:00 bdy-g98 python3[1798410]: [wx-touchd wx6] inputd: READY
+2026-12-17T02:53:35.592748+08:00 bdy-g98 python3[1798410]: [wx-touchd wx6] uinput ready pid=1798823
+2026-12-17T02:53:35.592748+08:00 bdy-g98 python3[1798410]: [wx-touchd wx6] waiting for provisioning marker /run/g98/wx-touch-6-poc.sock.ready
+2026-12-17T02:53:35.793534+08:00 bdy-g98 python3[1798411]: uinput-provision: error: refusing to overwrite unmanaged container path: /data/system/devices/idc/Vendor_6770_Product_7574.idc
+2026-12-17T02:53:35.820502+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Control process exited, code=exited, status=1/FAILURE
+2026-12-17T02:53:35.981603+08:00 bdy-g98 python3[1799108]: nothing to remove wx6
+2026-12-17T02:53:36.021542+08:00 bdy-g98 systemd[1]: g98-restart-poc-touchd@6.service: Failed with result 'exit-code'.
+2026-12-17T02:53:36.024344+08:00 bdy-g98 systemd[1]: Failed to start g98-restart-poc-touchd@6.service - G98 isolated production-like wx-touchd.
+== target journal ==
+2026-12-17T02:49:44.041788+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:50:49.073363+08:00 bdy-g98 flock[1661311]: BOOT_COMPLETED wx6
+2026-12-17T02:50:49.075057+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:51:45.085459+08:00 bdy-g98 systemd[1]: Stopping g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:51:45.889568+08:00 bdy-g98 docker[1732103]: wx6
+2026-12-17T02:51:45.893636+08:00 bdy-g98 systemd[1]: g98-restart-poc@6.service: Deactivated successfully.
+2026-12-17T02:51:45.894097+08:00 bdy-g98 systemd[1]: Stopped g98-restart-poc@6.service - G98 isolated production-like container restart target.
+2026-12-17T02:51:45.900067+08:00 bdy-g98 systemd[1]: Starting g98-restart-poc@6.service - G98 isolated production-like container restart target...
+2026-12-17T02:52:48.230486+08:00 bdy-g98 flock[1732700]: BOOT_COMPLETED wx6
+2026-12-17T02:52:48.231444+08:00 bdy-g98 systemd[1]: Finished g98-restart-poc@6.service - G98 isolated production-like container restart target.

@@ -28,6 +28,7 @@ DEFAULT_INSTALL_DIR = "/srv/redroid"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 DEFAULT_PYTHON = "/usr/bin/python3"
 DEFAULT_UNIT_TEMPLATE = "g98-wx-touchd@%i.service"
+DEFAULT_CONTAINER_UNIT_TEMPLATE = "g98-wx@%i.service"
 DROPIN_NAME = "10-g98-uinput.conf"
 MANAGED_SUFFIX = ".g98-managed"
 _PATH_RE = re.compile(r"^/[A-Za-z0-9._/+@-]+$")
@@ -93,6 +94,7 @@ def render_dropin(
     device_suffix: str = "",
     wait: float = 30.0,
     unit_template: str = DEFAULT_UNIT_TEMPLATE,
+    container_unit_template: str = DEFAULT_CONTAINER_UNIT_TEMPLATE,
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
     ready_file: Optional[str] = None,
@@ -113,6 +115,7 @@ def render_dropin(
     if not math.isfinite(wait) or wait < 0 or wait > 300:
         raise SystemdConfigError("wait must be within 0..300 seconds")
     unit_name = _unit_name(instance, unit_template)
+    container_unit = _unit_name(instance, container_unit_template)
     port = _tcp_port(instance, tcp_port)
     socket_arg = ""
     if socket is not None:
@@ -126,6 +129,12 @@ def render_dropin(
     tcp = "127.0.0.1:%d" % port
     lines = [
         "# Managed by G98 uinput_systemd.py for %s. Do not edit by hand." % unit_name,
+        "[Unit]",
+        "# Stop before the container unit is removed (clean up while wxN still",
+        "# exists), and start only after its container unit has finished booting.",
+        "After=%s" % container_unit,
+        "PartOf=%s" % container_unit,
+        "",
         "[Service]",
         "ExecStart=",
         "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper %s --ready-file %s" % (
@@ -212,6 +221,7 @@ def install_dropin(
     replace: bool = False,
     reload: bool = True,
     unit_template: str = DEFAULT_UNIT_TEMPLATE,
+    container_unit_template: str = DEFAULT_CONTAINER_UNIT_TEMPLATE,
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
     ready_file: Optional[str] = None,
@@ -230,7 +240,8 @@ def install_dropin(
         state_dir=state_dir, python=python, touchd=paths["touchd"],
         bridge=paths["bridge"], provision=paths["provision"],
         device_suffix=device_suffix, wait=wait,
-        unit_template=unit_template, socket=socket, tcp_port=tcp_port,
+        unit_template=unit_template, container_unit_template=container_unit_template,
+        socket=socket, tcp_port=tcp_port,
         ready_file=ready_file).encode("utf-8")
     digest = _digest(content)
     directory, conf, sidecar = _paths(
@@ -339,6 +350,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--wait", type=float, default=30.0)
     parser.add_argument("--unit-template", default=DEFAULT_UNIT_TEMPLATE,
                         help="unit template containing %%i; default is the production touchd template")
+    parser.add_argument("--container-unit-template", default=DEFAULT_CONTAINER_UNIT_TEMPLATE,
+                        help="container unit template containing %%i; drop-in orders after it")
     parser.add_argument("--socket", default="",
                         help="optional explicit wx-touchd Unix socket path (for isolated validation)")
     parser.add_argument("--tcp-port", type=int, default=None,
@@ -361,6 +374,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 helper_apk=args.helper_apk or None, state_dir=args.state_dir,
                 python=args.python, device_suffix=args.device_suffix,
                 wait=args.wait, unit_template=args.unit_template,
+                container_unit_template=args.container_unit_template,
                 socket=args.socket or None, tcp_port=args.tcp_port,
                 ready_file=args.ready_file or None), end="")
         elif args.action == "install":
@@ -371,6 +385,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 device_suffix=args.device_suffix, wait=args.wait,
                 replace=args.replace, reload=not args.no_reload,
                 unit_template=args.unit_template, socket=args.socket or None,
+                container_unit_template=args.container_unit_template,
                 tcp_port=args.tcp_port, ready_file=args.ready_file or None)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         elif args.action == "uninstall":
