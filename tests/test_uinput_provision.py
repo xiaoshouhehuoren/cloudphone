@@ -24,9 +24,9 @@ class FakeRunner:
         self.booted = "1"
         self.existing = set()
         self.helper = False
-        self.helper_version = 3
+        self.helper_version = 4
         self.helper_uid = 10123
-        self.install_version = 3
+        self.install_version = 4
         self.token_input = None
         self.fail_token_write = False
         self.nodes = {}
@@ -34,6 +34,9 @@ class FakeRunner:
         self.configs = {}
         self.fail_mknod = False
         self.fail_install = False
+        self.default_ime = up.FALLBACK_IME_ID
+        self.enabled_ime = {up.FALLBACK_IME_ID}
+        self.ime_events = []
 
     def run(self, argv, *, input=None, check=True, timeout=30.0):
         argv = list(argv)
@@ -42,7 +45,9 @@ class FakeRunner:
         if argv[:2] == ["docker", "inspect"]:
             out = self.cid
         elif argv[:2] == ["docker", "cp"]:
-            pass
+            target = argv[3]
+            if ":" in target:
+                self.existing.add(target.split(":", 1)[1])
         elif argv[:2] == ["docker", "exec"]:
             rest = argv[2:]
             if rest[0] == "-i":
@@ -73,6 +78,8 @@ class FakeRunner:
                     path = args[-1]
                     self.existing.add(path)
                     self.configs[path] = input
+                    if len(args) >= 4 and args[-2] != args[-1]:
+                        self.existing.discard(args[-2])
             elif cmd == "rm":
                 for path in args[1:]:
                     if not path.startswith("-"):
@@ -102,7 +109,28 @@ class FakeRunner:
                 elif sub == "uninstall":
                     self.helper = False
                     self.token_input = None
+                    if self.default_ime == up.HELPER_IME_ID:
+                        self.default_ime = up.FALLBACK_IME_ID
                     out = "Success\n"
+            elif cmd == "settings":
+                if args[1:] == ["get", "secure", "default_input_method"]:
+                    out = self.default_ime + "\n"
+                else:
+                    rc, err = 1, "unsupported settings command"
+            elif cmd == "ime":
+                self.ime_events.append(args[1:])
+                if args[1:] == ["list", "-s"]:
+                    out = "\n".join(sorted(self.enabled_ime)) + "\n"
+                elif args[1:3] == ["enable", up.HELPER_IME_ID]:
+                    self.enabled_ime.add(up.HELPER_IME_ID)
+                elif args[1:3] == ["disable", up.HELPER_IME_ID]:
+                    self.enabled_ime.discard(up.HELPER_IME_ID)
+                elif args[1:3] == ["set", up.HELPER_IME_ID] or (
+                        len(args) == 3 and args[1] == "set"
+                        and args[2] in self.enabled_ime):
+                    self.default_ime = args[2]
+                else:
+                    rc, err = 1, "unsupported ime command"
             elif cmd == "dumpsys" and args[1:] == ["package", up.HELPER_PACKAGE]:
                 if self.helper:
                     out = (
@@ -145,6 +173,7 @@ class ProvisionTests(unittest.TestCase):
     def make_apk(self):
         apk = self.base / "g98-texthelper.apk"
         apk.write_bytes(b"fake-apk")
+        apk.with_name("g98-textclient.dex").write_bytes(b"fake-dex")
         return apk
 
     def test_device_names_default_and_production_suffix(self):
@@ -197,6 +226,14 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(state["helper"]["auth_token_container_path"],
                          up.HELPER_TOKEN_CONTAINER_PATH)
         self.assertIn(up.HELPER_TOKEN_CONTAINER_PATH, self.runner.existing)
+        self.assertIn(up.HELPER_CLIENT_DEX, self.runner.existing)
+        self.assertEqual(
+            state["client_dex"]["sha256"], hashlib.sha256(b"fake-dex").hexdigest())
+        self.assertEqual(self.runner.default_ime, up.HELPER_IME_ID)
+        self.assertIn(up.HELPER_IME_ID, self.runner.enabled_ime)
+        self.assertEqual(
+            state["ime"]["previous_default"], up.FALLBACK_IME_ID)
+        self.assertFalse(state["ime"]["helper_was_enabled"])
         result = self.provisioner.down()
         self.assertTrue(result["removed"])
         self.assertFalse(self.runner.helper)
@@ -207,10 +244,14 @@ class ProvisionTests(unittest.TestCase):
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
         self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
+        self.assertEqual(self.runner.default_ime, up.FALLBACK_IME_ID)
+        self.assertNotIn(up.HELPER_CLIENT_DEX, self.runner.existing)
 
     def test_preexisting_helper_is_not_installed_or_uninstalled(self):
         self.runner.helper = True
-        state = self.provisioner.up(wait=0)
+        self.runner.enabled_ime.add(up.HELPER_IME_ID)
+        self.runner.default_ime = up.HELPER_IME_ID
+        state = self.provisioner.up(helper_apk=str(self.make_apk()), wait=0)
         self.assertTrue(state["helper"]["preexisting"])
         self.assertFalse(state["helper"]["installed_by_us"])
         self.assertFalse(any("pm" in argv and "install" in argv
@@ -221,6 +262,9 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(self.runner.helper)
         self.assertIsNone(self.runner.token_input)
         self.assertFalse(self.provisioner.token_path.exists())
+        self.assertTrue(self.runner.default_ime == up.HELPER_IME_ID)
+        self.assertIn(up.HELPER_IME_ID, self.runner.enabled_ime)
+        self.assertNotIn(up.HELPER_CLIENT_DEX, self.runner.existing)
 
     def test_old_preexisting_helper_is_refused_and_left_untouched(self):
         self.runner.helper = True

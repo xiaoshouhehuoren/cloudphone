@@ -1,0 +1,89 @@
+time=2026-12-17T15:00:00+08:00 .. 2026-12-17T15:24:00+08:00
+scope=isolated wx6; production wx1-wx5 untouched during this evidence run
+device_paths: stage=/srv/g98-v4-wx6-poc state=/var/lib/g98/uinput-v4-wx6-poc suffix=-v4poc tcp=127.0.0.1:18196 ready=/run/g98/wx-touch-wx6-v4.ready
+
+== artifacts ==
+helper_apk_sha256=216c8247da7caa9711bf1a288d8bd846a8439f87b76acbf1a88f5ee36f194caf
+helper_apk_versionCode=4 versionName=0.4 minSdk=26 targetSdk=33
+textclient_dex_sha256=cc4dcc0900bab00c9c21b7de54c1418a8548dd7f0639a964682f48b7c82b5925
+host_uinput_bridge_sha256=f4c1c62bca2acb1d77351149bbd3998564eab540b5ebb50789e254f0b8e5c370
+host_uinput_provision_sha256=ee8f021fadddad73adbee123363bd1086267a1639ad1e158d5a9ef2cb3e234e4
+host_uinput_systemd_sha256=f3a78ba7b4d04b4c664b5f3a8ff14f89c35148a3d79f261908887d515aca66df
+host_uinput_rollout_sha256=950f37b7846845b2d01a5391a6f2893066dbadfb3f5b48dcb884ce4239135e55
+
+== APK manifest (aapt2 dump xmltree) ==
+permission name=com.g98.texthelper.permission.BIND_TEXT_GATEWAY protectionLevel=0x00000002 (signature)
+service name=.G98InputMethodService permission=android.permission.BIND_INPUT_METHOD exported=true
+  intent-filter action=android.view.InputMethod
+provider name=.G98TextGatewayProvider permission=com.g98.texthelper.permission.BIND_TEXT_GATEWAY exported=true authorities=com.g98.texthelper.textgateway
+legacy ClipboardReceiver is absent from the v4 APK
+
+== automated tests (win host -> WSL Ubuntu) ==
+python3 -m unittest discover -s tests -q
+Ran 95 tests in 3.444s  OK
+python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py' -q
+Ran 46 tests in 0.012s  OK
+
+== isolated fresh v4 install / bridge UI path ==
+uinput_provision.py up installed helper versionCode=4, enabled G98InputMethodService as the default IME, wrote 2 nodes / 2 configs / token (0600), and deployed /data/local/tmp/g98-textclient.dex.
+docker exec wx6 dumpsys input_method:
+  mCurMethodId=com.g98.texthelper/.G98InputMethodService
+  mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=true
+  mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true
+POST 127.0.0.1:18196 {"a":"clip","data":<base64(G98-v4-narrow-binder-OK)>}
+  reply {"ok": true, "line": "C Rzk4LXY0LW5hcnJvdy1iaW5kZXItT0s=", "w": 1080, "h": 2400}
+  screenshot docs/evidence/uinput-ime-narrow-binder-wx6-manual-2026-12-17.png sha256 0139b85f9df887a3fd62d7a32fe9c57a6befbceb8080e946256fe06963b75063
+POST 127.0.0.1:18196 {"a":"paste","data":<base64(G98-v4-PASTE-ACTION-OK)>}
+  reply {"ok": true, "line": "P Rzk4LXY0LVBBU1RFLUFDVElPTi1PSw==", "w": 1080, "h": 2400}
+  screenshot docs/evidence/uinput-ime-narrow-binder-wx6-paste-2026-12-17.png sha256 5685d983a8009fd89079f63de8ceb4bfbadca6877b4503e40d99e01ed8cba2ea
+  P and C both reach the controlled IME commitText path; P no longer injects KEYCODE_PASTE.
+
+== systemd managed lifecycle ==
+uinput_systemd.py install 6 --install-dir /srv/g98-v4-wx6-poc --state-dir /var/lib/g98/uinput-v4-wx6-poc --device-suffix=-v4poc --tcp-port 18196 --socket /run/g98/wx-touch-wx6-v4.sock --ready-file /run/g98/wx-touch-wx6-v4.ready --replace
+  drop-in=/etc/systemd/system/g98-wx-touchd@6.service.d/10-g98-uinput.conf sha256=f1b0b76f2a917bd9db43c4522cd3cbd18702a3208e07bf3d15ef228f5ff9ef84
+  ExecStartPost includes --helper-apk .../g98-texthelper.apk --client-dex .../g98-textclient.dex
+systemctl start g98-wx-touchd@6.service -> ActiveState=active SubState=running ExecMainPID=3436372 ExecMainStatus=0
+journal showed: provisioned wx6: nodes=2 configs=2 helper=managed; Started; provisioning ready; unix socket; tcp 127.0.0.1:18196
+after pm clear com.android.settings and am start -a android.settings.APP_SEARCH_SETTINGS:
+  POST 127.0.0.1:18196 {"a":"clip","data":<base64(G98-v4-systemd-IME-OK)>}
+  reply {"ok": true, "line": "C Rzk4LXY0LXN5c3RlbWQtSU1FLU9L", "w": 1080, "h": 2400}
+  screenshot docs/evidence/uinput-ime-narrow-binder-wx6-systemd-2026-12-17.png sha256 ce11e4b6eba2568d4f99944636fa817365fc81a0cee382cd3b88d968bb49854f
+  ime dumpsys: mCurMethodId=...G98InputMethodService, mHaveConnection=true mBoundToMethod=true mVisibleBound=true, mInputShown=true
+systemctl stop g98-wx-touchd@6.service -> ActiveState=inactive SubState=dead ExecMainStatus=0
+  journal ExecStopPost: removed wx6; Deactivated successfully
+  state_entries=0 ready_marker=absent socket=absent host_events=empty
+  default_ime=com.android.inputmethod.latin/.LatinIME
+  enabled_ime=[com.android.inputmethod.latin/.LatinIME]
+  pm path com.g98.texthelper -> absent; /data/local/tmp/g98-textclient.dex -> absent; /dev/input g98 nodes -> empty
+  uinput_systemd.py uninstall 6 -> removed /etc/systemd/system/g98-wx-touchd@6.service.d/10-g98-uinput.conf
+
+== managed v3 -> v4 upgrade path (isolated wx6) ==
+git show HEAD:host/uinput-bridge/uinput_provision.py saved as uinput_provision_v3.py; artifacts/g98-texthelper-v3.apk sha256 a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b
+old provisioner up -> provisioned wx6: nodes=2 configs=2 helper=managed; versionCode=3 versionName=0.3; state helper.installed_by_us=True; no ime/client_dex keys
+new provisioner up -> provisioned wx6: nodes=2 configs=2 helper=managed; versionCode=4 versionName=0.4
+  helper installed_version=4 previous_version=3 installed_by_us=True
+  ime.previous_default=com.android.inputmethod.latin/.LatinIME; ime.service=com.g98.texthelper/.G98InputMethodService; ime.managed=True
+  client_dex.container_path=/data/local/tmp/g98-textclient.dex; client_dex.managed=True
+  enabled IMEs after upgrade: LatinIME plus G98InputMethodService; default=G98InputMethodService
+  TextHelperClipboard.status() after upgrade = OK:ready=1;connection=1
+
+== authentication and permission checks ==
+wrong random 64-hex token (same length as real token, first char changed) through TextHelperClipboard:
+  status rejected=text-helper status was not acknowledged: ERR:Unauthorized
+  submit rejected=text-helper rejected the text: ERR:Unauthorized
+unprivileged UID 2000 app_process running the same client dex with the valid token:
+  unprivileged_uid=2000 rc=0 stdout=ERR:ProviderDenied
+  (signature permission denied provider lookup/access; only root/self UID passes)
+aapt2 manifest confirms provider android:permission=com.g98.texthelper.permission.BIND_TEXT_GATEWAY protectionLevel=0x2 and exported=true.
+root client via bridge works as shown above; token and Base64 payload are passed only on stdin to docker exec -i.
+
+== cleanup and production final check ==
+after cleanup:
+  wx6_container=0 wx6_service=inactive wx6_dropin=absent wx6_stage=absent wx6_state=absent wx6_data=absent
+  remaining_containers=wx1,wx2,wx3,wx4,wx5
+  g98-wx-touchd@1-5=active enabled=enabled; g98-wx@1-5=active; dashboard=active enabled=enabled
+  production hashes unchanged: uinput_bridge=ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c; wx-touchd=a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e; uinput_provision=7bd65da557b2dede699161c8207690865a8857ca04dbde34458c8568f726fa82; uinput_systemd=998f081a8f3760b38d054e3c759cdfff0df63913076a4fc4d05e4557ae69ff13; uinput_rollout=4db74966e8c9fd3ab4cd9ead04cc7106a7d42198bda1cc31260e2d7ae0ac7c65; helper=a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b; console3=213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb; touch_backend=8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203
+  wx1-wx5 each dumpsys package versionCode=3 versionName=0.3 default_ime=com.android.inputmethod.latin/.LatinIME
+
+== conclusions and remaining limitations ==
+The controlled IME + narrow Binder provider works in Android 13/Redroid on isolated wx6 for root client status/submit (clip and paste actions), wrong token fails closed, and unprivileged UID 2000 is denied by the signature provider permission. Provisioning now handles managed v3->v4 upgrade, client dex deployment, IME save/restore and full cleanup through the generated systemd drop-in. Production was not changed in this evidence run. Only Android 13/Redroid and this test text field were exercised; real WeChat login/focus/IME behavior and other Android versions remain unverified.

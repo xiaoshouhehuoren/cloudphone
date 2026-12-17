@@ -1,31 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.g98.texthelper"
-    android:versionCode="3"
-    android:versionName="0.3">
+    android:versionCode="4"
+    android:versionName="0.4">
 
     <!-- Deliberately tiny helper: only public SDK APIs, no system UID or hidden API. -->
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="33" />
 
-    <!-- Only apps signed with this helper's key (and the root UID used by the
-         per-container am invocation) may address the receiver. -->
+    <!-- 只有使用同一测试签名密钥的应用，或绕过权限检查的 root UID，才能绑定窄 Binder 网关。 -->
     <permission
-        android:name="com.g98.texthelper.permission.SET_CLIPBOARD"
-        android:protectionLevel="signature" />
+        android:name="com.g98.texthelper.permission.BIND_TEXT_GATEWAY"
+        android:protectionLevel="signature"
+        android:label="@string/gateway_permission_label"
+        android:description="@string/gateway_permission_description" />
 
     <application
-        android:label="G98 Text Helper PoC"
+        android:label="@string/app_label"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
-        <receiver
-            android:name=".ClipboardReceiver"
-            android:exported="true"
-            android:permission="com.g98.texthelper.permission.SET_CLIPBOARD">
+        <!-- 受控 IME：只把宿主提交的文本通过 InputConnection 写入当前焦点输入框。 -->
+        <service
+            android:name=".G98InputMethodService"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
             <intent-filter>
-                <action android:name="com.g98.texthelper.action.SET_CLIPBOARD" />
+                <action android:name="android.view.InputMethod" />
             </intent-filter>
-        </receiver>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+        <!-- 窄 Binder 网关：ContentProvider.call 只接受 status/commitText，
+             并由签名权限、root/同应用 UID 与每实例令牌约束。 -->
+        <provider
+            android:name=".G98TextGatewayProvider"
+            android:authorities="com.g98.texthelper.textgateway"
+            android:permission="com.g98.texthelper.permission.BIND_TEXT_GATEWAY"
+            android:exported="true" />
     </application>
 </manifest>

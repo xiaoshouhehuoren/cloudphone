@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_label">G98 受控输入</string>
+    <string name="ime_label">G98 受控输入法</string>
+    <string name="gateway_permission_label">G98 文本网关</string>
+    <string name="gateway_permission_description">仅允许同一签名的组件绑定 G98 窄文本网关。</string>
+</resources>

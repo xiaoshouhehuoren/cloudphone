@@ -23,7 +23,8 @@ class SystemdDropinTests(unittest.TestCase):
         self.install.mkdir()
         self.apk = self.base / "g98-texthelper.apk"
         self.apk.write_bytes(b"fake-apk")
-        for name in ("wx-touchd.py", "uinput_bridge.py", "uinput_provision.py"):
+        for name in ("wx-touchd.py", "uinput_bridge.py", "uinput_provision.py",
+                     "g98-textclient.dex"):
             (self.install / name).write_text("# test\n", encoding="utf-8")
         self.conf = self.systemd / "g98-wx-touchd@1.service.d" / sd.DROPIN_NAME
 
@@ -54,6 +55,7 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertIn(
             "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
             "--device-suffix= --helper-apk /srv/redroid/g98-texthelper.apk "
+            "--client-dex /srv/redroid/g98-textclient.dex "
             "--state-dir /var/lib/g98/uinput-provision --wait 30 "
             "--ready-file /run/g98/wx-touch-1.ready", lines)
         self.assertIn(
@@ -99,6 +101,7 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertIn(
             "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
             "--device-suffix= --helper-apk /srv/redroid/g98-texthelper.apk "
+            "--client-dex /srv/redroid/g98-textclient.dex "
             "--state-dir /var/lib/g98/uinput-console3-poc", text)
 
     def test_render_rejects_bad_inputs(self):

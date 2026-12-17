@@ -38,10 +38,19 @@ DEFAULT_SOCKET_TEMPLATE = "/run/g98/wx-uinput-{n}-poc.sock"
 DEFAULT_DEVICE_SUFFIX = "-poc"
 DEVICE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{0,24}$")
 MAX_LINE_BYTES = 64 * 1024
-HELPER_COMPONENT = "com.g98.texthelper/.ClipboardReceiver"
-HELPER_ACTION = "com.g98.texthelper.action.SET_CLIPBOARD"
-HELPER_EXTRA = "text_b64"
-HELPER_AUTH_EXTRA = "auth_token"
+HELPER_CLIENT_DEX = "/data/local/tmp/g98-textclient.dex"
+HELPER_CLIENT_CLASS = "com.g98.textclient.G98TextClient"
+HELPER_CLIENT_SCRIPT = (
+    'ZPID=$(pidof zygote64); '
+    '[ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; '
+    'for KV in $(tr "\\000" "\\n" < /proc/$ZPID/environ | '
+    'grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|'
+    'STANDALONE_SYSTEMSERVER_JARS=)"); '
+    'do export "$KV"; done; '
+    'export CLASSPATH=$1; shift; '
+    'exec /system/bin/app_process /system/bin --nice-name=g98-textclient '
+    'com.g98.textclient.G98TextClient "$@"'
+)
 HELPER_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 HELPER_TOKEN_MAX_BYTES = 128
 HELPER_MAX_TEXT_BYTES = 32 * 1024
@@ -104,27 +113,33 @@ class ClipboardUnavailable(CommandError):
 
 
 class TextHelperClipboard:
-    """Host adapter for the separate, public-SDK G98 text-helper PoC APK.
+    """Host adapter for the G98 controlled-IME gateway in wxN.
 
-    This class only talks to the explicit receiver in wxN through ``am
-    broadcast``.  A successful callback requires the ordered-broadcast ack
-    carrying the exact UTF-8 byte count; it does not claim the text was pasted.
+    The per-instance token and Base64 payload are supplied only on stdin to a
+    short-lived root ``app_process`` client.  That client reaches the helper's
+    signature-protected, exported ContentProvider through a narrow framework
+    Binder call; neither the token nor the payload is placed in argv/environ.
+    Success requires exit 0 and the exact ``OK:bytes=<UTF-8 byte count>`` result.
     """
 
     def __init__(self, instance: int,
                  token_file: str,
                  timeout: float = HELPER_TIMEOUT_SECONDS,
-                 runner: Callable[..., object] = subprocess.run):
+                 runner: Callable[..., object] = subprocess.run,
+                 client_dex: str = HELPER_CLIENT_DEX):
         if not 1 <= instance <= 99:
             raise ValueError("instance must be 1..99")
         if not token_file:
             raise ValueError("token_file is required")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        if not client_dex:
+            raise ValueError("client_dex is required")
         self.instance = instance
         self.container = "wx%d" % instance
         self.token_file = token_file
         self.timeout = timeout
+        self.client_dex = client_dex
         self._runner = runner
 
     def _read_token(self) -> str:
@@ -144,40 +159,56 @@ class TextHelperClipboard:
             raise RuntimeError("text-helper auth token has an invalid format")
         return token
 
-    def command(self, text: str) -> List[str]:
-        raw = text.encode("utf-8")
-        if len(raw) > HELPER_MAX_TEXT_BYTES:
-            raise ValueError(
-                "text exceeds %d UTF-8 bytes" % HELPER_MAX_TEXT_BYTES)
-        encoded = base64.b64encode(raw).decode("ascii")
+    def command(self, mode: str = "submit") -> List[str]:
+        if mode not in ("status", "submit"):
+            raise ValueError("mode must be status or submit")
         return [
-            "docker", "exec", self.container,
-            "am", "broadcast", "--user", "0", "-f", "0x20",
-            "-n", HELPER_COMPONENT, "-a", HELPER_ACTION,
-            "--es", HELPER_EXTRA, encoded,
-            "--es", HELPER_AUTH_EXTRA, self._read_token(),
+            "docker", "exec", "-i", self.container,
+            "sh", "-c", HELPER_CLIENT_SCRIPT, "sh",
+            self.client_dex, mode,
         ]
+
+    def _run(self, mode: str, token: str, text: Optional[str] = None) -> str:
+        payload = ""
+        if mode == "submit":
+            if text is None:
+                raise ValueError("text is required for submit")
+            payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        stdin = token + "\n" + (payload + "\n" if payload else "")
+        try:
+            result = self._runner(
+                self.command(mode), input=stdin,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=self.timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "text-helper client invocation failed: %s" % exc) from exc
+        if result.returncode != 0:
+            raise RuntimeError(
+                "text-helper client exited with status %s" % result.returncode)
+        lines = (result.stdout or "").strip().splitlines()
+        return lines[-1].strip() if lines else ""
+
+    def status(self) -> str:
+        line = self._run("status", self._read_token())
+        if not re.fullmatch(r"OK:ready=1;connection=[01]", line):
+            raise RuntimeError("text-helper status was not acknowledged: %s" % line)
+        return line
 
     def __call__(self, text: str) -> bool:
         raw = text.encode("utf-8")
         if len(raw) > HELPER_MAX_TEXT_BYTES:
             return False
-        command = self.command(text)
-        try:
-            result = self._runner(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, timeout=self.timeout,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise RuntimeError(
-                "text-helper invocation failed: %s" % exc) from exc
-        if result.returncode != 0:
-            raise RuntimeError(
-                "text-helper broadcast exited with status %s" % result.returncode)
-        expected = 'Broadcast completed: result=-1, data="OK:%d"' % len(raw)
-        if expected not in (result.stdout or ""):
-            raise RuntimeError("text-helper did not acknowledge the clipboard write")
-        return True
+        line = self._run("submit", self._read_token(), text)
+        if line == "OK:bytes=%d" % len(raw):
+            return True
+        if line.startswith("ERR:"):
+            raise RuntimeError("text-helper rejected the text: %s" % line)
+        if line.startswith("OK:"):
+            # Any other positive acknowledgement is not trustworthy.
+            raise RuntimeError("text-helper byte count did not match the committed text")
+        raise RuntimeError("text-helper did not acknowledge the text commit")
 
 
 class UinputError(Exception):
@@ -718,19 +749,17 @@ class InputBridge:
     def _clipboard(self, command: Command) -> None:
         if self.clipboard is None:
             raise ClipboardUnavailable(
-                "clipboard compatibility layer is not configured; no key was injected")
+                "controlled-IME text gateway is not configured; no text was committed")
         try:
             accepted = self.clipboard(command.text)
         except Exception as exc:
-            error = CommandError("clipboard compatibility layer failed: %s" % exc)
+            error = CommandError("controlled-IME text gateway failed: %s" % exc)
             error.code = "CLIPBOARD_FAILED"
             raise error
         if accepted is not True:
-            error = CommandError("clipboard compatibility layer rejected the text")
+            error = CommandError("controlled-IME text gateway rejected the text")
             error.code = "CLIPBOARD_FAILED"
             raise error
-        if command.action == "P":
-            self._key(279)
 
     def close(self) -> None:
         with self._lock:
@@ -878,7 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="suffix for host uinput device names (default -poc; use --device-suffix=-poc or --device-suffix= for values starting with '-')")
     parser.add_argument(
         "--clipboard-helper", action="store_true",
-        help="route P/C through the separately installed G98 text-helper APK on wxN")
+        help="route P/C through the controlled G98 IME gateway on wxN")
     parser.add_argument(
         "--clipboard-token-file", default="",
         help="host-side per-instance text-helper auth token file (required with --clipboard-helper)")

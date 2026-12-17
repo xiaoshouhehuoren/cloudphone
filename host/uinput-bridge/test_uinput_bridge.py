@@ -297,7 +297,7 @@ class KeyAndClipboardTests(BridgeTestCase):
             self.assertEqual(response["code"], "CLIPBOARD_UNAVAILABLE")
         self.assertEqual(self.keyboard.events, [])
 
-    def test_clipboard_adapter_and_paste_key(self):
+    def test_clipboard_adapter_commits_without_paste_key(self):
         texts = []
         self.bridge.clipboard = lambda text: texts.append(text) or True
         payload = base64.b64encode("你好".encode("utf-8")).decode("ascii")
@@ -305,10 +305,8 @@ class KeyAndClipboardTests(BridgeTestCase):
         self.assertEqual(self.keyboard.events, [])
         self.assertOK('{"a":"paste","data":"%s"}' % payload)
         self.assertEqual(texts, ["你好", "你好"])
-        self.assertEqual(self.keyboard.events, [
-            (ub.EV_KEY, 135, 1), (ub.EV_SYN, ub.SYN_REPORT, 0),
-            (ub.EV_KEY, 135, 0), (ub.EV_SYN, ub.SYN_REPORT, 0),
-        ])
+        # Controlled-IME commitText inserts text directly; no synthetic paste key.
+        self.assertEqual(self.keyboard.events, [])
 
     def test_rejected_clipboard_never_sends_paste_key(self):
         self.bridge.clipboard = lambda _text: False
@@ -441,27 +439,40 @@ class TextHelperClipboardTests(unittest.TestCase):
 
         return runner, calls
 
-    def test_helper_broadcast_uses_strict_base64_and_checks_ack(self):
-        text = "G98 中文粘贴 ✅ 结束"
+    def test_helper_client_uses_stdin_and_checks_ack(self):
+        text = "G98 中文提交 ✅ 结束"
         raw = text.encode("utf-8")
-        ack = 'Broadcast completed: result=-1, data="OK:%d"\n' % len(raw)
+        ack = "OK:bytes=%d\n" % len(raw)
         runner, calls = self.fake_runner(stdout=ack)
         helper = ub.TextHelperClipboard(
             1, token_file=str(self.token_file), timeout=7, runner=runner)
         self.assertIs(helper(text), True)
         command, kwargs = calls[0]
-        self.assertEqual(command[:3], ["docker", "exec", "wx1"])
-        self.assertEqual(command[3:9], ["am", "broadcast", "--user", "0", "-f", "0x20"])
-        self.assertEqual(command[9:11], [
-            "-n", "com.g98.texthelper/.ClipboardReceiver"])
-        self.assertEqual(command[11:13], [
-            "-a", "com.g98.texthelper.action.SET_CLIPBOARD"])
-        self.assertEqual(command[13:15], ["--es", "text_b64"])
-        self.assertEqual(base64.b64decode(command[15]).decode("utf-8"), text)
-        self.assertEqual(command[16:18], ["--es", "auth_token"])
-        self.assertEqual(command[18], self.token)
+        self.assertEqual(command[:5], ["docker", "exec", "-i", "wx1", "sh"])
+        self.assertEqual(command[5], "-c")
+        self.assertIn("exec /system/bin/app_process", command[6])
+        self.assertIn(ub.HELPER_CLIENT_CLASS, command[6])
+        self.assertIn("BOOTCLASSPATH=", command[6])
+        self.assertEqual(command[7:], ["sh", ub.HELPER_CLIENT_DEX, "submit"])
+        encoded = base64.b64encode(raw).decode("ascii")
+        self.assertEqual(kwargs["input"].splitlines(), [self.token, encoded])
+        flattened = " ".join(command)
+        self.assertNotIn(self.token, flattened)
+        self.assertNotIn(encoded, flattened)
+        self.assertNotIn("am broadcast", flattened)
         self.assertEqual(kwargs["timeout"], 7)
         self.assertEqual(kwargs["text"], True)
+
+    def test_helper_status_uses_stdin_and_accepts_ok(self):
+        runner, calls = self.fake_runner(stdout="OK:ready=1;connection=1\n")
+        helper = ub.TextHelperClipboard(
+            3, token_file=str(self.token_file), runner=runner)
+        self.assertEqual(
+            helper.status(), "OK:ready=1;connection=1")
+        command, kwargs = calls[0]
+        self.assertEqual(command[3], "wx3")
+        self.assertEqual(command[-1], "status")
+        self.assertEqual(kwargs["input"], self.token + "\n")
 
     def test_helper_rejects_oversize_text_without_running_docker(self):
         runner, calls = self.fake_runner()
@@ -473,7 +484,11 @@ class TextHelperClipboardTests(unittest.TestCase):
     def test_helper_failure_and_bad_ack_are_reported_as_clipboard_failure(self):
         cases = [
             self.fake_runner(returncode=1),
-            self.fake_runner(stdout='Broadcast completed: result=0, data="ERR:PermissionDenied"\n'),
+            self.fake_runner(stdout="ERR:Unauthorized\n"),
+            self.fake_runner(stdout="OK:0\n"),
+            self.fake_runner(stdout="OK:1\n"),
+            self.fake_runner(stdout="unexpected output\n"),
+            self.fake_runner(stdout=""),
             self.fake_runner(error=subprocess.TimeoutExpired(["docker"], 1)),
             self.fake_runner(error=OSError("docker missing")),
         ]
@@ -489,6 +504,18 @@ class TextHelperClipboardTests(unittest.TestCase):
                 self.assertEqual(response["code"], "CLIPBOARD_FAILED")
                 self.assertEqual(bridge.keyboard.events, [])
 
+    def test_helper_status_failure_is_reported(self):
+        for runner, _calls in (
+            self.fake_runner(stdout="ERR:Unauthorized\n"),
+            self.fake_runner(stdout="OK:0\n"),
+            self.fake_runner(returncode=2),
+        ):
+            with self.subTest(runner=runner):
+                with self.assertRaises(RuntimeError):
+                    ub.TextHelperClipboard(
+                        1, token_file=str(self.token_file),
+                        runner=runner).status()
+
     def test_clipboard_helper_is_opt_in(self):
         parser = ub.build_parser()
         self.assertFalse(parser.parse_args(["1"]).clipboard_helper)
@@ -498,15 +525,15 @@ class TextHelperClipboardTests(unittest.TestCase):
         ]).clipboard_token_file, "/run/t.json")
 
     def test_helper_reads_token_lazily_and_rejects_invalid_token_file(self):
-        runner, calls = self.fake_runner(stdout='Broadcast completed: result=-1, data="OK:1"\n')
+        runner, calls = self.fake_runner(stdout="OK:bytes=1\n")
         helper = ub.TextHelperClipboard(
             1, token_file=str(self.token_file), runner=runner)
         self.assertTrue(helper("x"))
-        self.assertEqual(calls[0][0][-1], self.token)
+        self.assertEqual(calls[0][1]["input"].splitlines()[0], self.token)
         rotated = "b" * 64
         self.token_file.write_text(rotated, encoding="ascii")
         self.assertTrue(helper("x"))
-        self.assertEqual(calls[1][0][-1], rotated)
+        self.assertEqual(calls[1][1]["input"].splitlines()[0], rotated)
         for value in ("", "not-hex\n", "a" * 63 + "\n", "A" * 64):
             with self.subTest(value=value):
                 self.token_file.write_text(value, encoding="ascii")
@@ -520,6 +547,11 @@ class TextHelperClipboardTests(unittest.TestCase):
     def test_helper_requires_token_file_argument(self):
         with self.assertRaisesRegex(ValueError, "token_file is required"):
             ub.TextHelperClipboard(1, token_file="")
+
+    def test_helper_requires_client_dex_argument(self):
+        with self.assertRaisesRegex(ValueError, "client_dex is required"):
+            ub.TextHelperClipboard(
+                1, token_file=str(self.token_file), client_dex="")
 
 
 class ShutdownSignalTests(unittest.TestCase):

@@ -248,6 +248,8 @@ class SnapshotTests(unittest.TestCase):
             "wx_touchd": b"# production wx-touchd\n",
             "dashboard_unit": b"[Service]\nExecStart=/usr/bin/python3 /root/console3.py\n",
             "wx_touchd_template": b"[Service]\nExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i\n",
+            "helper_apk": b"fake-helper-apk",
+            "client_dex": b"fake-client-dex",
         }
         self.sources = {
             "console3": str(self.prod / "console3.py"),
@@ -255,6 +257,8 @@ class SnapshotTests(unittest.TestCase):
             "dashboard_unit": str(self.prod / "g98-dashboard.service"),
             "wx_touchd_template": str(self.prod / "g98-wx-touchd@.service"),
             "touch_backend": str(self.prod / "missing-touch-backend.py"),
+            "helper_apk": str(self.prod / "g98-texthelper.apk"),
+            "client_dex": str(self.prod / "g98-textclient.dex"),
         }
         for label in self.contents:
             path = Path(self.sources[label])
@@ -286,7 +290,8 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(record["sha256"], self.expected[label])
             self.assertEqual(record["bytes"], len(data))
             self.assertEqual(record["source_path"], self.sources[label])
-            self.assertTrue(record["required"])
+            self.assertEqual(
+                record["required"], label in rollout.REQUIRED_SNAPSHOT_SOURCES)
         on_disk = json.loads((self.output / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(on_disk["files"], manifest["files"])
         self.assertEqual(on_disk["expected_sha256"], self.expected)
@@ -334,6 +339,8 @@ class SnapshotTests(unittest.TestCase):
             "--dashboard-unit-path", self.sources["dashboard_unit"],
             "--wx-touchd-template-path", self.sources["wx_touchd_template"],
             "--touch-backend", self.sources["touch_backend"],
+            "--helper-apk", self.sources["helper_apk"],
+            "--client-dex", self.sources["client_dex"],
         ]
         for label, digest in self.expected.items():
             argv.extend(["--expect", "%s=%s" % (label, digest)])
@@ -385,6 +392,7 @@ class SwitchPlanTests(unittest.TestCase):
             "uinput_rollout.py": b"# candidate rollout\n",
             "touch_backend.py": b"# candidate touch backend\n",
             "g98-texthelper.apk": b"fake-helper-apk",
+            "g98-textclient.dex": b"fake-client-dex",
         }
         for name, data in self.candidate_files.items():
             (self.candidate / name).write_bytes(data)
@@ -556,7 +564,7 @@ class SwitchPlanTests(unittest.TestCase):
         shared.mkdir()
         for name in ("uinput_bridge.py", "uinput_provision.py",
                      "uinput_systemd.py", "uinput_rollout.py",
-                     "g98-texthelper.apk"):
+                     "g98-texthelper.apk", "g98-textclient.dex"):
             (shared / name).write_bytes(self.candidate_files[name])
 
         result = self.plan(2, install_dir=str(shared))
@@ -564,8 +572,8 @@ class SwitchPlanTests(unittest.TestCase):
         self.assertEqual(result["dashboard_instances"], ["wx1", "wx2"])
         self.assertEqual(
             result["reused_support"],
-            ["uinput_bridge", "uinput_provision", "uinput_systemd",
-             "uinput_rollout", "helper_apk"])
+             ["uinput_bridge", "uinput_provision", "uinput_systemd",
+             "uinput_rollout", "helper_apk", "client_dex"])
         support_commands = result["steps"][0]["commands"]
         self.assertFalse(any(
             str(shared) in argument

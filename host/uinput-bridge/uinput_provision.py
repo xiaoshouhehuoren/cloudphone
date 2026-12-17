@@ -32,7 +32,10 @@ DEFAULT_SYS_INPUT = "/sys/class/input"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 HELPER_PACKAGE = "com.g98.texthelper"
 HELPER_TEMP_APK = "/data/local/tmp/g98-uinput-texthelper.apk"
-HELPER_AUTH_MIN_VERSION = 3
+HELPER_AUTH_MIN_VERSION = 4
+HELPER_CLIENT_DEX = "/data/local/tmp/g98-textclient.dex"
+HELPER_IME_ID = HELPER_PACKAGE + "/.G98InputMethodService"
+FALLBACK_IME_ID = "com.android.inputmethod.latin/.LatinIME"
 HELPER_APP_DIR = "/data/user/0/%s" % HELPER_PACKAGE
 HELPER_TOKEN_FILE = "uinput_auth.token"
 HELPER_TOKEN_DIR = HELPER_APP_DIR + "/files"
@@ -48,6 +51,10 @@ READY_MARKER_KIND = "g98-uinput-provision"
 
 class ProvisionError(RuntimeError):
     """A provisioning precondition, command, or cleanup step failed."""
+
+
+class HelperUpgradeError(ProvisionError):
+    """The APK upgrade failed while the prior managed helper is still intact."""
 
 
 def _instance(value: Any) -> int:
@@ -350,16 +357,7 @@ class Provisioner:
         self._write_host_token(token)
         self._write_helper_token(token, uid)
 
-    def _ensure_helper(self, state: Dict[str, Any], helper_apk: str) -> None:
-        if self._helper_installed():
-            # An already-present helper is never upgraded or uninstalled by us.
-            version, _ = self._helper_info()
-            if version < HELPER_AUTH_MIN_VERSION:
-                raise ProvisionError(
-                    "existing text-helper version %d does not support token "
-                    "authentication; uninstall it and retry with the current APK"
-                    % version)
-            return
+    def _install_helper_apk(self, helper_apk: str) -> None:
         apk = Path(helper_apk)
         if not apk.is_file():
             raise ProvisionError("helper APK not found: %s" % helper_apk)
@@ -367,19 +365,178 @@ class Provisioner:
             ["docker", "cp", str(apk), "%s:%s" % (self.container, HELPER_TEMP_APK)],
             timeout=60.0)
         try:
-            self._exec("pm", "install", "-r", HELPER_TEMP_APK, timeout=120.0)
+            self._exec("pm", "install", "-r", "-d", HELPER_TEMP_APK, timeout=120.0)
         finally:
             self._exec("rm", "-f", HELPER_TEMP_APK, check=False)
+
+    def _ensure_helper(self, state: Dict[str, Any], helper_apk: str) -> None:
+        helper = state["helper"]
+        if self._helper_installed():
+            version, _ = self._helper_info()
+            if version >= HELPER_AUTH_MIN_VERSION:
+                helper["installed_version"] = version
+                return
+            # Only a helper this tool installed may be upgraded.  A preexisting
+            # package is left untouched so ownership does not silently change.
+            if not helper.get("installed_by_us"):
+                raise ProvisionError(
+                    "existing preexisting text-helper version %d does not "
+                    "support controlled IME; uninstall it manually and retry "
+                    "with the current APK" % version)
+            if not helper_apk:
+                raise ProvisionError(
+                    "managed text-helper version %d is too old; pass --helper-apk "
+                    "to upgrade it to the controlled-IME version" % version)
+            helper["previous_version"] = version
+            self._write_state(state)
+            try:
+                self._install_helper_apk(helper_apk)
+                if not self._helper_installed():
+                    raise ProvisionError("helper package is not installed after pm install")
+                new_version, _ = self._helper_info()
+                if new_version < HELPER_AUTH_MIN_VERSION:
+                    raise ProvisionError(
+                        "helper APK reports version %d, expected controlled-IME "
+                        "version %d or newer" % (
+                            new_version, HELPER_AUTH_MIN_VERSION))
+            except BaseException as exc:
+                # A failed pm install normally leaves the old package intact.
+                # In that case do not run destructive rollback: the old helper
+                # remains usable with the previous installer/drop-in.
+                try:
+                    still_old = (self._helper_installed()
+                                 and self._helper_info()[0] == version)
+                except Exception:
+                    still_old = False
+                if still_old:
+                    helper["previous_version"] = version
+                    self._write_state(state)
+                    raise HelperUpgradeError(
+                        "text-helper upgrade failed; previous version %d was "
+                        "preserved: %s" % (version, exc)) from exc
+                raise
+            helper["installed_version"] = new_version
+            helper["previous_version"] = version
+            self._write_state(state)
+            return
+        self._install_helper_apk(helper_apk)
         if not self._helper_installed():
             raise ProvisionError("helper package is not installed after pm install")
-        state["helper"]["installed_by_us"] = True
-        state["helper"]["preexisting"] = False
+        helper["installed_by_us"] = True
+        helper["preexisting"] = False
         self._write_state(state)
         version, _ = self._helper_info()
         if version < HELPER_AUTH_MIN_VERSION:
             raise ProvisionError(
-                "installed text-helper version %d does not support token "
-                "authentication" % version)
+                "installed text-helper version %d does not support controlled "
+                "IME" % version)
+        helper["installed_version"] = version
+
+    def _ensure_client_dex(self, state: Dict[str, Any], client_dex: str) -> None:
+        """Copy the root-side Binder client into the container when supplied."""
+        source = Path(client_dex) if client_dex else None
+        existing = state.get("client_dex") or {}
+        if source is not None:
+            if not source.is_file():
+                raise ProvisionError("helper client dex not found: %s" % source)
+            data = source.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if (existing.get("managed")
+                    and existing.get("sha256") == digest
+                    and self._exists(HELPER_CLIENT_DEX)):
+                return
+            if not existing.get("managed") and self._exists(HELPER_CLIENT_DEX):
+                raise ProvisionError(
+                    "refusing to overwrite unmanaged helper client dex: %s"
+                    % HELPER_CLIENT_DEX)
+            state["client_dex"] = {
+                "container_path": HELPER_CLIENT_DEX,
+                "managed": True,
+                "sha256": digest,
+            }
+            self._write_state(state)
+            temp = HELPER_CLIENT_DEX + ".g98-tmp"
+            self.runner.run(
+                ["docker", "cp", str(source), "%s:%s" % (self.container, temp)],
+                timeout=60.0)
+            script = (
+                'set -eu\n'
+                'chmod 0644 "$1"\n'
+                'mv -f "$1" "$2"\n'
+            )
+            self._exec("sh", "-c", script, "sh", temp, HELPER_CLIENT_DEX)
+        if (self._helper_installed()
+                and self._helper_info()[0] >= HELPER_AUTH_MIN_VERSION):
+            if not (existing.get("managed") or state.get("client_dex", {}).get("managed")):
+                raise ProvisionError(
+                    "controlled-IME text-helper requires the root client dex; "
+                    "pass --client-dex or place g98-textclient.dex next to the APK")
+            if not self._exists(HELPER_CLIENT_DEX):
+                raise ProvisionError(
+                    "managed helper client dex is missing: %s" % HELPER_CLIENT_DEX)
+
+    def _ime_default(self) -> str:
+        completed = self._exec(
+            "settings", "get", "secure", "default_input_method", check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot read current default input method")
+        value = (completed.stdout or "").strip()
+        return FALLBACK_IME_ID if value in ("", "null") else value
+
+    def _ime_enabled(self) -> list:
+        completed = self._exec("ime", "list", "-s", check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot read enabled input methods")
+        return [line.strip() for line in (completed.stdout or "").splitlines()
+                if "/" in line]
+
+    def _ensure_ime(self, state: Dict[str, Any]) -> None:
+        ime = state.get("ime")
+        if ime is None:
+            enabled = self._ime_enabled()
+            ime = {
+                "service": HELPER_IME_ID,
+                "managed": True,
+                "previous_default": self._ime_default(),
+                "previous_enabled": enabled,
+                "helper_was_enabled": HELPER_IME_ID in enabled,
+            }
+            state["ime"] = ime
+            self._write_state(state)
+        ime["managed"] = True
+        self._write_state(state)
+        completed = self._exec("ime", "enable", HELPER_IME_ID, check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot enable controlled-IME text-helper")
+        completed = self._exec("ime", "set", HELPER_IME_ID, check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot select controlled-IME text-helper")
+        self._write_state(state)
+
+    def _restore_ime_errors(self, state: Dict[str, Any]) -> list:
+        """Return IME rollback errors; never raises over other cleanup steps."""
+        ime = state.get("ime") or {}
+        if not ime.get("managed"):
+            return []
+        errors = []
+        helper = state.get("helper", {})
+        try:
+            helper_present = self._helper_installed()
+        except Exception:
+            helper_present = False
+        helper_will_remain = helper_present and not helper.get("installed_by_us")
+        previous = ime.get("previous_default") or FALLBACK_IME_ID
+        if previous in ("", "null") or (
+                previous == HELPER_IME_ID and not helper_will_remain):
+            previous = FALLBACK_IME_ID
+        completed = self._exec("ime", "set", previous, check=False)
+        if completed.returncode != 0:
+            errors.append("ime set %s rc=%d" % (previous, completed.returncode))
+        if not ime.get("helper_was_enabled") and helper_will_remain:
+            completed = self._exec("ime", "disable", HELPER_IME_ID, check=False)
+            if completed.returncode != 0:
+                errors.append("ime disable helper rc=%d" % completed.returncode)
+        return errors
 
     def _cleanup(self, state: Dict[str, Any]) -> None:
         errors = []
@@ -387,6 +544,7 @@ class Provisioner:
             self._remove_ready_file()
         except ProvisionError as exc:
             errors.append(str(exc))
+        errors.extend(self._restore_ime_errors(state))
         paths = []
         paths.extend(state.get("nodes", {}).values())
         for path in state.get("configs", {}).values():
@@ -402,6 +560,13 @@ class Provisioner:
                                    check=False)
             if completed.returncode != 0:
                 errors.append("rm helper token rc=%d" % completed.returncode)
+        client_dex = state.get("client_dex", {})
+        if client_dex.get("managed"):
+            path = client_dex.get("container_path", HELPER_CLIENT_DEX)
+            completed = self._exec("rm", "-f", path, path + ".g98-tmp",
+                                   check=False)
+            if completed.returncode != 0:
+                errors.append("rm helper client dex rc=%d" % completed.returncode)
         if helper.get("installed_by_us") and self._helper_installed():
             completed = self._exec("pm", "uninstall", HELPER_PACKAGE,
                                    check=False, timeout=60.0)
@@ -490,7 +655,7 @@ class Provisioner:
             raise ProvisionError("cannot write ready file %s: %s" % (path, exc)) from exc
 
     def up(self, helper_apk: str = "", wait: float = 20.0,
-           poll: float = 0.25) -> Dict[str, Any]:
+           poll: float = 0.25, client_dex: str = "") -> Dict[str, Any]:
         if wait < 0 or poll <= 0:
             raise ProvisionError("wait must be >= 0 and poll must be > 0")
         cid = self._container_id()
@@ -564,11 +729,23 @@ class Provisioner:
             elif state["helper"]["installed_by_us"] and not self._helper_installed():
                 raise ProvisionError(
                     "previously managed helper is missing; pass --helper-apk to restore it")
+            if not client_dex and helper_apk:
+                sibling = Path(helper_apk).with_name("g98-textclient.dex")
+                if sibling.is_file():
+                    client_dex = str(sibling)
             self._ensure_helper_token(state)
+            self._ensure_client_dex(state, client_dex)
+            if self._helper_installed():
+                self._ensure_ime(state)
             self._write_state(state)
             self._write_ready_file(state)
             return state
         except BaseException as exc:
+            if isinstance(exc, HelperUpgradeError):
+                # pm failed while the previous managed helper was still
+                # installed. Keep its manifest and all prior ownership records;
+                # the caller can restore the previous installer/drop-in.
+                raise
             try:
                 self._cleanup(state)
             except Exception as cleanup_exc:
@@ -636,7 +813,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device-suffix", default=ub.DEFAULT_DEVICE_SUFFIX,
                         help="must match the host bridge suffix (default -poc; use --device-suffix=-poc for values starting with '-')")
     parser.add_argument("--helper-apk", default="",
-                        help="install this helper APK only if com.g98.texthelper is absent")
+                        help="install this helper APK when absent, or upgrade a helper owned by this tool")
+    parser.add_argument("--client-dex", default="",
+                        help="root-side Binder client dex; defaults to g98-textclient.dex next to the APK")
     parser.add_argument("--wait", type=float, default=20.0,
                         help="seconds to wait for host uinput devices during up")
     parser.add_argument("--poll", type=float, default=0.25)
@@ -654,7 +833,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.instance, sys_input=args.sys_input, state_dir=args.state_dir,
             device_suffix=args.device_suffix, ready_file=args.ready_file)
         if args.action == "up":
-            state = provisioner.up(args.helper_apk, wait=args.wait, poll=args.poll)
+            state = provisioner.up(
+                args.helper_apk, wait=args.wait, poll=args.poll,
+                client_dex=args.client_dex)
             helper = state["helper"]
             helper_state = ("managed" if helper["installed_by_us"] else
                             "preexisting" if helper["preexisting"] else "absent")

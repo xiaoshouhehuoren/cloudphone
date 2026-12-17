@@ -27,6 +27,7 @@ DEFAULT_SYSTEMD_DIR = "/etc/systemd/system"
 DEFAULT_INSTALL_DIR = "/srv/redroid"
 DEFAULT_STATE_DIR = "/var/lib/g98/uinput-provision"
 DEFAULT_PYTHON = "/usr/bin/python3"
+DEFAULT_CLIENT_DEX_NAME = "g98-textclient.dex"
 DEFAULT_UNIT_TEMPLATE = "g98-wx-touchd@%i.service"
 DEFAULT_CONTAINER_UNIT_TEMPLATE = "g98-wx@%i.service"
 DROPIN_NAME = "10-g98-uinput.conf"
@@ -91,6 +92,7 @@ def render_dropin(
     touchd: Optional[str] = None,
     bridge: Optional[str] = None,
     provision: Optional[str] = None,
+    client_dex: Optional[str] = None,
     device_suffix: str = "",
     wait: float = 30.0,
     unit_template: str = DEFAULT_UNIT_TEMPLATE,
@@ -104,6 +106,9 @@ def render_dropin(
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
     python = _abs_path(python, "python")
     helper_apk = _abs_path(helper_apk or install_dir + "/g98-texthelper.apk", "helper APK")
+    client_dex = _abs_path(
+        client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
+        "helper client dex")
     state_dir = _abs_path(state_dir.rstrip("/") or "/", "state dir")
     touchd = _abs_path(touchd or install_dir + "/wx-touchd.py", "touchd path")
     bridge = _abs_path(bridge or install_dir + "/uinput_bridge.py", "bridge path")
@@ -141,8 +146,8 @@ def render_dropin(
         "ExecStart=",
         "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper --clipboard-token-file %s %s --ready-file %s" % (
             python, touchd, tcp, socket_arg, bridge, token_file, uinput_suffix_arg, ready_file),
-        "ExecStartPost=%s %s up %%i %s --helper-apk %s --state-dir %s --wait %s --ready-file %s" % (
-            python, provision, suffix_arg, helper_apk, state_dir, ("%g" % wait), ready_file),
+        "ExecStartPost=%s %s up %%i %s --helper-apk %s --client-dex %s --state-dir %s --wait %s --ready-file %s" % (
+            python, provision, suffix_arg, helper_apk, client_dex, state_dir, ("%g" % wait), ready_file),
         "ExecStopPost=%s %s down %%i %s --state-dir %s --ready-file %s" % (
             python, provision, suffix_arg, state_dir, ready_file),
         "TimeoutStartSec=180",
@@ -159,11 +164,13 @@ def _require_file(path: str, label: str) -> None:
 
 def _require_inputs(
     *, touchd: str, bridge: str, provision: str, helper_apk: str,
+    client_dex: str,
 ) -> None:
     _require_file(touchd, "wx-touchd.py")
     _require_file(bridge, "uinput_bridge.py")
     _require_file(provision, "uinput_provision.py")
     _require_file(helper_apk, "helper APK")
+    _require_file(client_dex, "helper client dex")
 
 
 def _paths(
@@ -216,6 +223,7 @@ def install_dropin(
     systemd_dir: str = DEFAULT_SYSTEMD_DIR,
     install_dir: str = DEFAULT_INSTALL_DIR,
     helper_apk: Optional[str] = None,
+    client_dex: Optional[str] = None,
     state_dir: str = DEFAULT_STATE_DIR,
     python: str = DEFAULT_PYTHON,
     device_suffix: str = "",
@@ -232,6 +240,9 @@ def install_dropin(
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
     paths = dict(
         helper_apk=_abs_path(helper_apk or install_dir + "/g98-texthelper.apk", "helper APK"),
+        client_dex=_abs_path(
+            client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
+            "helper client dex"),
         touchd=_abs_path(install_dir + "/wx-touchd.py", "touchd path"),
         bridge=_abs_path(install_dir + "/uinput_bridge.py", "bridge path"),
         provision=_abs_path(install_dir + "/uinput_provision.py", "provision path"),
@@ -239,6 +250,7 @@ def install_dropin(
     _require_inputs(**paths)
     content = render_dropin(
         instance, install_dir=install_dir, helper_apk=paths["helper_apk"],
+        client_dex=paths["client_dex"],
         state_dir=state_dir, python=python, touchd=paths["touchd"],
         bridge=paths["bridge"], provision=paths["provision"],
         device_suffix=device_suffix, wait=wait,
@@ -345,6 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--systemd-dir", default=DEFAULT_SYSTEMD_DIR)
     parser.add_argument("--install-dir", default=DEFAULT_INSTALL_DIR)
     parser.add_argument("--helper-apk", default="")
+    parser.add_argument("--client-dex", default="")
     parser.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     parser.add_argument("--python", default=DEFAULT_PYTHON)
     parser.add_argument("--device-suffix", default="",
@@ -374,6 +387,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(render_dropin(
                 args.instance, install_dir=args.install_dir,
                 helper_apk=args.helper_apk or None, state_dir=args.state_dir,
+                client_dex=args.client_dex or None,
                 python=args.python, device_suffix=args.device_suffix,
                 wait=args.wait, unit_template=args.unit_template,
                 container_unit_template=args.container_unit_template,
@@ -383,6 +397,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             result = install_dropin(
                 args.instance, systemd_dir=args.systemd_dir,
                 install_dir=args.install_dir, helper_apk=args.helper_apk or None,
+                client_dex=args.client_dex or None,
                 state_dir=args.state_dir, python=args.python,
                 device_suffix=args.device_suffix, wait=args.wait,
                 replace=args.replace, reload=not args.no_reload,

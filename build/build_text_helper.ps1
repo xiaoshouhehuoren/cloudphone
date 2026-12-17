@@ -1,7 +1,8 @@
-# Build the public-SDK G98 text-helper PoC APK (ignored deploy artifact).
-# Usage: pwsh -File cloudphone/build/build_text_helper.ps1 [-OutputPath <apk>]
+# Build the public-SDK G98 controlled-input helper APK and standalone client dex.
+# Usage: pwsh -File cloudphone/build/build_text_helper.ps1 [-OutputPath <apk>] [-ClientDexOutputPath <dex>]
 param(
-    [string]$OutputPath = ""
+    [string]$OutputPath = "",
+    [string]$ClientDexOutputPath = ""
 )
 $ErrorActionPreference = "Stop"
 $buildRoot = $PSScriptRoot
@@ -15,23 +16,33 @@ $androidJar = Join-Path $g98Root "rtwork\sdk\platforms\android-35\android.jar"
 $artifactDir = Join-Path $repoRoot "artifacts"
 $work = Join-Path $artifactDir "texthelper-build"
 if (-not $OutputPath) { $OutputPath = Join-Path $artifactDir "g98-texthelper.apk" }
+if (-not $ClientDexOutputPath) { $ClientDexOutputPath = Join-Path $artifactDir "g98-textclient.dex" }
 New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $classes = Join-Path $work "classes"
+$clientClasses = Join-Path $work "client-classes"
 $dex = Join-Path $work "dex"
+$clientDex = Join-Path $work "client-dex"
 $gen = Join-Path $work "gen"
-New-Item -ItemType Directory -Force -Path $classes,$dex,$gen | Out-Null
+New-Item -ItemType Directory -Force -Path $classes,$clientClasses,$dex,$clientDex,$gen | Out-Null
 $unsigned = Join-Path $work "unsigned.apk"
 $signed = Join-Path $work "signed.apk"
 $aligned = Join-Path $work "aligned.apk"
+$compiledRes = Join-Path $work "compiled-res.zip"
 $keystore = Join-Path $artifactDir "g98-texthelper-poc.keystore"
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $buildRoot "texthelper\src") -Recurse -Filter "*.java" | ForEach-Object FullName)
-if ($sources.Count -eq 0) { throw "No Java sources found" }
+$appSources = @(Get-ChildItem -LiteralPath (Join-Path $buildRoot "texthelper\src") -Recurse -Filter "*.java" | ForEach-Object FullName)
+$clientSources = @(Get-ChildItem -LiteralPath (Join-Path $buildRoot "textclient\src") -Recurse -Filter "*.java" | ForEach-Object FullName)
+if ($appSources.Count -eq 0) { throw "No helper Java sources found" }
+if ($clientSources.Count -eq 0) { throw "No text-client Java sources found" }
 
-& (Join-Path $bt "aapt2.exe") link -o $unsigned -I $androidJar --manifest (Join-Path $buildRoot "texthelper\AndroidManifest.xml") --java $gen
+& (Join-Path $bt "aapt2.exe") compile --dir (Join-Path $buildRoot "texthelper\res") -o $compiledRes
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed ($LASTEXITCODE)" }
+& (Join-Path $bt "aapt2.exe") link -o $unsigned -I $androidJar --manifest (Join-Path $buildRoot "texthelper\AndroidManifest.xml") --java $gen $compiledRes
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed ($LASTEXITCODE)" }
-& (Join-Path $jdk "javac.exe") -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath $androidJar -d $classes @sources
+$generated = @(Get-ChildItem -LiteralPath $gen -Recurse -Filter "*.java" | ForEach-Object FullName)
+$allAppSources = @($appSources + $generated)
+& (Join-Path $jdk "javac.exe") -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath $androidJar -d $classes @allAppSources
 if ($LASTEXITCODE -ne 0) { throw "javac failed ($LASTEXITCODE)" }
 $classFiles = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter "*.class" | ForEach-Object FullName)
 & (Join-Path $jdk "java.exe") -cp (Join-Path $bt "lib\d8.jar") com.android.tools.r8.D8 --release --lib $androidJar --min-api 26 --output $dex @classFiles
@@ -48,5 +59,17 @@ if (-not (Test-Path -LiteralPath $keystore)) {
 if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed ($LASTEXITCODE)" }
 & (Join-Path $bt "apksigner.bat") verify --verbose $OutputPath
 if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed ($LASTEXITCODE)" }
+
+# The root app_process client uses only public SDK classes and the framework's
+# IContentProvider binder interface, so it has no generated stubs to compile.
+& (Join-Path $jdk "javac.exe") -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath $androidJar -d $clientClasses @clientSources
+if ($LASTEXITCODE -ne 0) { throw "client javac failed ($LASTEXITCODE)" }
+$clientClassFiles = @(Get-ChildItem -LiteralPath $clientClasses -Recurse -Filter "*.class" | ForEach-Object FullName)
+& (Join-Path $jdk "java.exe") -cp (Join-Path $bt "lib\d8.jar") com.android.tools.r8.D8 --release --lib $androidJar --min-api 26 --output $clientDex @clientClassFiles
+if ($LASTEXITCODE -ne 0) { throw "client d8 failed ($LASTEXITCODE)" }
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ClientDexOutputPath) | Out-Null
+Copy-Item -LiteralPath (Join-Path $clientDex "classes.dex") -Destination $ClientDexOutputPath -Force
 Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256 | Format-List
+Get-FileHash -LiteralPath $ClientDexOutputPath -Algorithm SHA256 | Format-List
 Write-Host "APK: $OutputPath"
+Write-Host "CLIENT_DEX: $ClientDexOutputPath"

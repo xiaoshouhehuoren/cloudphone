@@ -38,7 +38,7 @@ DEFAULT_SYS_INPUT = "/sys/class/input"
 DEFAULT_HELPER_PACKAGE = "com.g98.texthelper"
 REQUIRED_INSTALL_FILES = (
     "wx-touchd.py", "uinput_bridge.py", "uinput_provision.py",
-    "uinput_systemd.py",
+    "uinput_systemd.py", "g98-textclient.dex",
 )
 DEFAULT_SNAPSHOT_SOURCES = {
     "console3": DEFAULT_CONSOLE3,
@@ -46,6 +46,8 @@ DEFAULT_SNAPSHOT_SOURCES = {
     "dashboard_unit": DEFAULT_DASHBOARD_UNIT_PATH,
     "wx_touchd_template": DEFAULT_WX_TOUCHD_TEMPLATE_PATH,
     "touch_backend": DEFAULT_TOUCH_BACKEND,
+    "helper_apk": str(Path(sd.DEFAULT_INSTALL_DIR) / "g98-texthelper.apk"),
+    "client_dex": str(Path(sd.DEFAULT_INSTALL_DIR) / "g98-textclient.dex"),
 }
 REQUIRED_SNAPSHOT_SOURCES = (
     "console3", "wx_touchd", "dashboard_unit", "wx_touchd_template",
@@ -507,12 +509,14 @@ CANDIDATE_FILES = (
     ("uinput_rollout", "uinput_rollout.py"),
     ("touch_backend", "touch_backend.py"),
     ("helper_apk", "g98-texthelper.apk"),
+    ("client_dex", "g98-textclient.dex"),
 )
 _SUPPORT_DESTINATIONS = (
     ("uinput_bridge", "uinput_bridge.py"),
     ("uinput_provision", "uinput_provision.py"),
     ("uinput_systemd", "uinput_systemd.py"),
     ("uinput_rollout", "uinput_rollout.py"),
+    ("client_dex", "g98-textclient.dex"),
 )
 
 
@@ -722,6 +726,7 @@ def switch_plan(
     sys_input: str = DEFAULT_SYS_INPUT,
     helper_package: str = DEFAULT_HELPER_PACKAGE,
     helper_apk: str = "",
+    client_dex: str = "",
     wx_touchd_path: str = DEFAULT_WX_TOUCHD,
     dashboard_unit_path: str = DEFAULT_DASHBOARD_UNIT_PATH,
     wx_touchd_template_path: str = DEFAULT_WX_TOUCHD_TEMPLATE_PATH,
@@ -736,6 +741,7 @@ def switch_plan(
     container = container or "wx%d" % instance
     unit = sd._unit_name(instance, unit_template)
     helper_apk = helper_apk or str(Path(install_dir) / "g98-texthelper.apk")
+    client_dex = client_dex or str(Path(install_dir) / "g98-textclient.dex")
     candidate = Path(candidate_dir)
     blockers: List[Dict[str, str]] = []
     candidate_records: Dict[str, Any] = {}
@@ -773,6 +779,8 @@ def switch_plan(
             "dashboard_unit": dashboard_unit_path,
             "wx_touchd_template": wx_touchd_template_path,
             "touch_backend": touch_backend_path,
+            "helper_apk": helper_apk,
+            "client_dex": client_dex,
         },
         blockers=blockers)
 
@@ -829,13 +837,14 @@ def switch_plan(
                     for label, filename in _SUPPORT_DESTINATIONS}
     destinations.update({
         "helper_apk": helper_apk,
+        "client_dex": client_dex,
         "touch_backend": touch_backend_path,
         "console3": console3_path,
         "wx_touchd": wx_touchd_path,
     })
     reused_support: List[str] = []
     for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
-                  "uinput_rollout", "helper_apk", "touch_backend"):
+                  "uinput_rollout", "helper_apk", "client_dex", "touch_backend"):
         path = Path(destinations[label])
         if path.exists() or path.is_symlink():
             existing = _regular_record(path)
@@ -844,7 +853,7 @@ def switch_plan(
                     and existing.get("sha256") == candidate_record.get("sha256")):
                 reused_support.append(label)
                 continue
-            if label == "touch_backend" and label in baseline["files"]:
+            if label in ("touch_backend", "helper_apk", "client_dex") and label in baseline["files"]:
                 # The snapshot captured it, so it may be replaced and restored.
                 continue
             blockers.append({
@@ -860,7 +869,7 @@ def switch_plan(
     if ready:
         support_commands: List[List[str]] = []
         for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
-                      "uinput_rollout", "helper_apk", "touch_backend"):
+                      "uinput_rollout", "helper_apk", "client_dex", "touch_backend"):
             if label in reused_support:
                 continue
             baseline_record = baseline["files"].get(label, {})
@@ -917,6 +926,7 @@ def switch_plan(
                           "--replace", "--systemd-dir", systemd_dir,
                           "--install-dir", install_dir, "--state-dir", state_dir,
                           "--helper-apk", helper_apk,
+                          "--client-dex", client_dex,
                           "--unit-template", unit_template]],
         })
         steps.append({
@@ -987,14 +997,25 @@ def switch_plan(
             "commands": [["systemctl", "daemon-reload"],
                          ["systemctl", "restart", dashboard_unit]],
         })
-        remove_support = [destinations[label] for label in (
-            "uinput_bridge", "uinput_provision", "uinput_systemd",
-            "uinput_rollout", "helper_apk") if label not in reused_support]
-        if "touch_backend" not in baseline["files"]:
-            remove_support.append(touch_backend_path)
+        restore_support: List[List[str]] = []
+        remove_support: List[str] = []
+        for label in ("uinput_bridge", "uinput_provision", "uinput_systemd",
+                      "uinput_rollout", "helper_apk", "client_dex",
+                      "touch_backend"):
+            baseline_record = baseline["files"].get(label, {})
+            backup = baseline_record.get("backup_path")
+            if backup:
+                restore_support.extend(_atomic_install_commands(
+                    backup, destinations[label],
+                    mode=baseline_record.get("mode", "0644"),
+                    uid=baseline_record.get("uid", 0),
+                    gid=baseline_record.get("gid", 0)))
+            elif label not in reused_support:
+                remove_support.append(destinations[label])
         rollback_steps.append({
             "id": "remove_added_support_files",
-            "description": "Remove files added by this rollout; restore a snapshotted touch_backend instead.",
+            "description": "Remove files added by this rollout and restore snapshotted support files.",
+            "commands": restore_support,
             "remove_files": remove_support,
         })
 
@@ -1031,6 +1052,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="wx instance, 1..99 (required for preflight)")
     parser.add_argument("--install-dir", default=sd.DEFAULT_INSTALL_DIR)
     parser.add_argument("--helper-apk", default="")
+    parser.add_argument("--client-dex", default="")
     parser.add_argument("--state-dir", default=sd.DEFAULT_STATE_DIR)
     parser.add_argument("--console3", dest="console3_path", default=DEFAULT_CONSOLE3)
     parser.add_argument("--touch-backend", dest="touch_backend_path", default=DEFAULT_TOUCH_BACKEND)
@@ -1098,6 +1120,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 unit_template=args.unit_template, container=args.container,
                 dev_uinput=args.uinput_device, sys_input=args.sys_input,
                 helper_package=args.helper_package, helper_apk=args.helper_apk,
+                client_dex=args.client_dex,
                 wx_touchd_path=args.wx_touchd_path,
                 dashboard_unit_path=args.dashboard_unit_path,
                 wx_touchd_template_path=args.wx_touchd_template_path)
@@ -1115,6 +1138,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "dashboard_unit": args.dashboard_unit_path,
         "wx_touchd_template": args.wx_touchd_template_path,
         "touch_backend": args.touch_backend_path,
+        "helper_apk": args.helper_apk or str(
+            Path(args.install_dir) / "g98-texthelper.apk"),
+        "client_dex": args.client_dex or str(
+            Path(args.install_dir) / "g98-textclient.dex"),
     }
     try:
         expected = _parse_expect_args(args.expect)
