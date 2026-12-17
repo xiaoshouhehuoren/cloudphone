@@ -1,0 +1,14 @@
+== production API hover routing (natural portrait) ==
+wx1 rotation 0 response {'ok': True, 'x': 270, 'y': 1800, 'daemon': True}
+wx2 rotation 0 response {'ok': True, 'x': 270, 'y': 1800, 'daemon': True}
+wx3 rotation 0 response {'ok': True, 'x': 270, 'y': 1800, 'daemon': True}
+wx4 rotation 0 response {'ok': True, 'x': 270, 'y': 1800, 'daemon': True}
+wx5 rotation 0 response {'ok': True, 'x': 270, 'y': 1800, 'daemon': True}
+== production real rotated hit canary: wx5 rotation 90 ==
+wx5 original settings accelerometer_rotation=0 user_rotation=0
+wx5 before rotation top ['topResumedActivity=ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}', 'ResumedActivity: ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}', 'mFocusedApp=ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}']
+wx5 after rotation 90 top ['topResumedActivity=ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}', 'ResumedActivity: ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}', 'mFocusedApp=ActivityRecord{f04cbec u0 com.android.settings/.homepage.SettingsHomepageActivity} t27}']
+wx5 touch request fx=0.500000000 fy=0.578703704 response={'ok': True, 'x': 455, 'y': 1200, 'daemon': True}
+wx5 after rotated tap top ['topResumedActivity=ActivityRecord{ee7e29 u0 com.android.settings.intelligence/.search.SearchActivity} t27}', 'ResumedActivity: ActivityRecord{ee7e29 u0 com.android.settings.intelligence/.search.SearchActivity} t27}', 'mFocusedApp=ActivityRecord{ee7e29 u0 com.android.settings.intelligence/.search.SearchActivity} t27}'] ime ['mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true']
+wx5 restored rotation 0 top ['topResumedActivity=ActivityRecord{67cbf1f u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t26}', 'ResumedActivity: ActivityRecord{67cbf1f u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t26}', 'mFocusedApp=ActivityRecord{67cbf1f u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t26}']
+PROD_ROTATION_VERIFY_OK

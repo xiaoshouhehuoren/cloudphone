@@ -142,5 +142,49 @@ class TouchBackendTests(unittest.TestCase):
                 tb.parse_instance_backend_map(raw)
 
 
+class TouchPointMappingTests(unittest.TestCase):
+    W, H = 1080, 2400
+
+    def test_uinput_raw_inverse_rotation(self):
+        # Values observed on isolated wx6 with IDC touch.orientationAware=1.
+        cases = [
+            (0, 0.5, 635 / 2400, (540, 635)),
+            (90, 1200 / 2400, 625 / 1080, (455, 1200)),
+            (180, 0.5, 635 / 2400, (540, 1765)),
+            (270, 0.5, 625 / 1080, (625, 1200)),
+        ]
+        for deg, fx, fy, expected in cases:
+            with self.subTest(deg=deg):
+                self.assertEqual(
+                    tb.touch_point(self.W, self.H, deg, fx, fy, "uinput"),
+                    expected)
+
+    def test_uinput_clamps_inclusive_edges(self):
+        self.assertEqual(tb.touch_point(self.W, self.H, 0, 1, 1, "uinput"), (1080 - 1, 2400 - 1))
+        self.assertEqual(tb.touch_point(self.W, self.H, 90, 0, 0, "uinput"), (1080 - 1, 0))
+        self.assertEqual(tb.touch_point(self.W, self.H, 90, 1, 1, "uinput"), (0, 2400 - 1))
+        self.assertEqual(tb.touch_point(self.W, self.H, 270, 0, 0, "uinput"), (0, 2400 - 1))
+        self.assertEqual(tb.touch_point(self.W, self.H, 270, 1, 1, "uinput"), (1080 - 1, 0))
+
+    def test_logical_backends_use_rotated_display_dimensions(self):
+        self.assertEqual(tb.touch_point(self.W, self.H, 0, 0.5, 0.5, "inputd"), (540, 1200))
+        self.assertEqual(tb.touch_point(self.W, self.H, 90, 0.5, 625 / 1080, "shell"),
+                         (1200, 625))
+        self.assertEqual(tb.touch_point(self.W, self.H, 180, 0.5, 0.5, "inputd"), (540, 1200))
+        self.assertEqual(tb.touch_point(self.W, self.H, 270, 0.5, 625 / 1080, "logical"),
+                         (1200, 625))
+
+    def test_invalid_mapping_inputs(self):
+        for args in [
+            (0, 2400, 0, 0.5, 0.5, "uinput"),
+            (1080, 2400, 45, 0.5, 0.5, "uinput"),
+            (1080, 2400, 90, float("nan"), 0.5, "uinput"),
+            (1080, 2400, 90, 0.5, float("inf"), "inputd"),
+            (1080, 2400, 90, 0.5, 0.5, "adb"),
+        ]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                tb.touch_point(*args)
+
+
 if __name__ == "__main__":
     unittest.main()

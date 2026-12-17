@@ -11,12 +11,12 @@
 - `uinput_provision.py`：按实例把宿主已创建的 uinput 设备接入 wxN 容器的资源配置/回滚工具（已在隔离环境及 wx1–wx5 生产验证；生产 unit 已通过 `g98-wx-touchd@1`–`g98-wx-touchd@5` 的托管 drop-in 启用）。
 - `uinput_systemd.py`：按实例渲染/安装/卸载 `g98-wx-touchd@N.service` 的托管 drop-in（把 `ExecStart` 切到 uinput 并接入 provision 生命周期，并写入容器单元的 `After`/`PartOf` 排序；已在隔离环境验证，并已安装到 wx1–wx5 生产 `g98-wx-touchd@1`–`g98-wx-touchd@5` 的 drop-in）。
 - `uinput_rollout.py`：生产接入前的**只读**工具：预检（检查暂存文件、console3 适配、systemd/drop-in 状态、容器与 `/dev/uinput` 前置条件）、只读快照/备份（把审核过的生产基线文件复制到新目录并写 SHA-256 清单）以及只输出 JSON 的切换/回滚计划 `plan`；后续实例的增量计划会合并已有托管 dashboard 实例映射、复用哈希一致的共享支持文件，并只回滚本次新增的 per-instance 资源。它不执行计划、不安装、不重启、不修改任何配置。wx1–wx5 生产切换使用另行审核的本地执行脚本应用其 plan，见“生产灰度切换”。wx2 切换后已把包含多实例增量计划的新版只读工具部署到生产 `/srv/redroid/uinput_rollout.py`（SHA-256 `4db74966...`，0644），旧版 `dc30b09e...` 备份在 `/root/g98-uinput-rollout.py.pre-multi-2026-12-17.bak`（0600）；wx3–wx5 沿用该工具，本次只更新规划工具文件，不重启或修改运行中的 dashboard/touchd/容器。
-- `console3-uinput-only.patch` 与 `console3-uinput-only.manifest.json`：针对 wx1 生产 `/root/console3.py` 快照生成的 uinput-only 补丁（8 个 hunk，明确排除仓库中另外 3 个 HWSIM/wifi hunk）；记录基线、补丁与打补丁后候选文件的 SHA-256，已于 2026-12-17 04:24 应用到 wx1 生产，04:51 的 wx2 及 09:12–09:16 的 wx3–wx5 增量切换沿用同一候选文件。
+- `console3-uinput-only.patch` 与 `console3-uinput-only.manifest.json`：从原始 wx1 生产 `/root/console3.py` 快照（`82012b34…`）到当前已部署候选的合并补丁（13 个 hunk = 原 uinput-only 8 个 + 13:13 的旋转坐标适配 5 个，明确排除仓库中 3 个 HWSIM/wifi hunk）；记录基线、补丁、候选及仓库参考的 SHA-256。旧 8-hunk uinput-only 版自 04:24 起应用 wx1、04:51 起 wx2、09:12–09:16 起 wx3–wx5；13:13 起 wx1–wx5 已更新为 SHA-256 `213be0ee…` 的旋转适配版（`applied_to_production=true`），见下文旋转适配与生产灰度记录。
 - `wx-touchd-uinput-only.patch` 与 `wx-touchd-uinput-only.manifest.json`：针对 wx1 生产 `/srv/redroid/wx-touchd.py` 快照生成的 uinput-only 补丁（12 个 hunk）；保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`，不引入仓库中优先 `mtk-console` 的无关默认路径变更；记录基线、补丁与候选哈希，已于 2026-12-17 04:24 应用到 wx1 生产，04:51 的 wx2 及 09:12–09:16 的 wx3–wx5 增量切换沿用同一候选文件。
 - `cloudphone/tests/test_uinput_provision.py`：使用 fake docker runner 与临时 sysfs 的便携测试，不操作真实容器。
 - `cloudphone/tests/test_uinput_systemd.py`：使用临时目录验证 drop-in 渲染、所有权标记与拒绝覆盖的便携测试。
 - `cloudphone/tests/test_uinput_rollout.py`：使用 fake systemctl/docker runner 与临时目录验证只读预检、快照备份及切换/回滚计划的便携测试。
-- `cloudphone/tests/test_uinput_console3_patch.py`：校验补丁/manifest/仓库参考哈希，并确认补丁只含 uinput hunk。
+- `cloudphone/tests/test_uinput_console3_patch.py`：校验合并补丁/manifest/仓库参考哈希，并确认补丁包含 uinput 与旋转适配 hunk（13 个），且记录已部署状态。
 - `cloudphone/tests/test_uinput_wx_touchd_patch.py`：校验 wx-touchd 补丁/manifest/仓库参考哈希，并确认默认 inputd 启动命令未被改写。
 - `__init__.py`：空包标记。
 
@@ -68,7 +68,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 3. 钳制到 `[0,width-1]` / `[0,height-1]`，再按现有 Python 桥的 `round` 语义转为整数。
 4. raw 浮点像素也按同样的钳制和取整规则落到整数 ABS 轴。
 
-默认屏幕为 `1080x2400`，运行时必须用 wx1 实际 `wm size` 核对，必要时传 `--width/--height`。**2026-12-17 隔离 wx6 实测：当前 Android 13/Redroid 仅自然竖屏 `1080x2400` 可用；** 设 `user_rotation=1`（横屏逻辑屏 2400×1080）时 shell `input tap 1200 625` 正常，但生产式 uinput raw `D 625 1200` 的 InputReader cooked 坐标为 `(1199,625)`，落在 InputDispatcher 保留的竖屏窗口区域 `[0,0][1080,2400]` 之外而被丢弃；raw `D 810 1999`→cooked `(400,810)` 可打开 Settings SearchActivity。额外 2400×1080 uinput 设备仍出现缩放/旋转错位。非自然旋转/显示缩放适配未完成；证据见 `docs/evidence/uinput-rotation-landscape-2026-12-17.txt`。
+默认屏幕为 `1080x2400`，运行时必须以实际 `wm size` 核对，必要时传 `--width/--height`。**2026-12-17 13:13 +08:00 起旋转坐标适配已部署 wx1–wx5**：IDC 使用 `touch.orientationAware = 1`，由 InputReader 按显示方向旋转；`console3.board.py` / `touch_backend.py` 根据 `dumpsys window displays` 的 `mCurrentRotation=ROTATION_N` 把当前逻辑画面的归一化坐标逆旋转成物理面板 raw 坐标后交给 uinput（前端 WS 注入使用同一映射），shell `input` 兜底则使用逻辑坐标。隔离 wx6 已在 ROTATION_0/90/180/270 验证触摸命中；生产 wx5 在 ROTATION_90 下经 `/api/touch` 发逻辑 `(1199,625)` 对应的归一化坐标，返回 raw `(455,1200)` 并成功打开 Settings `SearchActivity`、显示 IME。当前仅在 Android 13/Redroid 1080×2400 验证；显示缩放/其它分辨率、跨 Android 版本未验证。旧限制证据 `docs/evidence/uinput-rotation-landscape-2026-12-17.txt` 已被修复取代；新证据见 `docs/evidence/uinput-rotation-prod-*.log`、`uinput-rotation-e2e-2026-12-17.txt` 与 `uinput-rotation-isolated-2026-12-17.txt`。
 
 ## 生命周期与故障恢复
 
@@ -88,7 +88,9 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 python3 -m unittest discover -s cloudphone/host/uinput-bridge -v
 ```
 
-2026-12-17 在 WSL Python 3.12.3 运行结果为 `Ran 41 tests ... OK`（含 helper v2 令牌必需/错误令牌拒绝、设备名/后缀校验与停止信号清理用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭、停止信号只触发一次且清理不吞信号，以及真实后端拒绝 event 节点。无设备配置生成器也已做 CLI smoke test。
+2026-12-17 在 WSL Python 3.12.3 运行结果为 `Ran 43 tests ... OK`（含 helper v2 令牌必需/错误令牌拒绝、设备名/后缀校验与停止信号清理用例）。测试覆盖 fake device、JSON/raw 解析、down/move/up、35ms tap、key、非法输入、坐标边界、剪贴板适配器失败、异常写入后的释放重试、设备关闭、停止信号只触发一次且清理不吞信号，以及真实后端拒绝 event 节点；旋转适配校验 IDC 为 `touch.orientationAware = 1`。无设备配置生成器也已做 CLI smoke test。
+
+2026-12-17 旋转适配新增 4 项 `TouchPointMappingTests`；相关 uinput 单测合计 83 项通过（含 bridge 之外的 console3/wx-touchd 补丁、touch_backend、provision、rollout、systemd、wx_touchd_uinput）。
 
 资源配置工具 `uinput_provision.py` 另有 19 项离线测试通过（含 ready marker、helper v2 令牌生成/写入/旧版拒绝与回滚用例）：
 
@@ -151,7 +153,7 @@ python3 uinput_bridge.py --print-idc > Vendor_6770_Product_7574.idc
 python3 uinput_bridge.py --print-key-layout > Vendor_6770_Product_756b.kl
 ```
 
-- IDC 文件名必须匹配触摸设备的 vendor/product：`Vendor_6770_Product_7574.idc`。它声明 `touchScreen` 且关闭 orientation-aware 二次旋转。
+- IDC 文件名必须匹配触摸设备的 vendor/product：`Vendor_6770_Product_7574.idc`。它声明 `touchScreen` 且 `touch.orientationAware = 1`，由 InputReader 随显示方向旋转（因此 uinput 模式下客户端发送的是物理面板 raw 坐标；`console3`/`touch_backend.py` 负责从当前逻辑画面的归一化坐标逆旋转）。
 - key layout 文件名必须匹配键盘：`Vendor_6770_Product_756b.kl`。它把本 PoC 的 Linux keycode 映射回要求的 Android keycode，包括 HOME、BACK、DPAD_CENTER 和 PASTE；wx1 的默认 `/system/usr/keylayout/Generic.kl` 把 Linux `key 102` 映射为 `MOVE_HOME`，所以 `K 3`（HOME）依赖这份 per-device `.kl`。
 - Android 通常从 `/vendor/usr/{idc,keylayout}`、`/system/usr/{idc,keylayout}` 等 INPUT 配置目录加载文件；放到 `/data/local/tmp` **不会**让 InputReader 自动加载。wx1（Android 13）实测可把生成文件临时放到 `/data/system/devices/idc/` 和 `/data/system/devices/keylayout/`，EventHub 会按设备 vendor/product 自动选中。
 - wx1 验证时 `/data/system/devices` 原本不存在；创建 `idc`/`keylayout` 子目录并以 root:root、mode 0644 写入上述文件，再启动 bridge、创建节点，`dumpsys input` 即显示对应的 `ConfigurationFile` 和 `KeyLayoutFile`。这条路径无需重启 InputReader 或容器，也无需改只读分区。若目标环境无法写该目录，不要擅自 remount 线上镜像；改用可回滚镜像/overlay，或只做内核层验证。验证后只删除这两个 PoC 文件及本次新建且已空的目录。
@@ -364,7 +366,9 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 
 ### 生产接入候选包与 uinput-only 补丁（2026-12-17 只读预检通过；04:24 应用于 wx1，04:51 沿用至 wx2）
 
-- 已从生产 `/root/console3.py` 的当前快照（8532 行，SHA-256 `82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858`）生成 `console3-uinput-only.patch`。补丁只包含 8 个触摸/文本相关 hunk，明确排除仓库相对生产多出的 3 个 HWSIM/wifi hunk（网络恢复验收调用、HWSIM 状态函数、重置门禁）。在隔离副本上 `git apply` 干净应用，得到 8598 行候选文件（SHA-256 `46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27`），`python3 -m py_compile` 通过。基线、补丁、结果与仓库参考哈希记录在 `console3-uinput-only.manifest.json`。
+- **历史（04:xx 旧 uinput-only 版）**：已从生产 `/root/console3.py` 的原始快照（8532 行，SHA-256 `82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858`）生成 `console3-uinput-only.patch`。补丁只包含 8 个触摸/文本相关 hunk，明确排除仓库相对生产多出的 3 个 HWSIM/wifi hunk（网络恢复验收调用、HWSIM 状态函数、重置门禁）。在隔离副本上 `git apply` 干净应用，得到 8598 行候选文件（SHA-256 `46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27`），`python3 -m py_compile` 通过。基线、补丁、结果与仓库参考哈希记录在 `console3-uinput-only.manifest.json`。
+
+- **13:13 起（当前）**：`console3-uinput-only.patch` 已重新生成并替换为从原始生产基线 `82012b34…` 到旋转适配候选 `213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb` 的合并补丁（13 hunk、279 行、13489 字节、SHA-256 `2d2154b7…`）；在干净的非 git 临时目录对由旧候选逆补丁恢复的 `82012b34…` 基线执行 `git apply --check` 与 `git apply`，得到的哈希/字节数/行数与部署候选一致，`py_compile` 通过。`console3-uinput-only.manifest.json` 同步更新为 schema 2、`applied_to_production=true`、`applied_at=2026-12-17T13:13:48+08:00`、实例 wx1–wx5，并记录 rollout 证据；`tests/test_uinput_console3_patch.py` 同步校验 13 hunk、旋转适配符号与部署记录。
 - 同日从生产 `/srv/redroid/wx-touchd.py` 当前快照（335 行，SHA-256 `8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa`）生成 `wx-touchd-uinput-only.patch`：仅取 uinput 相关 12 个 hunk，并保留生产默认 inputd 启动命令 `app_process /data/local/tmp inputd.InputDaemon`；仓库版本在 `866332c` 中还把默认启动改为优先 `/system/bin/mtk-console`，wx1 两个可执行文件都存在，因此该无关变更被明确排除。隔离副本 `git apply` 干净应用得到 521 行候选（SHA-256 `a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e`），`py_compile` 通过；helper v2 改造后已重新生成该补丁并更新 `wx-touchd-uinput-only.manifest.json` 中的仓库参考哈希，`tests/test_uinput_wx_touchd_patch.py` 3 项完整性测试通过。
 - 在宿主 **`/tmp/g98-uinput-candidate`**（不是生产路径）曾暂存 helper v1 初版候选包（当时 wx-touchd 哈希 `f44c38a335079263d30dae9b07dfa48b6753c3b8824bf8ba650817a4bee77ca9`）：打过 `wx-touchd-uinput-only` 补丁的 `wx-touchd.py`、`uinput_bridge.py`、`uinput_provision.py`、`uinput_systemd.py`、`uinput_rollout.py`、`g98-texthelper.apk`、`touch_backend.py` 与打过 `console3-uinput-only` 补丁的 `console3.py`。使用预检的 `--install-dir/--helper-apk/--console3/--touch-backend` 指向该临时目录后，对 wx1 真机实跑得到 **`ready=true`、0 个 blocker**，唯一警告仍为 `dashboard_env_not_configured`；确认候选包文件齐全、console3 两个开关存在、生产 touchd 仍 inactive、wx1 已启动完成、容器无 helper/目标路径、宿主 `/dev/uinput` 可用且无残留 G98 设备。证据见 `docs/evidence/uinput-candidate-preflight-2026-12-17.json`；加入 wx-touchd 候选补丁后复跑结果与已保存证据一致。
 - 该 `ready=true` 只针对临时候选包，**没有把任何文件写入 `/srv/redroid`、`/root/console3.py`、`/root/touch_backend.py` 或 systemd**，也没有安装 helper、修改 dashboard 环境、重启 wx1 或切换生产 touchd。临时候选目录在采集证据后删除。实际生产切换前仍需：审核并备份当前生产文件（四个基线文件已在 2026-12-17 02:38 快照到 `/var/backups/g98-uinput-rollout-wx1-2026-12-17`）、原子替换 `wx-touchd.py` 与 console3（保留可回滚副本）、把其余文件与 helper 放入约定路径、更新 dashboard 环境、按 README 顺序执行 drop-in/systemd 切换与回滚演练；生产级鉴权文本组件仍待完善（helper v2 每实例令牌鉴权已在隔离 wx6 验证，见下），容器重启生命周期已在隔离 wx6 验证（见下节）。以上为 04:24 前的历史状态；wx1 生产已于 04:24 完成切换，wx2 于 04:51 完成增量切换，见下节。
@@ -390,6 +394,15 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 - 2026-12-17 09:16:15–09:16:26 +08:00：wx5 增量切换。`/var/backups/g98-uinput-rollout-wx5-2026-12-17`，preflight/plan ready=true、0 blocker，`dashboard_instances` 扩为 wx1–wx5；APPLY_OK，`g98-wx-touchd@5` active/enabled，`g98-wx@5` active，`g98-wx5-touch/keyboard` 已注册、无 inputd、默认 IME LatinIME，粘贴 `G98 wx5 uinput ✅` 成功；证据文件同前缀 `uinput-production-wx5-*`（PNG SHA-256 `4517b1bd60496b32b15922044a8308ea000375ed5d95b937979a2e246be5052f`）。
 - 09:17 全量只读复核（`docs/evidence/uinput-production-all5-state-2026-12-17.json`）：g98-dashboard active/enabled，g98-wx-touchd@1–5 与 g98-wx@1–5 全部 active/enabled；dashboard 环境为 `G98_TOUCH_BACKEND=inputd`、`G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput,wx3=uinput,wx4=uinput,wx5=uinput`、`G98_TOUCH_CLIPBOARD_HELPER=1`。5 个 token 均存在且互不相同（0600）；5 容器 default IME 均 LatinIME、inputd 进程 0；所有 manifest、快照、dashboard drop-in 与 g98-wx-touchd@N drop-in 在位；支持文件哈希与 wx2 时一致（console3 `46660fcc...`、wx-touchd `a05feac1...`、uinput_rollout `4db74966...`）。汇总见 `docs/evidence/uinput-production-wx3-5-2026-12-17.txt`。
 
+### 非自然旋转坐标适配与 13:13 生产发布（2026-12-17 已部署并验证）
+
+- **根因与修复**：11:35 的隔离实验确认 `touch.orientationAware = 0` 时，ROTATION_90 下 InputReader 的 cooked 坐标与 InputDispatcher 保留的竖屏窗口区域错位。将 IDC 改为 `touch.orientationAware = 1` 后由 InputReader 按显示方向旋转；`console3.board.py` 的 `touch_display_rotation(name, ttl=0.25)` 读取 `dumpsys window displays` 的 `mCurrentRotation=ROTATION_N`（调用带 8 秒超时；仅短缓存，D/T 使用 `ttl=0.0`），`touch_backend.touch_point(width, height, rotation, fx, fy, backend="uinput")` 将当前逻辑画面归一化坐标逆旋转为物理面板 raw 坐标：rot0 `(fx*w, fy*h)`、rot90 `((1-fy)*w, fx*h)`、rot180 `((1-fx)*w, (1-fy)*h)`、rot270 `(fy*w, (1-fx)*h)`，再取整并钳制到 `[0,w-1]`/`[0,h-1]`；`touch_backend` 的 `inputd`/`shell`/`logical` 路径按逻辑坐标返回（rot90/270 时宽高互换），但 `console3` 仅对 `uinput` 路径读取并使用当前旋转，`inputd` 行为不变；`uinput` 回落 shell 时使用逻辑显示坐标。`console3` 的 `/api/touch`、`/api/tap`、`/api/swipe`、长按与前端 WS 输入统一走该映射；WS 回落 `input tap` 使用逻辑坐标，不会把 uinput raw 坐标直接交给 shell。
+- **隔离验证**：wx6（Android 13/Redroid，1080×2400）在 ROTATION_0/90/180/270 四个方向经触摸均命中 Settings 搜索输入框并打开 IME；90° 下由 raw `(455,1200)` 对应逻辑屏搜索框命中，截图归档 `docs/evidence/uinput-rotation-e2e-wx6-90-2026-12-17.png`。E2E 日志 `docs/evidence/uinput-rotation-e2e-2026-12-17.txt`，完整隔离过程与清理前证据 `uinput-rotation-isolated-2026-12-17.txt`。随后隔离 wx6、临时 bridge（`--device-suffix=-rotprobe`）与 `/tmp/g98-rot*` 已全部清理。
+- **生产部署**：2026-12-17 `13:13:48+08:00` 最终 APPLY_OK（此前直接热重载 IDC 的尝试经验证未生效并自动回滚；最终改为逐台 `docker restart` 让 InputReader 重新加载 IDC 与节点）。最终生产哈希：`/root/console3.py` `213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb`、`/root/touch_backend.py` `8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203`、`/srv/redroid/uinput_bridge.py` `ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c`；5 台 IDC 均为 `touch.orientationAware = 1`（SHA-256 `3cf3ca67…`）。旧版备份在 `/var/backups/g98-rotation-2026-12-17`（含 before.json/result.json、旧 console3/touch_backend/bridge 与各实例旧 IDC）。wx-touchd、helper APK、令牌与全局默认 `inputd` 未变；dashboard 仍映射 wx1–wx5=uinput、`G98_TOUCH_CLIPBOARD_HELPER=1`。
+- **容器重启节点注意**：`docker restart` 会把宿主所有编号 `/dev/input/eventN` 注入容器，若旧节点尚存或立即 `mknod` 会重复注册，甚至看到其他实例的输入设备。最终流程在重启后先按宿主 sysfs 的 `g98-*` 名称定位并删除容器内对应编号节点（boot 后再清理一次），等 `sys.boot_completed=1`，再按当前 sysfs 的 major:minor 用 `mknod -m 0666` 创建本实例 `event-g98-wxN-touch` 与 `event-g98-wxN-keyboard`，轮询 `dumpsys input` 直到只有本实例这两台命名设备且 touch 的 `OrientationAware=true` 才通过。不要硬编码 event 编号；不要触碰非 g98 设备。本次最终状态：五台均为单个 `Device 6: g98-wxN-touch`、`OrientationAware=true`，设备代次 wx1–wx5 为 106/106/102/106/104，EventHub 设备数 19；容器仅 wx1–wx5，宿主 g98 输入设备仅 `g98-wx1..5-{touch,keyboard}`。
+- **生产功能验证**：`docs/evidence/uinput-rotation-prod-verify-2026-12-17.log`。五台自然竖屏经本地 dashboard `/api/touch`（`a=m`、fx=.25、fy=.75）返回 `{ok:true,x:270,y:1800,daemon:true}`；wx5 真实设置 `ROTATION_90` 后经 `/api/touch` 发送逻辑 `(1199,625)` 对应的归一化坐标，返回 `{ok:true,x:455,y:1200,daemon:true}`，顶层为 Settings `SearchActivity` 且 IME `mInputShown=true`，随后恢复原 accel/user_rotation 并 HOME 到 QuickstepLauncher。清理 wx6/临时 bridge 后复核：dashboard 和 `g98-wx-touchd@1–5` active、五台触摸节点与 IDC 仍在、无临时 rotprobe 进程或额外设备；未清任何 `/data`。最终应用日志 `docs/evidence/uinput-rotation-prod-apply-2026-12-17.log`。
+- **当前保留限制**：以上仅在 Android 13/Redroid 1080×2400 上验证，覆盖自然竖屏与 ROTATION_90 生产实测、ROTATION_0/90/180/270 隔离实测。显示缩放/density 变化、其它分辨率/机型、跨 Android 版本、多指手势/长按组合、微信业务回归仍未验证；受控 IME 与生产级鉴权也未改变。11:35 的仅自然竖屏限制记录已由本节取代。
+
 ## 已实测（2026-12-16，wx1）
 
 - 目标板 `/dev/uinput`（10,223）存在，内核 `CONFIG_INPUT_UINPUT=y`、`CONFIG_INPUT_EVDEV=y`；`UI_SET_*BIT` 必须传 immediate int；`--stdio` 创建/销毁无残留。
@@ -413,8 +426,8 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 - wx1–wx5 的生产 `g98-wx-touchd@1`–`g98-wx-touchd@5` 与 console3 已全部切到 uinput 并完成触摸、按键与文本验证（见上）；wx1 首次失败时已真实自动回滚一次，wx2–wx5 均为增量切换且未移除先前实例资源。wx1–wx5 同时高频并发输入已通过（并行文本粘贴 + 8 轮重复坐标触摸/返回 40/40），联合回滚与按快照重放已完成（见上）；微信业务回归仍未验证。
 - ready marker 握手已覆盖离线单测、wx1 独立模板以及 wx1–wx5 生产启动；stop 阶段 `cleanup errors:` 告警已定位并修复（见上）。容器重启竞态已在隔离生产式单元链验证；wx1–wx5 生产均已启用该握手。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
-- 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。2026-12-17 11:35 +08:00 隔离 wx6 已确认 Android 13/Redroid 非自然旋转（ROTATION_90）下 uinput 坐标系不匹配、仅自然竖屏可用；这不是已完成适配，不能把旋转/缩放列为已验证。
+- 显示缩放/density 变化、其它分辨率/机型、跨 Android 版本、真实面板坐标和单点长按/手势组合尚未验证。旋转坐标适配已于 2026-12-17 13:13 在 Android 13/Redroid 1080×2400 验证（生产 ROTATION_0/90，隔离 ROTATION_0/90/180/270），见上节；不能据此推断缩放/跨版本行为。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及生产级鉴权剪贴板组件（受鉴权窄 Binder/服务或受控 IME）；当前只有带每实例令牌校验的公开 SDK helper PoC。
-- 多台实例并发 uinput 设备隔离与节点权限已覆盖五实例并行文本与重复坐标触摸/返回；尚未做五实例联合回滚演练。
+- 多台实例并发 uinput 设备隔离与节点权限已覆盖五实例并行文本、重复坐标触摸/返回与 10:33–10:51 联合回滚/重放；13:13 旋转发布逐台重启后也复核了容器内仅本实例的命名输入节点。
 
-因此当前结果是：wx1–wx5 生产已全部完成 uinput 灰度切换（wx1 单实例切换及一次真实回滚，wx2–wx5 依次增量切换；触摸/按键、helper v2 文本通路、systemd drop-in、快照与回滚文件均验证通过），五实例并发文本与重复坐标触摸/返回已通过，联合回滚与按快照重放也已完成。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需微信业务回归、跨 Android 版本与非自然旋转/缩放适配、受控 IME 以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1–wx5 生产验证，但仍是公开 SDK PoC）。
+因此当前结果是：wx1–wx5 生产已全部完成 uinput 灰度切换（wx1 单实例切换及一次真实回滚，wx2–wx5 依次增量切换；触摸/按键、helper v2 文本通路、systemd drop-in、快照与回滚文件均验证通过），五实例并发文本与重复坐标触摸/返回已通过，联合回滚与按快照重放也已完成；13:13 起旋转坐标适配已部署，生产五台竖屏与 wx5 ROTATION_90 实测通过（Android 13/Redroid 1080×2400，隔离 0/90/180/270）。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需微信业务回归、跨 Android 版本、显示缩放/其它分辨率、受控 IME 以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1–wx5 生产验证，但仍是公开 SDK PoC）。

@@ -1,0 +1,117 @@
+2026-12-17 rotation-aware uinput coordinate fix — production rollout summary
+Timezone: Asia/Shanghai (+08:00)
+Scope: production wx1-wx5 on Android 13 / Redroid, physical 1080x2400;
+       isolated wx6 on the default g98/redroid-panthor-rt:13-fuxi-v14 image.
+
+WHAT CHANGED
+------------
+1. uinput IDC now sets touch.orientationAware = 1, so InputReader
+   rotates physical-panel coordinates according to the display rotation.
+2. console3.board.py caches dumpsys window displays
+   mCurrentRotation=ROTATION_N for a short time (0.25 s; D/T bypass cache)
+   and passes the rotation to touch_backend.touch_point().
+3. touch_point() inverse-rotates normalized current-logical-screen
+   coordinates into physical panel raw coordinates for uinput:
+     rot0:   (fx*w, fy*h)
+     rot90:  ((1-fy)*w, fx*h)
+     rot180: ((1-fx)*w, (1-fy)*h)
+     rot270: (fy*w, (1-fx)*h)
+   rounded and clamped to [0,w-1] / [0,h-1]. The touch_point helper keeps
+   inputd/shell/logical backends at logical coordinates (width/height swapped
+   for 90/270); console3 only queries rotation on the uinput path, so inputd
+   behavior is unchanged. When uinput falls back to shell input it uses the
+   rotated logical display coordinates.
+4. /api/touch, /api/tap, /api/swipe, longpress, and the browser WS input
+   path use the same mapping. The WS fallback `input tap` uses logical
+   coordinates, not raw uinput coordinates.
+
+ISOLATED VERIFICATION (wx6)
+---------------------------
+The four-direction end-to-end log is
+  docs/evidence/uinput-rotation-e2e-2026-12-17.txt
+All four directions PASS with the expected raw coordinates:
+  rot0   raw (540,635)  -> Settings SearchActivity, IME shown
+  rot90  raw (455,1200) -> Settings SearchActivity, IME shown
+  rot180 raw (540,1765) -> Settings SearchActivity, IME shown
+  rot270 raw (625,1200) -> Settings SearchActivity, IME shown
+Screenshot for rot90:
+  docs/evidence/uinput-rotation-e2e-wx6-90-2026-12-17.png
+Full isolation notes (earlier orientationAware=0 failure and the fix):
+  docs/evidence/uinput-rotation-isolated-2026-12-17.txt
+Historical pre-fix limitation evidence remains at
+  docs/evidence/uinput-rotation-landscape-2026-12-17.txt
+
+PRODUCTION ROLLOUT
+------------------
+Final apply: 2026-12-17T13:13:48+08:00, APPLY_OK.
+Raw log: docs/evidence/uinput-rotation-prod-apply-2026-12-17.log
+
+Final file hashes on host:
+  /root/console3.py
+    213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb
+  /root/touch_backend.py
+    8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203
+  /srv/redroid/uinput_bridge.py
+    ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c
+  IDC Vendor_6770_Product_7574.idc on all five instances
+    3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95
+    (touch.orientationAware = 1)
+
+wx-touchd, helper APK, tokens, and the global default inputd were not
+changed. The dashboard mapping remains wx1..wx5=uinput and
+G98_TOUCH_CLIPBOARD_HELPER=1. Previous files and per-instance old IDCs are
+backed up under /var/backups/g98-rotation-2026-12-17.
+
+Earlier attempts to hot-reload IDC through rm+mknod did not take effect
+and automatically restored the previous files. The final rollout instead
+restarted each container in order wx1..wx5. Restarting a container makes
+Docker inject all host numbered /dev/input/eventN nodes; those are removed
+by matching g98-* names in host sysfs, then this instance's named
+event-g98-wxN-touch and event-g98-wxN-keyboard are created from the current
+host sysfs major:minor (mknod -m 0666). InputReader is polled until only
+this instance's touch+keyboard are present and OrientationAware=true.
+Do not hardcode event numbers, and repeat this cleanup/recreation after any
+future maintenance restart.
+
+Post-apply state (from apply log and a later read-only check after cleanup):
+  wx1: Device 6 g98-wx1-touch, true, generation 106, eventhub 19
+  wx2: Device 6 g98-wx2-touch, true, generation 106, eventhub 19
+  wx3: Device 6 g98-wx3-touch, true, generation 102, eventhub 19
+  wx4: Device 6 g98-wx4-touch, true, generation 106, eventhub 19
+  wx5: Device 6 g98-wx5-touch, true, generation 104, eventhub 19
+  Each dumpsys header list contains only its own keyboard and touch.
+  g98-dashboard active; g98-wx-touchd@1..5 active (apply log also active/enabled).
+  Containers present: wx1..wx5 only.
+  Host g98 input devices: g98-wx1..5-touch and g98-wx1..5-keyboard only.
+  No temporary -rotprobe bridge process or device remains.
+
+PRODUCTION FUNCTIONAL VERIFICATION
+----------------------------------
+Raw log: docs/evidence/uinput-rotation-prod-verify-2026-12-17.log
+  - All five instances at rotation 0, /api/touch action m at
+    fx=0.25, fy=0.75: {ok:true, x:270, y:1800, daemon:true}.
+  - wx5 switched to ROTATION_90; sent the normalized logical point
+    corresponding to logical (1199,625):
+    response {ok:true, x:455, y:1200, daemon:true}.
+    Top activity became com.android.settings.intelligence/.search.SearchActivity
+    and IME showed mInputShown=true.
+  - Restored wx5 accelerometer_rotation=0, user_rotation=0; HOME returned
+    to com.android.launcher3/.uioverrides.QuickstepLauncher.
+  - Result: PROD_ROTATION_VERIFY_OK
+
+CLEANUP
+-------
+Isolated wx6 was removed (docker rm -f wx6), temporary bridge pid 1700783
+was stopped, /tmp/g98-rot-poc-data, /tmp/g98-rotation-evidence.txt and all
+/tmp/g98-rot* files on the host were removed. Only the backup directory
+/var/backups/g98-rotation-2026-12-17 remains for rollback. No production
+container data was cleared.
+
+REMAINING LIMITS
+----------------
+Verified only on Android 13 / Redroid at 1080x2400: production wx1-wx5
+portrait plus wx5 ROTATION_90; isolated wx6 ROTATION_0/90/180/270.
+Display scaling/density changes, other resolutions/models, cross-Android
+versions, multi-finger gestures, WeChat business regression, controlled
+IME, and production-grade authentication remain unverified with respect
+to this change.

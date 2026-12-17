@@ -1,0 +1,133 @@
+REUSING backup from previous pre-change failure; production is still at pre-state
+time 2026-12-17T13:07:25+0800
+STEP 1 verify staged files and hashes
+console3.py 213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb
+touch_backend.py 8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203
+uinput_bridge.py ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c
+backup wx1 idc 469ea0e4da993d08a5023560d15a5a72979c4841926ea170a632e7631eea74f9 hostdev 13 70
+backup wx2 idc 469ea0e4da993d08a5023560d15a5a72979c4841926ea170a632e7631eea74f9 hostdev 13 72
+backup wx3 idc 469ea0e4da993d08a5023560d15a5a72979c4841926ea170a632e7631eea74f9 hostdev 13 74
+backup wx4 idc 469ea0e4da993d08a5023560d15a5a72979c4841926ea170a632e7631eea74f9 hostdev 13 76
+backup wx5 idc 469ea0e4da993d08a5023560d15a5a72979c4841926ea170a632e7631eea74f9 hostdev 13 78
+STEP 2 install host files and restart dashboard
+installed /root/touch_backend.py 8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203
+installed /root/console3.py 213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb
+installed /srv/redroid/uinput_bridge.py ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c
+dashboard after restart: active
+STEP 3 update per-instance IDC and re-register touch nodes
+RESTART wx1
+wx1 docker restart rc 0 
+wx1 removed numbered host g98 nodes at start (attempt 10)
+wx1 boot_completed=1
+wx1 created named node /dev/input/event-g98-wx1-touch 13 70
+wx1 created named node /dev/input/event-g98-wx1-keyboard 13 71
+wx1 states after boot [{'device': 'Device 6: g98-wx1-touch', 'orientation_aware': True, 'generation': 106, 'eventhub_devices': '19'}] headers ['Device 7: g98-wx1-keyboard', 'Device 6: g98-wx1-touch']
+wx1 idc_ok True
+RESTART wx2
+wx2 docker restart rc 0 
+wx2 removed numbered host g98 nodes at start (attempt 10)
+wx2 boot_completed=1
+wx2 created named node /dev/input/event-g98-wx2-touch 13 72
+wx2 created named node /dev/input/event-g98-wx2-keyboard 13 73
+wx2 states after boot [{'device': 'Device 6: g98-wx2-touch', 'orientation_aware': True, 'generation': 106, 'eventhub_devices': '19'}] headers ['Device 7: g98-wx2-keyboard', 'Device 6: g98-wx2-touch']
+wx2 idc_ok True
+RESTART wx3
+wx3 docker restart rc 0 
+wx3 removed numbered host g98 nodes at start (attempt 11)
+wx3 boot_completed=1
+wx3 created named node /dev/input/event-g98-wx3-touch 13 74
+wx3 created named node /dev/input/event-g98-wx3-keyboard 13 75
+wx3 states after boot [{'device': 'Device 6: g98-wx3-touch', 'orientation_aware': True, 'generation': 102, 'eventhub_devices': '19'}] headers ['Device 7: g98-wx3-keyboard', 'Device 6: g98-wx3-touch']
+wx3 idc_ok True
+RESTART wx4
+wx4 docker restart rc 0 
+wx4 removed numbered host g98 nodes at start (attempt 11)
+wx4 boot_completed=1
+wx4 created named node /dev/input/event-g98-wx4-touch 13 76
+wx4 created named node /dev/input/event-g98-wx4-keyboard 13 77
+wx4 states after boot [{'device': 'Device 6: g98-wx4-touch', 'orientation_aware': True, 'generation': 106, 'eventhub_devices': '19'}] headers ['Device 7: g98-wx4-keyboard', 'Device 6: g98-wx4-touch']
+wx4 idc_ok True
+RESTART wx5
+wx5 docker restart rc 0 
+wx5 removed numbered host g98 nodes at start (attempt 10)
+wx5 boot_completed=1
+wx5 created named node /dev/input/event-g98-wx5-touch 13 78
+wx5 created named node /dev/input/event-g98-wx5-keyboard 13 79
+wx5 states after boot [{'device': 'Device 6: g98-wx5-touch', 'orientation_aware': True, 'generation': 104, 'eventhub_devices': '19'}] headers ['Device 7: g98-wx5-keyboard', 'Device 6: g98-wx5-touch']
+wx5 idc_ok True
+STEP 4 post-state
+{
+  "timestamp": "2026-12-17T13:13:48+0800",
+  "target_hashes_after": {
+    "console3.py": "213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb",
+    "touch_backend.py": "8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203",
+    "uinput_bridge.py": "ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c"
+  },
+  "idc_after": {
+    "wx1": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95",
+    "wx2": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95",
+    "wx3": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95",
+    "wx4": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95",
+    "wx5": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95"
+  },
+  "idc_sha_expected": "3cf3ca67a2e07c32862789c13dd85e6814c5fe26c03a3b67fc5cd3d79a514c95",
+  "mapper_after": {
+    "wx1": [
+      {
+        "device": "Device 6: g98-wx1-touch",
+        "orientation_aware": true,
+        "generation": 106,
+        "eventhub_devices": "19"
+      }
+    ],
+    "wx2": [
+      {
+        "device": "Device 6: g98-wx2-touch",
+        "orientation_aware": true,
+        "generation": 106,
+        "eventhub_devices": "19"
+      }
+    ],
+    "wx3": [
+      {
+        "device": "Device 6: g98-wx3-touch",
+        "orientation_aware": true,
+        "generation": 102,
+        "eventhub_devices": "19"
+      }
+    ],
+    "wx4": [
+      {
+        "device": "Device 6: g98-wx4-touch",
+        "orientation_aware": true,
+        "generation": 106,
+        "eventhub_devices": "19"
+      }
+    ],
+    "wx5": [
+      {
+        "device": "Device 6: g98-wx5-touch",
+        "orientation_aware": true,
+        "generation": 104,
+        "eventhub_devices": "19"
+      }
+    ]
+  },
+  "dashboard_active": "active",
+  "services": {
+    "wx1": "active",
+    "wx2": "active",
+    "wx3": "active",
+    "wx4": "active",
+    "wx5": "active"
+  },
+  "containers": [
+    "wx6 Up 51 minutes",
+    "wx1 Up 6 minutes",
+    "wx5 Up About a minute",
+    "wx4 Up 2 minutes",
+    "wx3 Up 3 minutes",
+    "wx2 Up 4 minutes"
+  ]
+}
+APPLY_OK

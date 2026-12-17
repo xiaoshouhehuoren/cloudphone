@@ -427,7 +427,8 @@ def idc_text() -> str:
     return "\n".join([
         "# PoC input device configuration for Vendor_%04x_Product_%04x.idc" % (VENDOR_ID, TOUCH_PRODUCT_ID),
         "touch.deviceType = touchScreen",
-        "touch.orientationAware = 0",
+        "# Let InputReader rotate the raw panel coordinates with the display.",
+        "touch.orientationAware = 1",
         "",
     ])
 

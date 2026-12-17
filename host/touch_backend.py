@@ -14,6 +14,7 @@ testable without importing the 8k-line console.
 import base64
 import binascii
 import json
+import math
 import os
 import re
 import socket
@@ -63,6 +64,51 @@ def parse_instance_backend_map(raw):
                 "G98_TOUCH_BACKEND_BY_INSTANCE repeats %s" % name)
         mapping[name] = backend
     return mapping
+
+
+def touch_point(width, height, rotation, fx, fy, backend="inputd"):
+    """Convert normalized logical-screen coordinates to backend touch coordinates.
+
+    ``fx``/``fy`` are fractions of the *current rotated logical display*, as
+    produced by the console video overlay.  uinput writes directly into the
+    physical panel, so its raw coordinates need the inverse display rotation;
+    this is required because the generated IDC sets ``orientationAware = 1``.
+    inputd and shell ``input`` expect logical-display coordinates instead.
+    """
+    w, h = int(width), int(height)
+    if w <= 0 or h <= 0:
+        raise ValueError("screen size must be positive")
+    try:
+        fx = float(fx)
+        fy = float(fy)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("invalid normalized coordinates")
+    if not (math.isfinite(fx) and math.isfinite(fy)):
+        raise ValueError("normalized coordinates must be finite")
+    fx = max(0.0, min(1.0, fx))
+    fy = max(0.0, min(1.0, fy))
+    try:
+        deg = int(rotation) % 360
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("rotation must be 0, 90, 180 or 270")
+    if deg not in (0, 90, 180, 270):
+        raise ValueError("rotation must be 0, 90, 180 or 270")
+    if backend == "uinput":
+        if deg == 0:
+            raw_x, raw_y = fx * w, fy * h
+        elif deg == 90:
+            raw_x, raw_y = (1.0 - fy) * w, fx * h
+        elif deg == 180:
+            raw_x, raw_y = (1.0 - fx) * w, (1.0 - fy) * h
+        else:
+            raw_x, raw_y = fy * w, (1.0 - fx) * h
+        return max(0, min(w - 1, int(round(raw_x)))), max(0, min(h - 1, int(round(raw_y))))
+    if backend not in ("inputd", "logical", "shell"):
+        raise ValueError("unknown touch backend: %r" % (backend,))
+    lw, lh = (h, w) if deg in (90, 270) else (w, h)
+    x = int(round(fx * lw))
+    y = int(round(fy * lh))
+    return max(0, min(lw - 1, x)), max(0, min(lh - 1, y))
 
 
 class UinputTouchClient:

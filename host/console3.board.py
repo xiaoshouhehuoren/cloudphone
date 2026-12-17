@@ -6221,6 +6221,39 @@ def screen_size(name):
     return 720, 1280
 
 
+TOUCH_ROT_CACHE = {}
+
+
+def touch_display_rotation(name, ttl=0.25):
+    """当前显示旋转角 0/90/180/270；只供触摸坐标映射做短缓存。"""
+    now = time.time()
+    cached = TOUCH_ROT_CACHE.get(name)
+    if cached and now - cached[0] < ttl:
+        return cached[1]
+    deg = 0
+    try:
+        rc, out, _ = dexec(name, ["dumpsys", "window", "displays"], timeout=8)
+        if rc == 0 and out:
+            m = re.search(r"mCurrentRotation=ROTATION_(\d+)", out)
+            if not m:
+                m = re.search(r"mCurrentRotation=(\d+)", out)
+            if not m:
+                m = re.search(r"(?<![A-Za-z])rotation=(\d+)", out)
+            if m:
+                deg = int(m.group(1)) % 360
+    except Exception:  # noqa: BLE001
+        deg = 0
+    TOUCH_ROT_CACHE[name] = (now, deg)
+    return deg
+
+
+def touch_coords_for(width, height, fx, fy, rotation, uinput):
+    """把当前旋转画面的归一化坐标转为后端坐标（uinput 为物理面板 raw）。"""
+    from touch_backend import touch_point
+    return touch_point(width, height, rotation, fx, fy,
+                       "uinput" if uinput else "logical")
+
+
 def screenshot(name):
     rc, out_bin, _ = 1, b"", ""
     try:
@@ -7179,16 +7212,24 @@ class Handler(BaseHTTPRequestHandler):
                 if not m:
                     continue
                 try:
-                    x = int(round(float(msg.get("fx")) * w))
-                    y = int(round(float(msg.get("fy")) * h))
+                    fx = float(msg.get("fx"))
+                    fy = float(msg.get("fy"))
                 except Exception:  # noqa: BLE001
                     continue
-                cx = max(0, min(w - 1, x)); cy = max(0, min(h - 1, y))
+                use_uinput = touch_backend_for(name) == "uinput"
+                rot = touch_display_rotation(
+                    name, ttl=0.0 if m in ("D", "T") else 0.5) if use_uinput else 0
+                try:
+                    cx, cy = touch_coords_for(w, h, fx, fy, rot, use_uinput)
+                except Exception:  # noqa: BLE001
+                    continue
                 if not touch_send(name, "%s %d %d" % (m, cx, cy)) and m in ("U", "T"):
                     # 守护进程还在冷启动：抬起这一下直接用 input tap 补上，
                     # 首帧刚到就点也有反应（晚 200~300ms 好过晚 8s）。
+                    # input 使用逻辑显示坐标，uinput raw 坐标不能直接给它。
+                    lx, ly = touch_coords_for(w, h, fx, fy, rot, False)
                     threading.Thread(target=cshell_run,
-                                     args=(name, "input tap %d %d" % (cx, cy)),
+                                     args=(name, "input tap %d %d" % (lx, ly)),
                                      kwargs={"timeout": 8}, daemon=True).start()
                 if m in ("U", "T"):
                     probe_ime_async(0.28)
@@ -7675,39 +7716,50 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": ok, "ready": input_ready(name)})
         if p == "/api/touch":
             w, h = screen_size(name)
+            use_uinput = touch_backend_for(name) == "uinput"
             try:
                 a = str(body.get("a") or "t")[:1].lower()
-                x = int(round(float(body.get("fx")) * w))
-                y = int(round(float(body.get("fy")) * h))
+                fx = float(body.get("fx"))
+                fy = float(body.get("fy"))
             except Exception:  # noqa: BLE001
                 return self._json({"error": "bad coords"}, 400)
-            x = max(0, min(w - 1, x))
-            y = max(0, min(h - 1, y))
             m = {"d": "D", "m": "M", "u": "U", "t": "T"}.get(a)
             if not m:
                 return self._json({"error": "bad action"}, 400)
+            rot = touch_display_rotation(
+                name, ttl=0.0 if m in ("D", "T") else 0.5) if use_uinput else 0
+            try:
+                x, y = touch_coords_for(w, h, fx, fy, rot, use_uinput)
+                lx, ly = touch_coords_for(w, h, fx, fy, rot, False)
+            except Exception:  # noqa: BLE001
+                return self._json({"error": "bad coords"}, 400)
             ok = touch_send(name, "%s %d %d" % (m, x, y))
             if not ok and m in ("U", "T"):
-                rc, out, err = dexec(name, ["input", "tap", str(x), str(y)], timeout=15)
+                rc, out, err = dexec(name, ["input", "tap", str(lx), str(ly)], timeout=15)
                 ok = rc == 0
             return self._json({"ok": ok, "x": x, "y": y, "daemon": ok})
         if p == "/api/tap":
             w, h = screen_size(name)
+            use_uinput = touch_backend_for(name) == "uinput"
             try:
-                x = int(round(float(body.get("fx")) * w))
-                y = int(round(float(body.get("fy")) * h))
+                fx = float(body.get("fx"))
+                fy = float(body.get("fy"))
+                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                x, y = touch_coords_for(w, h, fx, fy, rot, False)
             except Exception:  # noqa: BLE001
                 return self._json({"error": "bad coords"}, 400)
-            x = max(0, min(w - 1, x))
-            y = max(0, min(h - 1, y))
             rc, out, err = dexec(name, ["input", "tap", str(x), str(y)], timeout=15)
             _alog("tap %s %d %d rc=%s" % (name, x, y, rc))
             return self._json({"ok": rc == 0, "x": x, "y": y, "error": (out + err).strip()[:160] or None})
         if p == "/api/swipe":
             w, h = screen_size(name)
+            use_uinput = touch_backend_for(name) == "uinput"
             try:
-                x1 = int(round(float(body.get("fx1")) * w)); y1 = int(round(float(body.get("fy1")) * h))
-                x2 = int(round(float(body.get("fx2")) * w)); y2 = int(round(float(body.get("fy2")) * h))
+                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                x1, y1 = touch_coords_for(w, h, float(body.get("fx1")),
+                                          float(body.get("fy1")), rot, False)
+                x2, y2 = touch_coords_for(w, h, float(body.get("fx2")),
+                                          float(body.get("fy2")), rot, False)
             except Exception:  # noqa: BLE001
                 return self._json({"error": "bad coords"}, 400)
             dur = int(body.get("dur") or 220)
@@ -7718,8 +7770,11 @@ class Handler(BaseHTTPRequestHandler):
             # 长按：守护进程可用时前端直接发 D..U；这里是没有守护进程时的兜底，
             # Android 把"原地 swipe"当作一次长按（不移动、时长即按住时间）。
             w, h = screen_size(name)
+            use_uinput = touch_backend_for(name) == "uinput"
             try:
-                x = int(round(float(body.get("fx")) * w)); y = int(round(float(body.get("fy")) * h))
+                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                x, y = touch_coords_for(w, h, float(body.get("fx")),
+                                        float(body.get("fy")), rot, False)
             except Exception:  # noqa: BLE001
                 return self._json({"error": "bad coords"}, 400)
             try:
@@ -7727,7 +7782,6 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 dur = 700
             dur = max(400, min(5000, dur))
-            x = max(0, min(w - 1, x)); y = max(0, min(h - 1, y))
             rc, out, err = dexec(name, ["input", "swipe", str(x), str(y), str(x), str(y), str(dur)], timeout=25)
             _alog("longpress %s %d %d dur=%d rc=%s" % (name, x, y, dur, rc))
             return self._json({"ok": rc == 0, "x": x, "y": y, "dur": dur,

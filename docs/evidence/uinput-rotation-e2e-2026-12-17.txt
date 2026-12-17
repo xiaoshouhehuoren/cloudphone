@@ -1,0 +1,29 @@
+time 2026-12-17T12:35:02+0800
+== target=0 actual=0 ok_rot=True candidate_rot=0 ==
+before: mCurrentFocus=Window{7ab30ed u0 com.android.settings/com.android.settings.Settings}
+fx=0.500000000 fy=0.264583333 -> raw=(540,635)
+down: {"ok": true, "line": "D 540 635", "w": 1080, "h": 2400}
+up: {"ok": true, "line": "U 540 635", "w": 1080, "h": 2400}
+after: mCurrentFocus=Window{e788567 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+ime_shown: True result: PASS
+== target=90 actual=90 ok_rot=True candidate_rot=90 ==
+before: mCurrentFocus=Window{ec2c81d u0 com.android.settings/com.android.settings.Settings}
+fx=0.500000000 fy=0.578703704 -> raw=(455,1200)
+down: {"ok": true, "line": "D 455 1200", "w": 1080, "h": 2400}
+up: {"ok": true, "line": "U 455 1200", "w": 1080, "h": 2400}
+after: mCurrentFocus=Window{c036301 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+ime_shown: True result: PASS
+== target=180 actual=180 ok_rot=True candidate_rot=180 ==
+before: mCurrentFocus=Window{19a9721 u0 com.android.settings/com.android.settings.Settings}
+fx=0.500000000 fy=0.264583333 -> raw=(540,1765)
+down: {"ok": true, "line": "D 540 1765", "w": 1080, "h": 2400}
+up: {"ok": true, "line": "U 540 1765", "w": 1080, "h": 2400}
+after: mCurrentFocus=Window{551bb41 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+ime_shown: True result: PASS
+== target=270 actual=270 ok_rot=True candidate_rot=270 ==
+before: mCurrentFocus=Window{9efc81 u0 com.android.settings/com.android.settings.Settings}
+fx=0.500000000 fy=0.578703704 -> raw=(625,1200)
+down: {"ok": true, "line": "D 625 1200", "w": 1080, "h": 2400}
+up: {"ok": true, "line": "U 625 1200", "w": 1080, "h": 2400}
+after: mCurrentFocus=Window{9e5e108 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+ime_shown: True result: PASS

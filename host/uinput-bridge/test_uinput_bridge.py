@@ -372,7 +372,7 @@ class ConfigurationAndSafetyTests(unittest.TestCase):
         idc = ub.idc_text()
         self.assertIn("Vendor_6770_Product_7574.idc", idc)
         self.assertIn("touch.deviceType = touchScreen", idc)
-        self.assertIn("touch.orientationAware = 0", idc)
+        self.assertIn("touch.orientationAware = 1", idc)
 
     def test_linux_key_mapping_is_one_to_one(self):
         linux_codes = list(ub.ANDROID_TO_LINUX_KEY.values())
