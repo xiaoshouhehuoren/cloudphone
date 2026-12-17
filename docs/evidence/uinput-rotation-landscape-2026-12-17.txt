@@ -1,0 +1,165 @@
+G98 uinput rotation evidence (isolated wx6, production wx1-wx5 untouched)
+sampled_at: 2026-12-17T11:35:26+08:00
+
+== Android/device ==
+13
+33
+Physical size: 1080x2400
+Physical density: 440
+0
+1
+      mCurrentRotation=ROTATION_90
+
+== Fresh landscape Settings: shell injection (control) ==
+Physical size: 1080x2400
+1
+      mCurrentRotation=ROTATION_90
+-- before shell tap --
+    topResumedActivity=ActivityRecord{c55b3eb u0 com.android.settings/.Settings} t15}
+  mCurrentFocus=Window{50e424a u0 com.android.settings/com.android.settings.Settings}
+shell: input tap 1200 625
+-- after shell tap --
+    topResumedActivity=ActivityRecord{bd8c378 u0 com.android.settings.intelligence/.search.SearchActivity} t15}
+  mCurrentFocus=Window{46e1954 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+  mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true
+  mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@2620c8e finished=false mParentInputMethodManager.isActive()=true mServedView=null}
+
+== Fresh landscape Settings: uinput main bridge wx6 raw T 625 1200 ==
+-- before uinput --
+    topResumedActivity=ActivityRecord{41de939 u0 com.android.settings/.Settings} t16}
+  mCurrentFocus=Window{fb7718d u0 com.android.settings/com.android.settings.Settings}
+client: raw D 625 1200
+{"ok": true, "line": "D 625 1200", "w": 1080, "h": 2400}
+-- dumpsys input excerpts while held --
+  Display: 0
+    logicalSize=2400x1080
+        transform (ROT_270) (ROTATE TRANSLATE)
+            0.0000  1.0000  0.0000
+            -1.0000  0.0000  1080.0000
+            0.0000  0.0000  1.0000
+    Windows:
+      0: name='3896725 NavigationBar0', id=76, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY | WATCH_OUTSIDE_TOUCH | SLIPPERY, alpha=1.00, frame=[0,2268][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2268][1080,2400], ownerPid=1648, ownerUid=10064, dispatchingTimeout=50000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_270) (ROTATE TRANSLATE)
+      Last Raw Touch: pointerCount=0
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=0
+      Stylus Fusion:
+        ExternalStylusConnected: false
+        External Stylus ID: -1
+        External Stylus Data Timeout: 9223372036854775807
+--
+      Last Raw Touch: pointerCount=1
+        [0]: id=0, x=625, y=1200, pressure=0, touchMajor=0, touchMinor=0, toolMajor=0, toolMinor=0, orientation=0, tiltX=0, tiltY=0, distance=0, toolType=1, isHovering=false
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=1
+        [0]: id=0, x=1199.000, y=625.000, dx=0.000, dy=0.000, pressure=1.000, touchMajor=0.000, touchMinor=0.000, toolMajor=0.000, toolMinor=0.000, orientation=1.571, tilt=0.000, distance=0.000, toolType=1, isHovering=false
+      Stylus Fusion:
+        ExternalStylusConnected: false
+client: raw U 625 1200
+{"ok": true, "line": "U 625 1200", "w": 1080, "h": 2400}
+-- after uinput (expected still SettingsHomepage, NOT SearchActivity) --
+    topResumedActivity=ActivityRecord{41de939 u0 com.android.settings/.Settings} t16}
+  mCurrentFocus=Window{fb7718d u0 com.android.settings/com.android.settings.Settings}
+-- logcat dispatcher excerpts --
+W/InputDispatcher(  787): Not sending touch gesture to a50263d ActivityRecordInputSink com.android.settings/.homepage.SettingsHomepageActivity because it is not responsive
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+W/InputDispatcher(  787): Not sending touch gesture to a50263d ActivityRecordInputSink com.android.settings/.homepage.SettingsHomepageActivity because it is not responsive
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+W/InputDispatcher(  787): Not sending touch gesture to a50263d ActivityRecordInputSink com.android.settings/.homepage.SettingsHomepageActivity because it is not responsive
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+
+== Fresh landscape Settings: uinput main bridge raw T 810 1999 (in-range coordinate experiment) ==
+    topResumedActivity=ActivityRecord{190134a u0 com.android.settings/.Settings} t17}
+  mCurrentFocus=Window{2266e49 u0 com.android.settings/com.android.settings.Settings}
+client: raw D 810 1999
+{"ok": true, "line": "D 810 1999", "w": 1080, "h": 2400}
+-- dumpsys input Last Raw/Cooked while held --
+      Last Raw Touch: pointerCount=0
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=0
+      Stylus Fusion:
+        ExternalStylusConnected: false
+        External Stylus ID: -1
+        External Stylus Data Timeout: 9223372036854775807
+--
+      Last Raw Touch: pointerCount=1
+        [0]: id=0, x=810, y=1999, pressure=0, touchMajor=0, touchMinor=0, toolMajor=0, toolMinor=0, orientation=0, tiltX=0, tiltY=0, distance=0, toolType=1, isHovering=false
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=1
+        [0]: id=0, x=400.000, y=810.000, dx=0.000, dy=0.000, pressure=1.000, touchMajor=0.000, touchMinor=0.000, toolMajor=0.000, toolMinor=0.000, orientation=1.571, tilt=0.000, distance=0.000, toolType=1, isHovering=false
+      Stylus Fusion:
+        ExternalStylusConnected: false
+client: raw U 810 1999
+{"ok": true, "line": "U 810 1999", "w": 1080, "h": 2400}
+-- after in-range uinput --
+    topResumedActivity=ActivityRecord{328f1bb u0 com.android.settings.intelligence/.search.SearchActivity} t17}
+  mCurrentFocus=Window{2ceab87 u0 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity}
+  mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true
+  mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@2620c8e finished=false mParentInputMethodManager.isActive()=true mServedView=null}
+-- logcat dispatcher/activity excerpts --
+W/FastPrintWriter(  787): 	at com.android.server.wm.ActivityTaskManagerService.dumpActivitiesLocked(ActivityTaskManagerService.java:4113)
+W/FastPrintWriter(  787): 	at com.android.server.wm.ActivityTaskManagerService.dumpActivitiesLocked(ActivityTaskManagerService.java:4088)
+W/FastPrintWriter(  787): 	at com.android.server.wm.ActivityTaskManagerService$LocalService.dump(ActivityTaskManagerService.java:6297)
+W/InputDispatcher(  787): Not sending touch gesture to 9c7213e ActivityRecordInputSink com.android.settings/.homepage.SettingsHomepageActivity because it is not responsive
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+W/InputDispatcher(  787): Not sending touch gesture to 9c7213e ActivityRecordInputSink com.android.settings/.homepage.SettingsHomepageActivity because it is not responsive
+I/InputDispatcher(  787): Dropping event because there is no touched window on display 0 to receive it: MotionEvent
+I/ActivityTaskManager(  787): START u0 {act=android.settings.APP_SEARCH_SETTINGS flg=0x4000000 pkg=com.android.settings.intelligence cmp=com.android.settings.intelligence/.search.SearchActivity (has extras)} from uid 1000
+I/ActivityTaskManager(  787): Displayed com.android.settings.intelligence/.search.SearchActivity: +400ms
+D/InputMethodManager(16121): showSoftInput() view=android.widget.SearchView$SearchAutoComplete{375663 VFED..CL. .F...... 0,16-1915,115 #1020497 android:id/search_src_text aid=1073741824} flags=0 reason=SHOW_SOFT_INPUT
+-- WindowManager INPUT WINDOW relevant fields (if present) --
+      Viewport INTERNAL: displayId=0, uniqueId=local:0, port=0, orientation=1, logicalFrame=[0, 0, 2400, 1080], physicalFrame=[0, 0, 2400, 1080], deviceSize=[2400, 1080], isActive=[1]
+      InputDeviceOrientation: 3
+      Viewport INTERNAL: displayId=0, uniqueId=local:0, port=0, orientation=1, logicalFrame=[0, 0, 2400, 1080], physicalFrame=[0, 0, 2400, 1080], deviceSize=[2400, 1080], isActive=[1]
+      InputDeviceOrientation: 3
+        Viewport INTERNAL: displayId=0, uniqueId=local:0, port=0, orientation=1, logicalFrame=[0, 0, 2400, 1080], physicalFrame=[0, 0, 2400, 1080], deviceSize=[2400, 1080], isActive=[1]
+  Display: 0
+    logicalSize=2400x1080
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+      3: name='2ceab87 com.android.settings.intelligence/com.android.settings.intelligence.search.SearchActivity', id=598, displayId=0, inputConfig=0x0, alpha=1.00, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{328f1bb u0 com.android.settings.intelligence/.search.SearchActivity} t17}, applicationInfo.token=0xb400fb71544f4790, touchableRegion=[0,0][1080,2400], ownerPid=16121, ownerUid=10045, dispatchingTimeout=50000ms, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (ROTATE TRANSLATE)
+        transform (ROT_270) (SCALE ROTATE TRANSLATE)
+        transform (ROT_270) (SCALE ROTATE TRANSLATE)
+
+== Extra 2400x1080 uinput device (raw T 1200 625) ==
+{"ok": true, "line": "D 1200 625", "w": 2400, "h": 1080}
+  Device 6: g98-wx98-touch-rotpoc
+    Motion Ranges:
+      X: source=TOUCHSCREEN, min=0.000, max=2399.000, flat=0.000, fuzz=0.000, resolution=0.000
+      Y: source=TOUCHSCREEN, min=0.000, max=1079.000, flat=0.000, fuzz=0.000, resolution=0.000
+      Last Raw Touch: pointerCount=1
+        [0]: id=0, x=1200, y=625, pressure=0, touchMajor=0, touchMinor=0, toolMajor=0, toolMinor=0, orientation=0, tiltX=0, tiltY=0, distance=0, toolType=1, isHovering=false
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=1
+        [0]: id=0, x=1008.889, y=540.000, dx=0.000, dy=0.000, pressure=1.000, touchMajor=0.000, touchMinor=0.000, toolMajor=0.000, toolMinor=0.000, orientation=1.571, tilt=0.000, distance=0.000, toolType=1, isHovering=false
+      Stylus Fusion:
+        ExternalStylusConnected: false
+--
+      Last Raw Touch: pointerCount=1
+        [0]: id=0, x=0, y=0, pressure=0, touchMajor=0, touchMinor=0, toolMajor=0, toolMinor=0, orientation=0, tiltX=0, tiltY=0, distance=0, toolType=1, isHovering=true
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=1
+        [0]: id=0, x=2399.000, y=0.000, dx=0.000, dy=0.000, pressure=0.000, touchMajor=0.000, touchMinor=0.000, toolMajor=0.000, toolMinor=0.000, orientation=1.571, tilt=0.000, distance=0.000, toolType=1, isHovering=true
+      Stylus Fusion:
+        ExternalStylusConnected: false
+{"ok": true, "line": "U 1200 625", "w": 2400, "h": 1080}
+
+== Production isolation check ==
+wx6 Up 29 minutes
+wx1 Up 20 hours
+wx5 Up 20 hours
+wx4 Up 21 hours
+wx3 Up 21 hours
+wx2 Up 21 hours
+active
+active
+13
+  Device 10: g98-wx1-touch
+package:/data/app/~~-LCnw7ZPlrrno5MKKEvoiQ==/com.g98.texthelper-_3NiBxApc3Y0gakwIAiYOw==/base.apk

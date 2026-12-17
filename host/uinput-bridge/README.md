@@ -68,7 +68,7 @@ P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有
 3. 钳制到 `[0,width-1]` / `[0,height-1]`，再按现有 Python 桥的 `round` 语义转为整数。
 4. raw 浮点像素也按同样的钳制和取整规则落到整数 ABS 轴。
 
-默认屏幕为 `1080x2400`，运行时必须用 wx1 实际 `wm size` 核对，必要时传 `--width/--height`。旋转、显示缩放和 Android InputReader 的坐标映射仍需在目标机上验证。
+默认屏幕为 `1080x2400`，运行时必须用 wx1 实际 `wm size` 核对，必要时传 `--width/--height`。**2026-12-17 隔离 wx6 实测：当前 Android 13/Redroid 仅自然竖屏 `1080x2400` 可用；** 设 `user_rotation=1`（横屏逻辑屏 2400×1080）时 shell `input tap 1200 625` 正常，但生产式 uinput raw `D 625 1200` 的 InputReader cooked 坐标为 `(1199,625)`，落在 InputDispatcher 保留的竖屏窗口区域 `[0,0][1080,2400]` 之外而被丢弃；raw `D 810 1999`→cooked `(400,810)` 可打开 Settings SearchActivity。额外 2400×1080 uinput 设备仍出现缩放/旋转错位。非自然旋转/显示缩放适配未完成；证据见 `docs/evidence/uinput-rotation-landscape-2026-12-17.txt`。
 
 ## 生命周期与故障恢复
 
@@ -410,11 +410,11 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 
 ## 尚未验证的内核/容器边界
 
-- wx1–wx5 的生产 `g98-wx-touchd@1`–`g98-wx-touchd@5` 与 console3 已全部切到 uinput 并完成触摸、按键与文本验证（见上）；wx1 首次失败时已真实自动回滚一次，wx2–wx5 均为增量切换且未移除先前实例资源。wx1–wx5 同时高频并发输入已通过（并行文本粘贴 + 8 轮重复坐标触摸/返回 40/40），联合回滚与微信业务回归仍未验证。
+- wx1–wx5 的生产 `g98-wx-touchd@1`–`g98-wx-touchd@5` 与 console3 已全部切到 uinput 并完成触摸、按键与文本验证（见上）；wx1 首次失败时已真实自动回滚一次，wx2–wx5 均为增量切换且未移除先前实例资源。wx1–wx5 同时高频并发输入已通过（并行文本粘贴 + 8 轮重复坐标触摸/返回 40/40），联合回滚与按快照重放已完成（见上）；微信业务回归仍未验证。
 - ready marker 握手已覆盖离线单测、wx1 独立模板以及 wx1–wx5 生产启动；stop 阶段 `cleanup errors:` 告警已定位并修复（见上）。容器重启竞态已在隔离生产式单元链验证；wx1–wx5 生产均已启用该握手。
 - IDC/key layout 在其它 Android 版本/机型上的加载目录、SELinux context 与键位映射兼容性（wx1/Android 13 已用 `/data/system/devices` 验证）。
-- 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。
+- 显示旋转、缩放、真实面板坐标和单点长按/手势兼容性（本次仅验证 IDC 加载下的单点坐标点击 `T 540 760`）。2026-12-17 11:35 +08:00 隔离 wx6 已确认 Android 13/Redroid 非自然旋转（ROTATION_90）下 uinput 坐标系不匹配、仅自然竖屏可用；这不是已完成适配，不能把旋转/缩放列为已验证。
 - 受控 IME、跨 App 焦点切换/后台剪贴板限制，以及生产级鉴权剪贴板组件（受鉴权窄 Binder/服务或受控 IME）；当前只有带每实例令牌校验的公开 SDK helper PoC。
 - 多台实例并发 uinput 设备隔离与节点权限已覆盖五实例并行文本与重复坐标触摸/返回；尚未做五实例联合回滚演练。
 
-因此当前结果是：wx1–wx5 生产已全部完成 uinput 灰度切换（wx1 单实例切换及一次真实回滚，wx2–wx5 依次增量切换；触摸/按键、helper v2 文本通路、systemd drop-in、快照与回滚文件均验证通过），五实例并发文本与重复坐标触摸/返回已通过。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需联合回滚演练、微信业务回归、跨 Android 版本与旋转/缩放适配、受控 IME 以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1–wx5 生产验证，但仍是公开 SDK PoC）。
+因此当前结果是：wx1–wx5 生产已全部完成 uinput 灰度切换（wx1 单实例切换及一次真实回滚，wx2–wx5 依次增量切换；触摸/按键、helper v2 文本通路、systemd drop-in、快照与回滚文件均验证通过），五实例并发文本与重复坐标触摸/返回已通过，联合回滚与按快照重放也已完成。整体方案仍不是可直接替换全部生产 inputd 的实现，尚需微信业务回归、跨 Android 版本与非自然旋转/缩放适配、受控 IME 以及生产级鉴权文本组件验证（helper v2 每实例令牌校验已在隔离 wx6 与 wx1–wx5 生产验证，但仍是公开 SDK PoC）。

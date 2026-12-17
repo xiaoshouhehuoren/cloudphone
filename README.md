@@ -58,12 +58,13 @@
 - 相机：wx1–wx5 共享宿主空闲源 `/dev/video10/11`；`g98-camidle` 保活，启动时等 YU12 + `keepf` 后重启一次 2.4 provider，Camera2 可见 1 路。
 - 外部画面：宿主写 `/dev/video10`（容器内同一节点）即可；触摸用 `/srv/redroid/wx-touch.py N tap 0.5 0.5`。
 - RT：历史 m6 验证记录保留在 `docs/rt-implementation.md`。
-- 已知限制：v4l2 节点由五台共享、代理依赖 Windows 在线、native 直连可能绕过全局代理、5 台微信仍共用同一条公网出口；相机 640x480 会拉伸；微信登录需人工；uinput 触摸/键盘/文本替代已灰度并完成五实例联合回滚/重放验证，但微信业务回归、跨 Android 版本、旋转/缩放、受控 IME 与生产级鉴权仍未完成。
+- 已知限制：v4l2 节点由五台共享、代理依赖 Windows 在线、native 直连可能绕过全局代理、5 台微信仍共用同一条公网出口；相机 640x480 会拉伸；微信登录需人工；uinput 触摸/键盘/文本替代已灰度并完成五实例联合回滚/重放验证，但微信业务回归、跨 Android 版本、非自然旋转/缩放、受控 IME 与生产级鉴权仍未完成。
 - 2026-12-17 04:24 +08:00：wx1 已单实例灰度到 uinput（触摸/按键/helper v2 文本通路实测通过，systemd drop-in 与回滚脚本已落地），当时 wx2–wx5 保持 inputd。首次切换因 `dumpsys` 诊断管道触发 system_server watchdog 重启而失败并自动回滚，随后重试成功；证据与注意事项见 `host/uinput-bridge/README.md` 与 `docs/evidence/uinput-production-switch-*`。
 - 2026-12-17 04:51 +08:00：wx2 以增量计划完成 uinput 灰度；共享支持文件未重复改写，只新增 wx2 的 touchd drop-in、dashboard 实例映射与实例资源。证据见 `docs/evidence/uinput-production-wx2-*` 与 `uinput-production-wx1-after-wx2-2026-12-17.png`。
 - 2026-12-17 09:12–09:16 +08:00：wx3–wx5 继续按增量计划完成 uinput 灰度，保留 wx1、wx2 的映射与资源；09:17 全量复核显示 wx1–wx5 全部无 `inputd` 进程、默认 IME 仍为 LatinIME，5 个实例令牌互不相同，全部服务 active/enabled；证据见 `docs/evidence/uinput-production-wx3-5-2026-12-17.txt` 与 `uinput-production-all5-state-2026-12-17.json`。
 - 2026-12-17 10:05–10:10 +08:00：修复连续触摸同一坐标时 Linux input core 丢弃重复 ABS 导致后续点击无位置事件的问题（`_touch_down` 在边界内发一像素脉冲后再发真实坐标）；bridge 单测 43 项、uinput 相关单测共 79 项通过。生产部署后五实例并发验证：并行粘贴全部成功，8 轮重复坐标触摸+返回 40/40 完成；证据见 `docs/evidence/uinput-touch-repeat-fix-2026-12-17.txt`、`uinput-concurrency-probe-*` 与 `uinput-concurrency-after-wx*.png`。联合回滚与重放随后完成，见下条；微信业务回归等仍未完成。
 - 2026-12-17 10:33–10:51 +08:00：wx1–wx5 联合回滚到 inputd 基线并完成回退冒烟（五台 warm 正常，console3 touch 打开 Settings SearchActivity、HOME 回 Launcher）；随后按各自既有快照顺序重放 uinput（不清数据），并修复重放候选旧 bridge 覆盖坐标修复版的问题。最终只读复核显示五台全部 uinput、全部 unit active/enabled、token 互不相同、默认 IME 仍 LatinIME；五实例并行粘贴全部成功，8 轮重复坐标触摸+返回 40/40 并回到 Launcher。证据见 `docs/evidence/uinput-joint-rollback-reapply-2026-12-17.txt`、`uinput-joint-rollback-wx*.log`、`uinput-production-reapply-wx*.log`、`uinput-production-state-reapplied-2026-12-17.json` 与 `uinput-concurrency-reapplied-wx*.png`。
+- 2026-12-17 11:35 +08:00：隔离 wx6 实测显示旋转限制。Android 13/Redroid 在 `user_rotation=1`（横屏逻辑屏 2400×1080，`wm size` 仍为物理 1080×2400）下，shell `input tap 1200 625` 正常打开 Settings SearchActivity，但生产式 uinput 发 raw `D 625 1200` 时 InputReader 得到 cooked `(1199,625)`，超过 InputDispatcher 侧窗口可命中区 `[0,0][1080,2400]` 而丢弃；raw `D 810 1999`→cooked `(400,810)` 能打开 SearchActivity。另建的 2400×1080 uinput 设备仍出现缩放/旋转错位。**当前 uinput 仅支持自然竖屏（1080×2400），非自然旋转的坐标系不匹配；生产 wx1–wx5 未改动。** 隔离 wx6、临时 bridge、额外设备与临时文件已清理。证据见 `docs/evidence/uinput-rotation-landscape-2026-12-17.txt`。
 
 ## 许可
 
