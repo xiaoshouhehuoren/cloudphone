@@ -24,9 +24,9 @@ class FakeRunner:
         self.booted = "1"
         self.existing = set()
         self.helper = False
-        self.helper_version = 2
+        self.helper_version = 3
         self.helper_uid = 10123
-        self.install_version = 2
+        self.install_version = 3
         self.token_input = None
         self.fail_token_write = False
         self.nodes = {}
@@ -234,6 +234,17 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(self.ready_file.exists())
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
+
+    def test_v2_preexisting_helper_without_permission_is_refused(self):
+        self.runner.helper = True
+        self.runner.helper_version = 2
+        with self.assertRaisesRegex(up.ProvisionError, "text-helper version 2"):
+            self.provisioner.up(wait=0)
+        self.assertTrue(self.runner.helper)
+        self.assertFalse(self.provisioner.token_path.exists())
+        self.assertFalse(self.runner.token_input)
+        self.assertFalse(self.provisioner.state_path.exists())
+        self.assertFalse(self.ready_file.exists())
 
     def test_installed_old_helper_is_uninstalled_on_rollback(self):
         self.runner.install_version = 1

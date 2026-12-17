@@ -20,12 +20,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 
 /**
- * Narrow PoC adapter: set the primary clipboard using only public SDK APIs.
+ * Narrow helper adapter: set the primary clipboard using only public SDK APIs.
  *
- * This is deliberately not an input method and does not request any permission.
- * It never logs or returns the text. The caller must present a per-install
- * token provisioned by the host in this app's private files directory. The
- * broadcast result is a numeric byte count or a short error class.
+ * This is deliberately not an input method. The receiver is guarded by a
+ * signature-level permission and by a per-install token provisioned by the
+ * host in this app's private files directory. It never logs or returns the
+ * text. The broadcast result is a numeric byte count or a short error class.
  */
 public final class ClipboardReceiver extends BroadcastReceiver {
     public static final String ACTION_SET_CLIPBOARD =

@@ -1,0 +1,59 @@
+time=2026-12-17T13:38:19+08:00
+isolated container=wx6 image=g98/redroid-panthor-rt:13-fuxi-v14
+helper_v2_apk_sha256=f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
+helper_v3_apk_sha256=a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b
+expected_v2=f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
+expected_v3=a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b
+signing_cert_sha256_v2_v3=98d0393a618093fde96d12e1becf4dc70b38126303554a14a6b3f9ea59337307
+== install v2 baseline and prepare private token ==
+Success
+    userId=10079
+    versionCode=2 minSdk=26 targetSdk=33
+    versionName=0.2
+-- v2 token --
+mode=600 uid=10079 gid=10079 bytes=65
+token_sha256_before_upgrade=694ff60b8fa08c3df3bc8acf79dd84ea9da54b66cf1597d9ecc4bd6d02d446c8
+-- v2 root direct: wrong / correct --
+Broadcast completed: result=0, data="ERR:Unauthorized"
+Broadcast completed: result=-1, data="OK:4"
+== in-place upgrade v2 -> v3 (same signing key) ==
+Success
+    userId=10079
+    versionCode=3 minSdk=26 targetSdk=33
+    versionName=0.3
+    declared permissions:
+      com.g98.texthelper.permission.SET_CLIPBOARD: prot=signature, INSTALLED
+token_sha256_after_upgrade=694ff60b8fa08c3df3bc8acf79dd84ea9da54b66cf1597d9ecc4bd6d02d446c8 preserved=yes
+  Permission [com.g98.texthelper.permission.SET_CLIPBOARD] (cf91f88):
+    sourcePackage=com.g98.texthelper
+    uid=10079 gids=[] type=0 prot=signature
+    perm=PermissionInfo{63cba04 com.g98.texthelper.permission.SET_CLIPBOARD}
+-- v3 root direct: missing / wrong / correct --
+Broadcast completed: result=0, data="ERR:Unauthorized"
+Broadcast completed: result=0, data="ERR:Unauthorized"
+Broadcast completed: result=-1, data="OK:4"
+== unprivileged sender: UID and package ==
+    userId=10080
+    versionCode=1 minSdk=26 targetSdk=33
+    versionName=1.0
+    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+== v3 signature permission helper_version=3 ==
+I/G98HelperProbe( 5323): relay uid=10080 has_token=true
+W/BroadcastQueue(  818): Permission Denial: broadcasting Intent { act=com.g98.texthelper.action.SET_CLIPBOARD flg=0x10 cmp=com.g98.texthelper/.ClipboardReceiver (has extras) } from com.g98.helperprobe (pid=5323, uid=10080) to com.g98.texthelper/.ClipboardReceiver requires com.g98.texthelper.permission.SET_CLIPBOARD
+I/G98HelperProbe( 5323): resultCode=0 data=null
+== control: downgrade to v2 (same data/token) ==
+Success
+== v2 without receiver permission helper_version=2 ==
+I/G98HelperProbe( 5323): relay uid=10080 has_token=true
+I/G98HelperProbe( 5323): resultCode=-1 data=OK:4
+== restore v3 ==
+Success
+== v3 signature permission after restore helper_version=3 ==
+I/G98HelperProbe( 5323): relay uid=10080 has_token=true
+W/BroadcastQueue(  818): Permission Denial: broadcasting Intent { act=com.g98.texthelper.action.SET_CLIPBOARD flg=0x10 cmp=com.g98.texthelper/.ClipboardReceiver (has extras) } from com.g98.helperprobe (pid=5323, uid=10080) to com.g98.texthelper/.ClipboardReceiver requires com.g98.texthelper.permission.SET_CLIPBOARD
+I/G98HelperProbe( 5323): resultCode=0 data=null
+== final isolated helper/token ==
+    userId=10079
+    versionCode=3 minSdk=26 targetSdk=33
+    versionName=0.3
+694ff60b8fa08c3df3bc8acf79dd84ea9da54b66cf1597d9ecc4bd6d02d446c8  /data/user/0/com.g98.texthelper/files/uinput_auth.token

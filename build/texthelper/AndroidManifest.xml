@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.g98.texthelper"
-    android:versionCode="2"
-    android:versionName="0.2">
+    android:versionCode="3"
+    android:versionName="0.3">
 
-    <!-- Deliberately tiny PoC: only public SDK APIs, no system UID or hidden API. -->
+    <!-- Deliberately tiny helper: only public SDK APIs, no system UID or hidden API. -->
     <uses-sdk
         android:minSdkVersion="26"
         android:targetSdkVersion="33" />
+
+    <!-- Only apps signed with this helper's key (and the root UID used by the
+         per-container am invocation) may address the receiver. -->
+    <permission
+        android:name="com.g98.texthelper.permission.SET_CLIPBOARD"
+        android:protectionLevel="signature" />
 
     <application
         android:label="G98 Text Helper PoC"
@@ -15,7 +21,8 @@
         android:usesCleartextTraffic="false">
         <receiver
             android:name=".ClipboardReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="com.g98.texthelper.permission.SET_CLIPBOARD">
             <intent-filter>
                 <action android:name="com.g98.texthelper.action.SET_CLIPBOARD" />
             </intent-filter>

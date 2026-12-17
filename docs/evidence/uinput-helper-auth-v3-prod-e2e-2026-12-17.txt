@@ -1,0 +1,78 @@
+time=2026-12-17T13:41:37+08:00
+== production wx-touchd -> uinput bridge -> helper v3 clipboard-only requests ==
+wx1 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx2 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx3 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx4 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx5 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+== services ==
+active active active active active active active active active active active
+enabled enabled enabled enabled enabled enabled
+== containers ==
+wx1 Up 33 minutes
+wx2 Up 32 minutes
+wx3 Up 31 minutes
+wx4 Up 30 minutes
+wx5 Up 28 minutes
+wx6 Up 7 minutes
+== production helper package / token ==
+wx1     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx2     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx3     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx4     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx5     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+== production runtime hashes ==
+213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb  /root/console3.py
+8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203  /root/touch_backend.py
+ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c  /srv/redroid/uinput_bridge.py
+a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b  /srv/redroid/g98-texthelper.apk
+== backup ==
+-rw-r--r--. 1 root root 12695 Dec 17 10:43 /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v2.apk
+-rw-r--r--. 1 root root 12698 Dec 17 13:40 /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v3.apk
+f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741  /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v2.apk
+a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b  /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v3.apk
+
+== 13:49 +08:00 post-cleanup final check (wx6 absent; helper v3/5 instances still healthy) ==
+time=2026-12-17T13:49:55+08:00
+== production wx-touchd -> uinput bridge -> helper v3 clipboard-only requests ==
+wx1 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx2 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx3 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx4 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+wx5 {"ok": true, "line": "C Rzk4djM=", "w": 1080, "h": 2400}
+== services ==
+active active active active active active active active active active active
+enabled enabled enabled enabled enabled enabled
+== containers ==
+wx1 Up 42 minutes
+wx2 Up 40 minutes
+wx3 Up 39 minutes
+wx4 Up 38 minutes
+wx5 Up 37 minutes
+== production helper package / token ==
+wx1     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx2     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx3     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx4     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+wx5     userId=10083     versionCode=3 minSdk=26 targetSdk=33     versionName=0.3
+token_mode=600 uid=10083 gid=10083 bytes=65
+== production runtime hashes ==
+213be0ee1d2436bfe28e414c80f982924924d49e6acd44389e9d9dd03b3731cb  /root/console3.py
+8e8f8108462c4474f623e189f711fbdf913aad5f29783e6a9a434ea7f7ca6203  /root/touch_backend.py
+ace8b9597ae0274c53e0a0e38414dbc81ca2704dd4a3036b08d3da5c92427c8c  /srv/redroid/uinput_bridge.py
+a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b  /srv/redroid/g98-texthelper.apk
+== backup ==
+-rw-r--r--. 1 root root 12695 Dec 17 10:43 /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v2.apk
+-rw-r--r--. 1 root root 12698 Dec 17 13:40 /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v3.apk
+f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741  /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v2.apk
+a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b  /var/backups/g98-helper-auth-v3-2026-12-17/g98-texthelper-v3.apk
+RC=0

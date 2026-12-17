@@ -1,0 +1,27 @@
+time=2026-12-17T13:39:58+08:00
+host_apk_before=f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
+candidate_apk_sha256=a951776bdd3fa57a0a789ad472675a3564c15f3eea1b6fc52cb8e0628d09f76b
+== pre-state wx1..wx5 ==
+wx1     userId=10083     versionCode=2 minSdk=26 targetSdk=33  token_sha256=88e7ea43a2c47a52dad6539a923db8c861334eb2c7a2e7ac9bf215ed66e83c2b token_owner_mode=600:10083:10083
+wx2     userId=10083     versionCode=2 minSdk=26 targetSdk=33  token_sha256=9ce9f1ce5914788a476cb667f5018b8512769e4c65f3d77112d4c21e3c17a308 token_owner_mode=600:10083:10083
+wx3     userId=10083     versionCode=2 minSdk=26 targetSdk=33  token_sha256=7014f234338e6dfeba54d46308955d60bd6816e603bb669885de2e175f4c7782 token_owner_mode=600:10083:10083
+wx4     userId=10083     versionCode=2 minSdk=26 targetSdk=33  token_sha256=4d00ce649f255b9a081af607a4277eb97a953891e677c2a1ec9e9cade92ba9fb token_owner_mode=600:10083:10083
+wx5     userId=10083     versionCode=2 minSdk=26 targetSdk=33  token_sha256=71e252143c33345e1eb6662a7e7fd08c41017b1ffb5baf4e4776ee2f35a42d1f token_owner_mode=600:10083:10083
+== stage v3 onto each production container ==
+== in-place upgrade wx1..wx5 ==
+wx1 pm_install_rc=0 result=Success
+/tmp/_g98_auth_v3_prod_apply.sh: line 64: token_path: unbound variable
+wx1 version=3 declared=com.g98.texthelper.permission.SET_CLIPBOARD: prot=signature, INSTALLED token_preserved=no
+APPLY_FAILED instance=wx1
+== ROLLBACK to helper v2 (same signing key/data) ==
+wx1 rollback_rc=0 Success
+wx1 rollback_version=2 token_preserved=yes
+wx2 rollback_rc=0 Success
+wx2 rollback_version=2 token_preserved=yes
+wx3 rollback_rc=0 Success
+wx3 rollback_version=2 token_preserved=yes
+wx4 rollback_rc=0 Success
+wx4 rollback_version=2 token_preserved=yes
+wx5 rollback_rc=0 Success
+wx5 rollback_version=2 token_preserved=yes
+host_apk_after_rollback=f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
