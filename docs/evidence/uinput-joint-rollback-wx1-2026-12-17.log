@@ -1,0 +1,28 @@
+=== rollback start 2026-12-17T10:34:45+08:00 ===
+=== stop touchd while its drop-in is still installed ===
+stop_rc=0
+Removed '/etc/systemd/system/multi-user.target.wants/g98-wx-touchd@1.service'.
+disable_rc=0
+=== uninstall managed touchd drop-in ===
+{"path": "/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf", "removed": true}
+uninstall_rc=0
+=== restore snapshot runtime files ===
+install_console3_rc=0
+mv_console3_rc=0
+install_wx_touchd_rc=0
+mv_wx_touchd_rc=0
+=== remove dashboard environment drop-in, reload, restart dashboard ===
+daemon_reload_rc=0
+dashboard_restart_rc=0
+=== remove added support files ===
+=== rollback verification ===
+dashboard_active=active
+touchd_active=inactive
+touchd_enabled=disabled
+--- hashes ---
+82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858  /root/console3.py
+8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa  /srv/redroid/wx-touchd.py
+--- leftover support files (should be empty) ---
+--- production containers ---
+wx1 wx2 wx3 wx4 wx5 
+=== rollback end 2026-12-17T10:34:52+08:00 ===

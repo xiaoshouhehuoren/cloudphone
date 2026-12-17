@@ -1,0 +1,36 @@
+=== wx4 reapply start 2026-12-17T10:44:14+08:00 ===
+rollback=/tmp/g98-uinput-wx4-rollback.sh
+PLAN_OK instances ['wx1', 'wx2', 'wx3', 'wx4'] reused ['uinput_bridge', 'uinput_provision', 'uinput_systemd', 'uinput_rollout', 'helper_apk', 'touch_backend']
+=== step install_support_files: Install support files and the helper APK with staged atomic renames.
+=== step replace_runtime_files: Atomically replace wx-touchd.py and console3.py after the snapshot baseline.
++ install -m 0755 -o 0 -g 0 /tmp/g98-uinput-wx3-candidate/wx-touchd.py /srv/redroid/wx-touchd.py.g98-uinput-new
++ mv -f /srv/redroid/wx-touchd.py.g98-uinput-new /srv/redroid/wx-touchd.py
++ install -m 0644 -o 0 -g 0 /tmp/g98-uinput-wx3-candidate/console3.py /root/console3.py.g98-uinput-new
++ mv -f /root/console3.py.g98-uinput-new /root/console3.py
+=== step write_dashboard_environment: Write the reviewed dashboard drop-in so wxN opts into uinput and every previously managed instance keeps its backend.
+wrote /etc/systemd/system/g98-dashboard.service.d/uinput-wx4.conf
+=== step install_touchd_dropin: Install the managed per-instance touchd drop-in (does not start it yet).
++ /usr/bin/python3 /srv/redroid/uinput_systemd.py install 4 --replace --systemd-dir /etc/systemd/system --install-dir /srv/redroid --state-dir /var/lib/g98/uinput-provision --helper-apk /srv/redroid/g98-texthelper.apk --unit-template g98-wx-touchd@%i.service
+{"changed": true, "installed": true, "path": "/etc/systemd/system/g98-wx-touchd@4.service.d/10-g98-uinput.conf", "sha256": "aefa4946a067a7fb2255c05dceecbc091e35964bf280d26db5d52ab3a1b50038"}
+=== step enable_and_start_touchd: Enable the instance touchd for boot and start it with the managed drop-in.
++ systemctl enable g98-wx-touchd@4.service
+Created symlink '/etc/systemd/system/multi-user.target.wants/g98-wx-touchd@4.service' → '/etc/systemd/system/g98-wx-touchd@.service'.
++ systemctl restart g98-wx-touchd@4.service
+=== step restart_dashboard: Restart console3 so it loads the per-instance uinput environment.
++ systemctl restart g98-dashboard.service
+=== step verify: Check active units, the uinput registration, and the post-switch preflight.
++ systemctl is-active g98-wx-touchd@4.service g98-dashboard.service
+active
+active
++ docker exec wx4 sh -c dumpsys input | grep -E 'g98-wx4-(touch|keyboard)'
+    11: g98-wx4-keyboard
+      Path: /dev/input/event-g98-wx4-keyboard
+    10: g98-wx4-touch
+      Path: /dev/input/event-g98-wx4-touch
+  Device 9: g98-wx4-keyboard
+  Device 8: g98-wx4-touch
++ /usr/bin/python3 /srv/redroid/uinput_rollout.py preflight 4 --install-dir /srv/redroid --console3 /root/console3.py --touch-backend /root/touch_backend.py --dashboard-unit g98-dashboard.service --systemd-dir /etc/systemd/system --unit-template g98-wx-touchd@%i.service --container wx4 --helper-apk /srv/redroid/g98-texthelper.apk --state-dir /var/lib/g98/uinput-provision
+{"blockers": [], "checks": {"console3": {"exists": true, "has_clipboard_marker": true, "has_touch_backend_marker": true, "path": "/root/console3.py"}, "container": {"boot_completed": true, "existing_target_paths": ["idc", "keyboard_node", "keylayout", "touch_node"], "helper_installed": true, "name": "wx4", "running": true}, "dashboard": {"active": true, "active_state": "active", "load_state": "loaded", "touch_env_configured": true, "unit": "g98-dashboard.service"}, "dropin": {"directory": "/etc/systemd/system/g98-wx-touchd@4.service.d", "installed": true, "managed": true, "matches_marker": true, "path": "/etc/systemd/system/g98-wx-touchd@4.service.d/10-g98-uinput.conf"}, "helper_apk": {"exists": true, "path": "/srv/redroid/g98-texthelper.apk", "size": 12695}, "install_dir": "/srv/redroid", "manifest_present": true, "required_files": {"uinput_bridge.py": true, "uinput_provision.py": true, "uinput_systemd.py": true, "wx-touchd.py": true}, "touch_backend": {"exists": true, "path": "/root/touch_backend.py"}, "uinput": {"device_path": "/dev/uinput", "device_present": true, "existing_devices": []}, "unit": {"active_state": "active", "fragment_path": "/etc/systemd/system/g98-wx-touchd@.service", "load_state": "loaded", "name": "g98-wx-touchd@4.service"}}, "instance": 4, "ready": true, "warnings": [{"code": "unit_already_active", "message": "target unit g98-wx-touchd@4.service is already active; review before restarting it"}, {"code": "dashboard_already_configured", "message": "dashboard environment already contains a G98_TOUCH_BACKEND setting"}, {"code": "dropin_already_installed", "message": "managed drop-in is already installed: /etc/systemd/system/g98-wx-touchd@4.service.d/10-g98-uinput.conf"}, {"code": "existing_manifest", "message": "provisioning manifest already exists; review existing state before a new up: /var/lib/g98/uinput-provision/wx4.json"}, {"code": "helper_already_installed", "message": "helper package is already installed; provisioning will not remove a preexisting helper"}, {"code": "existing_target_paths", "message": "container already has target uinput paths: idc, keyboard_node, keylayout, touch_node"}]}
+APPLY_OK
+REAPPLY_OK wx4
+=== wx4 reapply end 2026-12-17T10:44:23+08:00 ===

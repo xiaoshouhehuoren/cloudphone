@@ -1,0 +1,91 @@
+G98 uinput 联合回滚、基线恢复与 wx1–wx5 重放验证
+时间：2026-12-17 10:33–10:51 +08:00
+范围：生产 wx1–wx5；未清理应用数据；全局默认仍为 inputd
+
+一、联合回滚到 inputd 基线
+- 10:33:29–10:34:52，按 wx5、wx4、wx3、wx2、wx1 顺序执行各自回滚脚本。
+  起因是在检查回滚脚本内容时，一条远程内联 shell 命令被错误解析，意外依次执行了
+  五个回滚脚本；并非预先计划的故障演练。回滚脚本随后修正了 TOUCH_DROPIN 路径中
+  遗漏的 `.service` 后缀，并保留在 wx1/wx2 的 `/root` 与 wx3–wx5 的 `/tmp`。
+- 回滚后 10:39:03 的全量只读状态：
+  * g98-dashboard active/enabled；g98-wx-touchd@1–5 全部 inactive/disabled；
+    g98-wx@1–5 全部 active/enabled；容器 wx1–wx5 全部运行。
+  * `/root/console3.py` 恢复为
+    82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858；
+    `/srv/redroid/wx-touchd.py` 恢复为
+    8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa。
+  * uinput 支持文件、touch_backend、helper、dashboard uinput drop-in 与五个
+    provision manifest 均不存在；tokens_distinct 因 token 文件不存在报
+    FileNotFoundError，符合基线预期。
+  * 五个切换前快照仍在 `/var/backups/g98-uinput-rollout-wx1..5-2026-12-17`。
+- inputd 回退冒烟（10:38:11）：warm wx1–wx5 均 `{"ok": true, "ready": true}`；
+  经生产 console3 的 touch API 在 wx5 点击 (540,635) 打开
+  `com.android.settings.intelligence/.search.SearchActivity`（`daemon=true`），
+  再按 HOME 回到 `QuickstepLauncher`。
+
+二、wx1–wx5 顺序重放（使用既有快照，不清数据）
+- 基线重放时 preflight 报缺少 staged 支持文件、console3 无 uinput hook、
+  touch_backend 缺失，因此 `ready=false`；这是基线未部署状态的预期结果。
+  `plan` 对既有快照返回 `ready=true`，`dashboard_instances` 按 wx1→…→wx5 递增。
+- 10:43:21–10:44:33 依次执行 N=1..5：wx1 安装六个共享支持文件、helper、替换
+  console3/wx-touchd、写 `uinput-wx1.conf`、启动 g98-wx-touchd@1 并重启 dashboard；
+  wx2–wx5 依次复用六个相同支持文件，只增加对应实例资源与 dashboard 映射。
+  每一步均输出 PLAN_OK / APPLY_OK / REAPPLY_OK。
+- 重放后生产文件：
+  * `/root/console3.py` 46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27
+  * `/srv/redroid/wx-touchd.py` a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e
+  * `/srv/redroid/uinput_bridge.py` e0e152e06591d24dea50e1d1c9081a80a34a6b0e219d4f3b977fca3fdb6a9a13
+  * `/srv/redroid/uinput_provision.py` 7bd65da557b2dede699161c8207690865a8857ca04dbde34458c8568f726fa82
+  * `/srv/redroid/uinput_systemd.py` 998f081a8f3760b38d054e3c759cdfff0df63913076a4fc4d05e4557ae69ff13
+  * `/srv/redroid/uinput_rollout.py` 4db74966e8c9fd3ab4cd9ead04cc7106a7d42198bda1cc31260e2d7ae0ac7c65
+  * `/srv/redroid/g98-texthelper.apk` f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741
+  * `/root/touch_backend.py` cc8e8a1c2da366a77895b8f93c471eaee4f3ceac5074cf19cc3ffe36def85aa
+- 五个 `uinput-wxN.conf` 映射合并为 wx1=uinput…wx5=uinput，全局仍
+  `G98_TOUCH_BACKEND=inputd`、`G98_TOUCH_CLIPBOARD_HELPER=1`；五个 token 元数据
+  存在且互不相同，全部 unit active/enabled。
+
+三、旧 bridge 覆盖与修复版重部署
+- 重放后首次并发探针发现每台只完成 1 轮重复坐标触摸，原因是为重放使用的
+  `/tmp/g98-uinput-wx3-candidate/uinput_bridge.py` 是坐标修复前的旧版，覆盖了
+  10:05–10:10 已部署到生产的修复版。
+- 10:49:20 将仓库修复版 bridge（SHA-256 e0e152…）原子部署到
+  `/srv/redroid/uinput_bridge.py`，旧版备份到
+  `/root/uinput_bridge.before-coordfix-2026-12-17.bak`，并同步覆盖
+  candidate/tools 暂存副本；重启 g98-wx-touchd@1–5，五台服务 active、设备注册。
+- 重放后最终并发探针（修复版 bridge）：duration 60.61 s，cycles=8；
+  phase1 prepared 五台 Settings home/search_focus 全 true；五台并行粘贴
+  `G98 parallel wxN ✅` 全部 `type_text_ok=true`、`input_shown=true`（0.348–0.541 s）；
+  phase2 stress 五台 completed_cycles 各 8，40/40 轮 `T 540 870`+`K 4` 成功，
+  最终均回到 Launcher。探针的 view_dump_has_text=false 属已知 dump 局限，五张截图
+  逐台确认中文与 emoji 文本可见。
+- 最终只读状态（10:51:08）：wx1–wx5 全部 uinput，g98-wx-touchd@1–5 与 g98-wx@1–5
+  active/enabled，dashboard active，无 inputd 进程，默认 IME 仍 LatinIME，五个
+  token 元数据存在且互不相同，support 文件哈希同上，全部 snapshots 在位。
+
+四、证据文件
+- uinput-joint-rollback-wx1-2026-12-17.log  d57b3ace8f2be756773dd0b822b74e27841f2b2cc8fc7ae4500be6619460cf84
+- uinput-joint-rollback-wx2-2026-12-17.log  187fe4b7037cf58a1b3ec415dd460107dba6785093215d9997297fed3ed3f972
+- uinput-joint-rollback-wx3-2026-12-17.log  4ef9e3f65e10f23082cfac224279b455d0d3a94f7f44f292ae8715f98a03639a
+- uinput-joint-rollback-wx4-2026-12-17.log  c3c490b781333622ab241bc80e32dd618c14987aa8bd7bd02b3dab328b8d9727
+- uinput-joint-rollback-wx5-2026-12-17.log  9588bf2eebe8eac1c378c119dd59f4b1ea2991dad6e67579f39d3bd1c2380c30
+- uinput-inputd-smoke-after-rollback-2026-12-17.txt  83c7e35ed6e0cd33e132f776bbc32784167874b34291dd8d1c4fbd3b8a3c5142
+- uinput-production-state-after-joint-rollback-2026-12-17.json  107f4b19c199b14c72f965fa567217745fdcfb066b52886f8fde1cec78b5513a
+- uinput-production-reapply-wx1-2026-12-17.log  1b069a2f6127f7f5de62bd002ca0f5d9a4723d5e50909656165d460cb09c9236
+- uinput-production-reapply-wx2-2026-12-17.log  692d538a339c974dac42d10d9e5f9f98ae903c4f68bdfef38158c6bf3c0974c8
+- uinput-production-reapply-wx3-2026-12-17.log  785f7c36458266f5512e721a24ee7b21377dd38019591ae4265ab6149b2d4aef
+- uinput-production-reapply-wx4-2026-12-17.log  d4fd626180e8dc2fb326691746cdee79b40baaf9600c06212c39a3bef3527951
+- uinput-production-reapply-wx5-2026-12-17.log  280a3fb2d106a05b80adcdf544e03090c73dd70a7d81974860ad7a61186d4ee4
+- uinput-production-state-reapplied-2026-12-17.json  f19b6fdb4cfc4afa76b4cce5fa95e5377145f526abb10beac6f6fb7d9a0fae8b
+- uinput-concurrency-probe-reapplied-2026-12-17.json  6c2a2d43456bd28527cd795a153c3f75e157a587dc3b57110139b5aa732a4063
+- uinput-concurrency-reapplied-wx1-2026-12-17.png  c8a78c3aa183c7bb5968d6c13c68492f591934bd52390205a77e296411ae2fb2
+- uinput-concurrency-reapplied-wx2-2026-12-17.png  cf51dc456145304f9bf2fad2dd4218fcd09864ac575b51322b153202232f6edc
+- uinput-concurrency-reapplied-wx3-2026-12-17.png  37777cdd2ceef31c3b2c38513481c7e2540b01edacfedc66002acfff942a1931
+- uinput-concurrency-reapplied-wx4-2026-12-17.png  b9e2ec4fcb6e27ac1c930b6d1a0bd588dcd69e267b1b9cb464810aa1cc57923b
+- uinput-concurrency-reapplied-wx5-2026-12-17.png  7422a218c09155ab8c71735c036a4bf8f250fb539d60de8955581968b828431c
+
+五、边界
+- 本次验证了生产五实例 uinput→inputd 的联合回滚、inputd 回退冒烟、从快照重放
+  uinput，以及修复版 bridge 下的五实例并发文本/重复坐标触摸。
+- 微信业务回归因 wx1 登录页（未登录）与 wx2–wx5 无登录会话尚未完成；跨 Android
+  版本与旋转/缩放、受控 IME、生产级鉴权文本组件和 hidden-API 的 Agent/Probe/
+  微信兼容验证仍未完成。FBE 未触碰，继续遵守原设计门禁。

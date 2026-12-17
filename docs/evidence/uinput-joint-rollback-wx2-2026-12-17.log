@@ -1,0 +1,25 @@
+=== wx2 rollback start 2026-12-17T10:34:29+08:00 ===
+=== stop touchd while its drop-in is still installed ===
+stop_rc=0
+Removed '/etc/systemd/system/multi-user.target.wants/g98-wx-touchd@2.service'.
+disable_rc=0
+=== restore snapshot runtime files ===
+install_console3_rc=0
+mv_console3_rc=0
+install_wx_touchd_rc=0
+mv_wx_touchd_rc=0
+=== remove only the wx2 dashboard drop-in, reload, restart dashboard ===
+daemon_reload_rc=0
+dashboard_restart_rc=0
+=== rollback verification ===
+dashboard_active=active
+touchd_active=inactive
+touchd_enabled=disabled
+wx1_touchd_active=active
+--- hashes ---
+46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27  /root/console3.py
+a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e  /srv/redroid/wx-touchd.py
+--- wx2 leftovers (should be empty) ---
+--- dashboard env ---
+Environment=G98_OTA_PUBLIC=http://127.0.0.1:13080
+=== wx2 rollback end 2026-12-17T10:34:34+08:00 ===

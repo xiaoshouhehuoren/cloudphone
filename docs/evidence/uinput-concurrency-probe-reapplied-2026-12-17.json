@@ -1,0 +1,693 @@
+{
+  "cycles": 8,
+  "duration_sec": 60.61,
+  "finished_epoch": 1797475828.601172,
+  "phase1": {
+    "pasted": {
+      "wx1": {
+        "elapsed_sec": 0.517,
+        "error": "",
+        "focus_after_paste": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@a1de046 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@59198b2 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{b85dc7b uid=10045 pid=19749 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@718f398 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@fc40257 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "input_shown": true,
+        "top_after_paste": "topResumedActivity=ActivityRecord{9423d20 u0 com.android.settings.intelligence/.search.SearchActivity} t54}",
+        "type_text_ok": true,
+        "view_dump_has_text": false
+      },
+      "wx2": {
+        "elapsed_sec": 0.348,
+        "error": "",
+        "focus_after_paste": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@f49b2b3 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@d3731ab softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{d7f93aa uid=10045 pid=19807 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@4905fa5 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{6461fed VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@d06932b finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{6461fed VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "input_shown": true,
+        "top_after_paste": "topResumedActivity=ActivityRecord{e233066 u0 com.android.settings.intelligence/.search.SearchActivity} t31}",
+        "type_text_ok": true,
+        "view_dump_has_text": false
+      },
+      "wx3": {
+        "elapsed_sec": 0.541,
+        "error": "",
+        "focus_after_paste": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@8cf82f finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@e278fa7 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{7393bb uid=10045 pid=33446 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@21d364e finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{2609c95 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@da2d505 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2609c95 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "input_shown": true,
+        "top_after_paste": "topResumedActivity=ActivityRecord{6b8ad92 u0 com.android.settings.intelligence/.search.SearchActivity} t24}",
+        "type_text_ok": true,
+        "view_dump_has_text": false
+      },
+      "wx4": {
+        "elapsed_sec": 0.449,
+        "error": "",
+        "focus_after_paste": [
+          "mCurFocusedWindow=android.os.BinderProxy@c22780 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{5429ad6 uid=10045 pid=19167 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@9ce4e3a finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{54fa956 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@9a60ee1 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{54fa956 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "input_shown": true,
+        "top_after_paste": "topResumedActivity=ActivityRecord{e69274c u0 com.android.settings.intelligence/.search.SearchActivity} t24}",
+        "type_text_ok": true,
+        "view_dump_has_text": false
+      },
+      "wx5": {
+        "elapsed_sec": 0.399,
+        "error": "",
+        "focus_after_paste": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@b111a2 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@e9614d0 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{227ade8 uid=10045 pid=13632 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@abf3d4 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{2571037 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@62b3cc3 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2571037 VFED..CL. .F...... 0,16-595,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "input_shown": true,
+        "top_after_paste": "topResumedActivity=ActivityRecord{c9b477a u0 com.android.settings.intelligence/.search.SearchActivity} t24}",
+        "type_text_ok": true,
+        "view_dump_has_text": false
+      }
+    },
+    "prepared": {
+      "wx1": {
+        "focus": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@a1de046 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@59198b2 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{b85dc7b uid=10045 pid=19749 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@718f398 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@fc40257 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{33c2c81 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "search_focus": true,
+        "settings_home": true,
+        "top": "topResumedActivity=ActivityRecord{e9e9d12 u0 com.android.settings/.homepage.SettingsHomepageActivity} t54}"
+      },
+      "wx2": {
+        "focus": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@f49b2b3 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@d3731ab softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{d7f93aa uid=10045 pid=19807 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@4905fa5 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{6461fed VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@d06932b finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{6461fed VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "search_focus": true,
+        "settings_home": true,
+        "top": "topResumedActivity=ActivityRecord{e34805 u0 com.android.settings/.homepage.SettingsHomepageActivity} t31}"
+      },
+      "wx3": {
+        "focus": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@8cf82f finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@e278fa7 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{7393bb uid=10045 pid=33446 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@21d364e finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{2609c95 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@da2d505 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2609c95 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "search_focus": true,
+        "settings_home": true,
+        "top": "topResumedActivity=ActivityRecord{397f1dd u0 com.android.settings/.homepage.SettingsHomepageActivity} t24}"
+      },
+      "wx4": {
+        "focus": [
+          "mCurFocusedWindow=android.os.BinderProxy@c22780 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{5429ad6 uid=10045 pid=19167 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@9ce4e3a finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{54fa956 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@9a60ee1 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{54fa956 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "search_focus": true,
+        "settings_home": true,
+        "top": "topResumedActivity=ActivityRecord{f561d0c u0 com.android.settings/.homepage.SettingsHomepageActivity} t24}"
+      },
+      "wx5": {
+        "focus": [
+          "inputContext=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@b111a2 finished=false mParentInputMethodManager.isActive()=false mServedView=null}",
+          "mCurFocusedWindow=android.os.BinderProxy@e9614d0 softInputMode=STATE_UNSPECIFIED|ADJUST_PAN|IS_FORWARD_NAVIGATION client=ClientState{227ade8 uid=10045 pid=13632 displayId=0}",
+          "mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true",
+          "mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@abf3d4 finished=false mParentInputMethodManager.isActive()=true mServedView=null}",
+          "mServedView=android.widget.SearchView$SearchAutoComplete{2571037 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}",
+          "mServedInputConnection=RemoteInputConnectionImpl{connection=com.android.internal.inputmethod.EditableInputConnection@62b3cc3 finished=false mParentInputMethodManager.isActive()=true mServedView=android.widget.SearchView$SearchAutoComplete{2571037 VFED..CL. .F...... 0,16-727,115 #1020497 android:id/search_src_text aid=1073741824}}"
+        ],
+        "search_focus": true,
+        "settings_home": true,
+        "top": "topResumedActivity=ActivityRecord{643a33a u0 com.android.settings/.homepage.SettingsHomepageActivity} t24}"
+      }
+    }
+  },
+  "phase2": {
+    "reset": {
+      "wx1": [
+        true,
+        "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}"
+      ],
+      "wx2": [
+        true,
+        "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}"
+      ],
+      "wx3": [
+        true,
+        "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}"
+      ],
+      "wx4": [
+        true,
+        "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}"
+      ],
+      "wx5": [
+        true,
+        "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}"
+      ]
+    },
+    "stress": {
+      "wx1": {
+        "completed_cycles": 8,
+        "cycles": [
+          {
+            "cycle": 1,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{58d178 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 2,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{3b3e246 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 3,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{f448975 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 4,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{d1adc38 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 5,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{7bdf763 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 6,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{be0cc17 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 7,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{68ba6f8 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 8,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{a5ee4c u0 com.android.settings/.homepage.SettingsHomepageActivity} t55}",
+            "top_sub": "topResumedActivity=ActivityRecord{af593c6 u0 com.android.settings/.SubSettings} t55}",
+            "touch_error": "",
+            "touch_ok": true
+          }
+        ],
+        "key_home_error": "",
+        "key_home_ok": true,
+        "launcher": true,
+        "top_final": "topResumedActivity=ActivityRecord{8d4f8f6 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t13}"
+      },
+      "wx2": {
+        "completed_cycles": 8,
+        "cycles": [
+          {
+            "cycle": 1,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{a9041fb u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 2,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{d61881a u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 3,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{2709c9e u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 4,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{156589f u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 5,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{ec46ed0 u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 6,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{cfdc212 u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 7,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{13b5a5f u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 8,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{646d13e u0 com.android.settings/.homepage.SettingsHomepageActivity} t32}",
+            "top_sub": "topResumedActivity=ActivityRecord{1b85190 u0 com.android.settings/.SubSettings} t32}",
+            "touch_error": "",
+            "touch_ok": true
+          }
+        ],
+        "key_home_error": "",
+        "key_home_ok": true,
+        "launcher": true,
+        "top_final": "topResumedActivity=ActivityRecord{793b2ce u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}"
+      },
+      "wx3": {
+        "completed_cycles": 8,
+        "cycles": [
+          {
+            "cycle": 1,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{4432115 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 2,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{2e6ecdc u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 3,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{73cbbf9 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 4,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{6f3e760 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 5,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{6b14096 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 6,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{4e5a168 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 7,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{8d2f58f u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 8,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{32d708c u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{c90be2c u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          }
+        ],
+        "key_home_error": "",
+        "key_home_ok": true,
+        "launcher": true,
+        "top_final": "topResumedActivity=ActivityRecord{abf8893 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}"
+      },
+      "wx4": {
+        "completed_cycles": 8,
+        "cycles": [
+          {
+            "cycle": 1,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{93c2924 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 2,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{ed6d8d2 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 3,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{39d1e57 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 4,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{19e5049 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 5,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{f5ca3f4 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 6,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{58c8496 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 7,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{4c4fa5b u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 8,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{c11f476 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{c1d0fab u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          }
+        ],
+        "key_home_error": "",
+        "key_home_ok": true,
+        "launcher": true,
+        "top_final": "topResumedActivity=ActivityRecord{9374139 u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}"
+      },
+      "wx5": {
+        "completed_cycles": 8,
+        "cycles": [
+          {
+            "cycle": 1,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{52c60c5 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 2,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{d7b129b u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 3,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{5ce2d16 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 4,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{e0ef9e8 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 5,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{fc1ad55 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 6,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{98edf8f u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 7,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{47a5489 u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          },
+          {
+            "cycle": 8,
+            "key_error": "",
+            "key_ok": true,
+            "settings_home": true,
+            "subsettings": true,
+            "top_home": "topResumedActivity=ActivityRecord{e5a72f6 u0 com.android.settings/.homepage.SettingsHomepageActivity} t25}",
+            "top_sub": "topResumedActivity=ActivityRecord{f95a0ff u0 com.android.settings/.SubSettings} t25}",
+            "touch_error": "",
+            "touch_ok": true
+          }
+        ],
+        "key_home_error": "",
+        "key_home_ok": true,
+        "launcher": true,
+        "top_final": "topResumedActivity=ActivityRecord{d0e400f u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}"
+      }
+    }
+  },
+  "screenshots": {
+    "wx1": {
+      "expected_text": "G98 parallel wx1 ✅",
+      "rc": 0,
+      "remote": "/data/local/tmp/g98_parallel_wx1.png"
+    },
+    "wx2": {
+      "expected_text": "G98 parallel wx2 ✅",
+      "rc": 0,
+      "remote": "/data/local/tmp/g98_parallel_wx2.png"
+    },
+    "wx3": {
+      "expected_text": "G98 parallel wx3 ✅",
+      "rc": 0,
+      "remote": "/data/local/tmp/g98_parallel_wx3.png"
+    },
+    "wx4": {
+      "expected_text": "G98 parallel wx4 ✅",
+      "rc": 0,
+      "remote": "/data/local/tmp/g98_parallel_wx4.png"
+    },
+    "wx5": {
+      "expected_text": "G98 parallel wx5 ✅",
+      "rc": 0,
+      "remote": "/data/local/tmp/g98_parallel_wx5.png"
+    }
+  },
+  "started_epoch": 1797475767.9915617
+}

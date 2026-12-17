@@ -1,0 +1,278 @@
+{
+  "container_details": {
+    "wx1": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "",
+      "idc_files": [],
+      "input_devices": [],
+      "inputd_processes": [],
+      "keylayout_files": [],
+      "sdk": "33",
+      "system_server": [
+        "system       26201 25788 18376180 308888 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": ""
+    },
+    "wx2": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "",
+      "idc_files": [],
+      "input_devices": [],
+      "inputd_processes": [],
+      "keylayout_files": [],
+      "sdk": "33",
+      "system_server": [
+        "system         839   557 18221604 235272 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": ""
+    },
+    "wx3": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "",
+      "idc_files": [],
+      "input_devices": [],
+      "inputd_processes": [],
+      "keylayout_files": [],
+      "sdk": "33",
+      "system_server": [
+        "system         761   569 18372704 238608 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": ""
+    },
+    "wx4": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "",
+      "idc_files": [],
+      "input_devices": [],
+      "inputd_processes": [],
+      "keylayout_files": [],
+      "sdk": "33",
+      "system_server": [
+        "system         792   501 18243692 244672 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": ""
+    },
+    "wx5": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "",
+      "idc_files": [],
+      "input_devices": [],
+      "inputd_processes": [],
+      "keylayout_files": [],
+      "sdk": "33",
+      "system_server": [
+        "system         743   447 18289340 264472 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": ""
+    }
+  },
+  "containers": [
+    "wx1 Up 19 hours",
+    "wx5 Up 20 hours",
+    "wx4 Up 20 hours",
+    "wx3 Up 20 hours",
+    "wx2 Up 20 hours"
+  ],
+  "dashboard_environment": [
+    "Environment=G98_OTA_PUBLIC=http://127.0.0.1:13080 G98_RTC_FPS=30 G98_RTC_FPS_SHARED=20 G98_RTC_MAX_SESSIONS=5"
+  ],
+  "host_files": [
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/root/console3.py",
+      "sha256": "82012b3408cec2524e1ef587640b1967379d2381da7f827582540c4ea9fa4858",
+      "size": 437393,
+      "uid": 0
+    },
+    {
+      "exists": false,
+      "path": "/root/touch_backend.py"
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o755",
+      "path": "/srv/redroid/wx-touchd.py",
+      "sha256": "8684f75d19fee820a8e5483ec8a03fa6375762f5d7e2e6f964c3df85bdb218aa",
+      "size": 11726,
+      "uid": 0
+    },
+    {
+      "exists": false,
+      "path": "/srv/redroid/uinput_bridge.py"
+    },
+    {
+      "exists": false,
+      "path": "/srv/redroid/uinput_provision.py"
+    },
+    {
+      "exists": false,
+      "path": "/srv/redroid/uinput_systemd.py"
+    },
+    {
+      "exists": false,
+      "path": "/srv/redroid/uinput_rollout.py"
+    },
+    {
+      "exists": false,
+      "path": "/srv/redroid/g98-texthelper.apk"
+    }
+  ],
+  "manifests": {
+    "wx1": {
+      "error": "FileNotFoundError(2, 'No such file or directory')",
+      "path": "/var/lib/g98/uinput-provision/wx1.json"
+    },
+    "wx2": {
+      "error": "FileNotFoundError(2, 'No such file or directory')",
+      "path": "/var/lib/g98/uinput-provision/wx2.json"
+    },
+    "wx3": {
+      "error": "FileNotFoundError(2, 'No such file or directory')",
+      "path": "/var/lib/g98/uinput-provision/wx3.json"
+    },
+    "wx4": {
+      "error": "FileNotFoundError(2, 'No such file or directory')",
+      "path": "/var/lib/g98/uinput-provision/wx4.json"
+    },
+    "wx5": {
+      "error": "FileNotFoundError(2, 'No such file or directory')",
+      "path": "/var/lib/g98/uinput-provision/wx5.json"
+    }
+  },
+  "sampled_at": "2026-12-17T10:39:03+0800",
+  "snapshots": {
+    "wx1": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx1-2026-12-17/manifest.json",
+      "sha256": "bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0",
+      "size": 2197,
+      "uid": 0
+    },
+    "wx2": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx2-2026-12-17/manifest.json",
+      "sha256": "d04ab446aa52ea6d3b1d52d4a8fe31aad0e065f3eb1a76a29154ebc44d98efee",
+      "size": 2164,
+      "uid": 0
+    },
+    "wx3": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx3-2026-12-17/manifest.json",
+      "sha256": "f2c653c732b7164122055751901d8082f774c79f33febc6d4214201c1cb431ca",
+      "size": 2608,
+      "uid": 0
+    },
+    "wx4": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx4-2026-12-17/manifest.json",
+      "sha256": "254eb4314287006a722dcf9856b58b462da285d7ecb9f00b60ad6c125222d19f",
+      "size": 2608,
+      "uid": 0
+    },
+    "wx5": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx5-2026-12-17/manifest.json",
+      "sha256": "dd6888bf03dca84432a53901145af9d41666b06d4eb8e53a0da9ea971ed7578a",
+      "size": 2608,
+      "uid": 0
+    }
+  },
+  "token_metadata": {
+    "wx1": {
+      "exists": false,
+      "path": "/var/lib/g98/uinput-provision/wx1.token"
+    },
+    "wx2": {
+      "exists": false,
+      "path": "/var/lib/g98/uinput-provision/wx2.token"
+    },
+    "wx3": {
+      "exists": false,
+      "path": "/var/lib/g98/uinput-provision/wx3.token"
+    },
+    "wx4": {
+      "exists": false,
+      "path": "/var/lib/g98/uinput-provision/wx4.token"
+    },
+    "wx5": {
+      "exists": false,
+      "path": "/var/lib/g98/uinput-provision/wx5.token"
+    }
+  },
+  "tokens_distinct_error": "FileNotFoundError(2, 'No such file or directory')",
+  "units": {
+    "g98-dashboard.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=2677810\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:34:51 CST\nPartOf=\nAfter=basic.target g98-camd.service docker.service systemd-journald.socket sysinit.target system.slice\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-dashboard.service.d/ota-public.conf /etc/systemd/system/g98-dashboard.service.d/override.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:34:51 CST"
+    },
+    "g98-wx-touchd@1.service": {
+      "active": "inactive",
+      "enabled": "disabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=\nPartOf=g98-wx@1.service\nAfter=systemd-journald.socket sysinit.target basic.target \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" docker.service\nActiveState=inactive\nSubState=dead\nDropInPaths=\nActiveEnterTimestamp="
+    },
+    "g98-wx-touchd@2.service": {
+      "active": "inactive",
+      "enabled": "disabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=\nPartOf=g98-wx@2.service\nAfter=systemd-journald.socket docker.service sysinit.target basic.target \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\"\nActiveState=inactive\nSubState=dead\nDropInPaths=\nActiveEnterTimestamp="
+    },
+    "g98-wx-touchd@3.service": {
+      "active": "inactive",
+      "enabled": "disabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=\nPartOf=g98-wx@3.service\nAfter=sysinit.target \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" basic.target systemd-journald.socket docker.service\nActiveState=inactive\nSubState=dead\nDropInPaths=\nActiveEnterTimestamp="
+    },
+    "g98-wx-touchd@4.service": {
+      "active": "inactive",
+      "enabled": "disabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=\nPartOf=g98-wx@4.service\nAfter=docker.service basic.target systemd-journald.socket \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" sysinit.target\nActiveState=inactive\nSubState=dead\nDropInPaths=\nActiveEnterTimestamp="
+    },
+    "g98-wx-touchd@5.service": {
+      "active": "inactive",
+      "enabled": "disabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=\nPartOf=g98-wx@5.service\nAfter=basic.target \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" sysinit.target docker.service systemd-journald.socket\nActiveState=inactive\nSubState=dead\nDropInPaths=\nActiveEnterTimestamp="
+    },
+    "g98-wx@1.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:30:57 CST\nPartOf=\nAfter=docker.service \"system-g98\\\\x2dwx.slice\" sysinit.target basic.target systemd-journald.socket\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:32:04 CST"
+    },
+    "g98-wx@2.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:02:44 CST\nPartOf=\nAfter=sysinit.target basic.target \"system-g98\\\\x2dwx.slice\" docker.service systemd-journald.socket\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:04:05 CST"
+    },
+    "g98-wx@3.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:04:30 CST\nPartOf=\nAfter=systemd-journald.socket basic.target sysinit.target \"system-g98\\\\x2dwx.slice\" docker.service\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:05:52 CST"
+    },
+    "g98-wx@4.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:06:15 CST\nPartOf=\nAfter=\"system-g98\\\\x2dwx.slice\" systemd-journald.socket sysinit.target basic.target docker.service\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:07:47 CST"
+    },
+    "g98-wx@5.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:08:12 CST\nPartOf=\nAfter=docker.service sysinit.target systemd-journald.socket basic.target \"system-g98\\\\x2dwx.slice\"\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:09:43 CST"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+=== inputd smoke 2026-12-17T10:38:11+08:00 ===
+warm wx1: {"ok": true, "ready": true}
+warm wx2: {"ok": true, "ready": true}
+warm wx3: {"ok": true, "ready": true}
+warm wx4: {"ok": true, "ready": true}
+warm wx5: {"ok": true, "ready": true}
+=== Settings touch via console3 API (wx5)
+Starting: Intent { cmp=com.android.settings/.Settings }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: RELAUNCH
+Activity: com.android.settings/.homepage.SettingsHomepageActivity
+TotalTime: 269
+WaitTime: 286
+Complete
+touch wx5: {"ok": true, "x": 540, "y": 635, "daemon": true}
+top after touch:
+    topResumedActivity=ActivityRecord{aa4f557 u0 com.android.settings.intelligence/.search.SearchActivity} t20}
+top after home:
+      topResumedActivity=ActivityRecord{d0e400f u0 com.android.launcher3/.uioverrides.QuickstepLauncher} t7}
