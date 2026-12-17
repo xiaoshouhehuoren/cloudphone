@@ -1,0 +1,538 @@
+{
+  "container_details": {
+    "wx1": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~-LCnw7ZPlrrno5MKKEvoiQ==/com.g98.texthelper-_3NiBxApc3Y0gakwIAiYOw==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 10:48 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "13: g98-wx1-touch",
+        "14: g98-wx1-keyboard",
+        "Device 10: g98-wx1-touch",
+        "Device 11: g98-wx1-keyboard",
+        "Path: /dev/input/event-g98-wx1-keyboard",
+        "Path: /dev/input/event-g98-wx1-touch"
+      ],
+      "inputd_processes": [],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 10:48 Vendor_6770_Product_756b.kl"
+      ],
+      "sdk": "33",
+      "system_server": [
+        "system       26201 25788 18437388 311784 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": "600 10083 10083 65"
+    },
+    "wx2": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~qaZ1TzRM1OJQ47_I9pNNkg==/com.g98.texthelper-GEsgr4s-Ym8oU7h8h2YNFw==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 10:48 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "10: g98-wx2-touch",
+        "11: g98-wx2-keyboard",
+        "Device 10: g98-wx2-touch",
+        "Device 11: g98-wx2-keyboard",
+        "Path: /dev/input/event-g98-wx2-keyboard",
+        "Path: /dev/input/event-g98-wx2-touch"
+      ],
+      "inputd_processes": [],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 10:48 Vendor_6770_Product_756b.kl"
+      ],
+      "sdk": "33",
+      "system_server": [
+        "system         839   557 18319484 252256 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": "600 10083 10083 65"
+    },
+    "wx3": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~CH6e8nPWd96MoO3Z7SFs6A==/com.g98.texthelper-zq_J12Ro7y_ma8POqk6zEw==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 10:49 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "11: g98-wx3-touch",
+        "12: g98-wx3-keyboard",
+        "Device 10: g98-wx3-touch",
+        "Device 11: g98-wx3-keyboard",
+        "Path: /dev/input/event-g98-wx3-keyboard",
+        "Path: /dev/input/event-g98-wx3-touch"
+      ],
+      "inputd_processes": [],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 10:49 Vendor_6770_Product_756b.kl"
+      ],
+      "sdk": "33",
+      "system_server": [
+        "system         761   569 18430492 227064 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": "600 10083 10083 65"
+    },
+    "wx4": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~KccUpLQoBSie6Sqd8TPr5w==/com.g98.texthelper-pKD_XDzxcSiPonmO_hRS6g==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 10:49 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "12: g98-wx4-touch",
+        "13: g98-wx4-keyboard",
+        "Device 10: g98-wx4-touch",
+        "Device 11: g98-wx4-keyboard",
+        "Path: /dev/input/event-g98-wx4-keyboard",
+        "Path: /dev/input/event-g98-wx4-touch"
+      ],
+      "inputd_processes": [],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 10:49 Vendor_6770_Product_756b.kl"
+      ],
+      "sdk": "33",
+      "system_server": [
+        "system         792   501 18290424 213408 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": "600 10083 10083 65"
+    },
+    "wx5": {
+      "boot_completed": "1",
+      "default_ime": "com.android.inputmethod.latin/.LatinIME",
+      "helper_path": "package:/data/app/~~psLpFvbIjKvfzcOAeJzniQ==/com.g98.texthelper-INhkUsqbB9D7r6m2Ck9VWw==/base.apk",
+      "idc_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 124 2026-12-17 10:49 Vendor_6770_Product_7574.idc"
+      ],
+      "input_devices": [
+        "13: g98-wx5-touch",
+        "14: g98-wx5-keyboard",
+        "Device 10: g98-wx5-touch",
+        "Device 11: g98-wx5-keyboard",
+        "Path: /dev/input/event-g98-wx5-keyboard",
+        "Path: /dev/input/event-g98-wx5-touch"
+      ],
+      "inputd_processes": [],
+      "keylayout_files": [
+        "total 4",
+        "-rw-r--r-- 1 root root 2676 2026-12-17 10:49 Vendor_6770_Product_756b.kl"
+      ],
+      "sdk": "33",
+      "system_server": [
+        "system         743   447 18281924 234516 do_epoll_wait      0 S system_server"
+      ],
+      "token_stat": "600 10083 10083 65"
+    }
+  },
+  "containers": [
+    "wx1 Up 21 hours",
+    "wx5 Up 21 hours",
+    "wx4 Up 21 hours",
+    "wx3 Up 21 hours",
+    "wx2 Up 21 hours"
+  ],
+  "dashboard_environment": [
+    "Environment=G98_OTA_PUBLIC=http://127.0.0.1:13080 G98_RTC_FPS=30 G98_RTC_FPS_SHARED=20 G98_RTC_MAX_SESSIONS=5 G98_TOUCH_BACKEND=inputd G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput,wx3=uinput,wx4=uinput,wx5=uinput G98_TOUCH_CLIPBOARD_HELPER=1"
+  ],
+  "host_files": [
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/root/console3.py",
+      "sha256": "46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27",
+      "size": 440209,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/root/touch_backend.py",
+      "sha256": "cc8e8a1c2da366a77895b8f93c471eaee4f3ceac5074cf19ccf3ffe36def85aa",
+      "size": 6289,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o755",
+      "path": "/srv/redroid/wx-touchd.py",
+      "sha256": "a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e",
+      "size": 21476,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_bridge.py",
+      "sha256": "e0e152e06591d24dea50e1d1c9081a80a34a6b0e219d4f3b977fca3fdb6a9a13",
+      "size": 39442,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_provision.py",
+      "sha256": "7bd65da557b2dede699161c8207690865a8857ca04dbde34458c8568f726fa82",
+      "size": 29377,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_systemd.py",
+      "sha256": "998f081a8f3760b38d054e3c759cdfff0df63913076a4fc4d05e4557ae69ff13",
+      "size": 17241,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/uinput_rollout.py",
+      "sha256": "4db74966e8c9fd3ab4cd9ead04cc7106a7d42198bda1cc31260e2d7ae0ac7c65",
+      "size": 49011,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/srv/redroid/g98-texthelper.apk",
+      "sha256": "f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741",
+      "size": 12695,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf",
+      "sha256": "c12f5fad13c8d1a5209b6e6edc13b4385cb2304582aac848e0df9f7e3fdd0501",
+      "size": 219,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx2.conf",
+      "sha256": "be1b7d0e68ca2c1968648b97ec331caf27bf6b8f7d85bfed975ca8112462efa2",
+      "size": 230,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx3.conf",
+      "sha256": "41cbebc85fa292c4bd411ec837fcf1990c61f6d2abf69332233ef53dc114c504",
+      "size": 241,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx4.conf",
+      "sha256": "758c2a501879c990651ba8184627be5c9c422e5ec5dd5538e4fb2f64b73147f9",
+      "size": 252,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-dashboard.service.d/uinput-wx5.conf",
+      "sha256": "b7b7cc115003e533fec60baeb7bf9b79fc5c9a7aab8bc8e50d0bc9067268af19",
+      "size": 263,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf",
+      "sha256": "2c51a42b5f4a2b9e78c25d6b87c63cb65da4312d309e9c27d088cdab71940d09",
+      "size": 1021,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@2.service.d/10-g98-uinput.conf",
+      "sha256": "d6a06df7bc907defb1e2db21df8045ab6567c9cbece6bd3538678e35790ca323",
+      "size": 1021,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@3.service.d/10-g98-uinput.conf",
+      "sha256": "9717cf5dc02ffcac6e428707ad880490034ba81859794913d4ba15e53d2c5149",
+      "size": 1021,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@4.service.d/10-g98-uinput.conf",
+      "sha256": "aefa4946a067a7fb2255c05dceecbc091e35964bf280d26db5d52ab3a1b50038",
+      "size": 1021,
+      "uid": 0
+    },
+    {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/etc/systemd/system/g98-wx-touchd@5.service.d/10-g98-uinput.conf",
+      "sha256": "fc65f1b376da5fe7339a7360e7756d1e53ab61f4befdb11b98fd51a30e0ef4bf",
+      "size": 1021,
+      "uid": 0
+    }
+  ],
+  "manifests": {
+    "wx1": {
+      "container": "wx1",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    },
+    "wx2": {
+      "container": "wx2",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    },
+    "wx3": {
+      "container": "wx3",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    },
+    "wx4": {
+      "container": "wx4",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    },
+    "wx5": {
+      "container": "wx5",
+      "device_suffix": "",
+      "keys": [
+        "configs",
+        "container",
+        "container_id",
+        "created_dirs",
+        "device_suffix",
+        "helper",
+        "instance",
+        "nodes",
+        "version"
+      ]
+    }
+  },
+  "sampled_at": "2026-12-17T12:06:04+0800",
+  "snapshots": {
+    "wx1": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx1-2026-12-17/manifest.json",
+      "sha256": "bb988638f27c0f104772bc7a4ae390fb905de1dcb9f524e436130c1cc769fdd0",
+      "size": 2197,
+      "uid": 0
+    },
+    "wx2": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx2-2026-12-17/manifest.json",
+      "sha256": "d04ab446aa52ea6d3b1d52d4a8fe31aad0e065f3eb1a76a29154ebc44d98efee",
+      "size": 2164,
+      "uid": 0
+    },
+    "wx3": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx3-2026-12-17/manifest.json",
+      "sha256": "f2c653c732b7164122055751901d8082f774c79f33febc6d4214201c1cb431ca",
+      "size": 2608,
+      "uid": 0
+    },
+    "wx4": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx4-2026-12-17/manifest.json",
+      "sha256": "254eb4314287006a722dcf9856b58b462da285d7ecb9f00b60ad6c125222d19f",
+      "size": 2608,
+      "uid": 0
+    },
+    "wx5": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o644",
+      "path": "/var/backups/g98-uinput-rollout-wx5-2026-12-17/manifest.json",
+      "sha256": "dd6888bf03dca84432a53901145af9d41666b06d4eb8e53a0da9ea971ed7578a",
+      "size": 2608,
+      "uid": 0
+    }
+  },
+  "token_metadata": {
+    "wx1": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx1.token",
+      "size": 65,
+      "uid": 0
+    },
+    "wx2": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx2.token",
+      "size": 65,
+      "uid": 0
+    },
+    "wx3": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx3.token",
+      "size": 65,
+      "uid": 0
+    },
+    "wx4": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx4.token",
+      "size": 65,
+      "uid": 0
+    },
+    "wx5": {
+      "exists": true,
+      "gid": 0,
+      "mode": "0o600",
+      "path": "/var/lib/g98/uinput-provision/wx5.token",
+      "size": 65,
+      "uid": 0
+    }
+  },
+  "tokens_distinct": true,
+  "units": {
+    "g98-dashboard.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=2987577\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:44:32 CST\nPartOf=\nAfter=docker.service systemd-journald.socket sysinit.target basic.target g98-camd.service system.slice\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-dashboard.service.d/ota-public.conf /etc/systemd/system/g98-dashboard.service.d/override.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx1.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx2.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx3.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx4.conf /etc/systemd/system/g98-dashboard.service.d/uinput-wx5.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:44:32 CST"
+    },
+    "g98-wx-touchd@1.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=3139925\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:48:48 CST\nPartOf=g98-wx@1.service\nAfter=systemd-journald.socket docker.service \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" sysinit.target g98-wx@1.service basic.target\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@1.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:48:52 CST"
+    },
+    "g98-wx-touchd@2.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=3143460\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:48:55 CST\nPartOf=g98-wx@2.service\nAfter=g98-wx@2.service \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" docker.service sysinit.target systemd-journald.socket basic.target\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@2.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:48:59 CST"
+    },
+    "g98-wx-touchd@3.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=3148826\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:49:01 CST\nPartOf=g98-wx@3.service\nAfter=systemd-journald.socket \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" sysinit.target basic.target g98-wx@3.service docker.service\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@3.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:49:05 CST"
+    },
+    "g98-wx-touchd@4.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=3152554\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:49:07 CST\nPartOf=g98-wx@4.service\nAfter=g98-wx@4.service sysinit.target docker.service basic.target systemd-journald.socket \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\"\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@4.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:49:12 CST"
+    },
+    "g98-wx-touchd@5.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=3156433\nNRestarts=0\nExecMainStartTimestamp=Thu 2026-12-17 10:49:14 CST\nPartOf=g98-wx@5.service\nAfter=g98-wx@5.service basic.target sysinit.target systemd-journald.socket \"system-g98\\\\x2dwx\\\\x2dtouchd.slice\" docker.service\nActiveState=active\nSubState=running\nDropInPaths=/etc/systemd/system/g98-wx-touchd@5.service.d/10-g98-uinput.conf\nActiveEnterTimestamp=Thu 2026-12-17 10:49:18 CST"
+    },
+    "g98-wx@1.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:30:57 CST\nPartOf=\nAfter=\"system-g98\\\\x2dwx.slice\" systemd-journald.socket docker.service sysinit.target basic.target\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:32:04 CST"
+    },
+    "g98-wx@2.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:02:44 CST\nPartOf=\nAfter=basic.target systemd-journald.socket sysinit.target docker.service \"system-g98\\\\x2dwx.slice\"\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:04:05 CST"
+    },
+    "g98-wx@3.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:04:30 CST\nPartOf=\nAfter=systemd-journald.socket \"system-g98\\\\x2dwx.slice\" docker.service sysinit.target basic.target\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:05:52 CST"
+    },
+    "g98-wx@4.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:06:15 CST\nPartOf=\nAfter=docker.service systemd-journald.socket \"system-g98\\\\x2dwx.slice\" sysinit.target basic.target\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:07:47 CST"
+    },
+    "g98-wx@5.service": {
+      "active": "active",
+      "enabled": "enabled",
+      "show": "MainPID=0\nNRestarts=0\nExecMainStartTimestamp=Wed 2026-12-16 15:08:12 CST\nPartOf=\nAfter=systemd-journald.socket docker.service sysinit.target basic.target \"system-g98\\\\x2dwx.slice\"\nActiveState=active\nSubState=exited\nDropInPaths=\nActiveEnterTimestamp=Wed 2026-12-16 15:09:43 CST"
+    }
+  }
+}

@@ -1,0 +1,98 @@
+G98 hidden-API hx1 Agent/Probe + mock Channel evidence (isolated; production untouched)
+sampled_at: 2026-12-17T12:03:43+08:00
+
+Scope and limits
+- Container hx1 uses the image g98/redroid-panthor-rt:13-fuxi-v14-hiddenapi (Android 13, sdk 33, user, release-keys, ro.debuggable=0) and a fresh isolated data directory.
+- Agent 1.15.12-rt-m4 (2000040) and Probe 1.11.16-rt-m4-probe (2000037) are the packages already in the image. WeChat 8.0.79 (3200), targetSdk 34, was installed from the same read-only APK as wx1; the APK SHA-256 is f2a725bc04302ad218a563533ae79356e66b64aa711b275bc919a8d432f7e15d. No production WeChat data or production login state was copied.
+- The Channel endpoint is a local isolated mock HTTP server on host port 18898, not a production server. The account prefs written for the Probe are synthetic test values, not real account data. The credential used by the isolated provisioning script is for that mock only.
+- hx1 runs with Docker bridge networking because Android did not register the original --network none transport. The guest still had no main-table policy lookup; a temporary `ip rule add pref 30000 lookup main` was required to reach the mock host. The rule does not survive reboot and is not a product fix.
+- Conclusion is limited to Agent enrollment persistence, Probe load, Binder authentication, and the mock Channel HTTP path under this image. The Agent reports `wechat_login_state=logged_out reason=auth_key_empty`; real WeChat login, production Channel connectivity, and business send/receive were not verified. This is not a P3 pass.
+
+Timeline
+1. Fresh hx1 (network none): Agent started and reached `not_enrolled`; WeChat was not preinstalled. After installing the read-only wx1 APK, launching WeChat produced `probe_state=ready version=1.11.16-rt-m4-probe build_marker=TS199-SR16K-B10 loader=context ... binder_protocol=3 wechat_build=8079_3200 manual_text_send=true ...`. Before Agent enrollment, the Probe hello was rejected with SecurityException "device binding required", as expected.
+2. After synthetic account prefs and relaunch, the Probe again logged `probe_state=ready`. The instance was restarted on Docker bridge with the same fresh data; `/system/bin/rt-provision.sh` enrolled the Agent against the isolated mock endpoint. Agent logs show `created enrolled=true`, then `probe_hello_connected probe_version=1.11.16-rt-m4-probe`, `probe_link_running`, and Probe `binder_state=authenticated`. Before the temporary policy rule, HTTP showed ConnectException; after it, heartbeat requests returned status=200. The Agent nevertheless remained `wechat_logged_out` with `auth_key_empty`.
+3. Reboot preservation check: hx1 was booted again with the same data (BOOT_COMPLETED after 54s). At 04:01:52 UTC the Agent again logged `created enrolled=true` without re-enrollment. At 04:01:54 UTC the Probe logged `probe_state=ready`, `binder_state=authenticated`, and the Agent logged `probe_hello_connected` and `to=probe_link_running`. The first HTTP request (id=1) failed with io_error while the temporary rule was absent; after re-applying the rule, id=2 and later requests returned status=200 roughly every 16 seconds. Mock log shows accepted POSTs to `/api/channel/app/heartbeat`. The Agent state still reports `wechat_login_state=logged_out`.
+4. Log check after reboot: the current logcat buffer has 0 `Accessing hidden` lines and 3 `NoSuchMethod` lines, all `UnsafeUtil: platform method missing ... sun.misc.Unsafe.copyMemory`, which is protobuf startup fallback, not an Agent/Probe business failure. Earlier cold-boot ART hidden-API evidence remains in hx1-hiddenapi-evidence.txt. The absence of a business failure line is not a substitute for the full riskcheck report.
+
+Raw sanitized excerpts collected from hx1
+== container ==
+image=g98/redroid-panthor-rt:13-fuxi-v14-hiddenapi id=sha256:3cdae6a5083b381e1a1560dcf9eaf99e917efe4d4d3cc7959fb37b1265b6252a network=172.17.0.7 gw=172.17.0.1
+== Android identity ==
+13
+33
+user
+release-keys
+0
+== package versions ==
+package=com.salespartner.workphone.agent
+    versionCode=2000040 minSdk=33 targetSdk=33
+    versionName=1.15.12-rt-m4
+    firstInstallTime=2026-12-01 02:33:04
+package=com.salespartner.workphone.wechatprobe
+    versionCode=2000037 minSdk=33 targetSdk=33
+    versionName=1.11.16-rt-m4-probe
+    firstInstallTime=2026-12-01 02:33:06
+package=com.tencent.mm
+    versionCode=3200 minSdk=24 targetSdk=34
+    versionName=8.0.79
+    firstInstallTime=2026-12-17 03:50:08
+== WeChat APK ==
+sha256 f2a725bc04302ad218a563533ae79356e66b64aa711b275bc919a8d432f7e15d
+== current ip rule (temporary isolated routing workaround) ==
+0:	from all lookup local
+30000:	from all lookup main
+32000:	from all unreachable
+== current relevant processes ==
+u0_a58        2526   207 com.salespartner.workphone.agent
+u0_a79        2554   207 com.tencent.mm
+u0_a79        2750   207 com.tencent.mm:push
+== agent runtime after reboot (tail excerpts) ==
+2026-12-17 04:01:52.580 +0000 I/service pid=2526 thread=main created enrolled=true
+2026-12-17 04:01:54.655 +0000 I/WorkPhoneAgent pid=2526 thread=binder:2526_2 probe_hello_connected probe_version=1.11.16-rt-m4-probe capability_revision=1 media_ready=true file_ready=true
+2026-12-17 04:01:54.663 +0000 I/state pid=2526 thread=WorkPhoneProbeHeartbeat from=probe_hello_connected to=probe_link_running probe_connected=true wechat_logged_in=false initialized=false inbound_pending=0
+2026-12-17 04:01:54.761 +0000 W/rest pid=2526 thread=pool-3-thread-1 request_finish id=1 status=-1 outcome=io_error duration_ms=18 error=ConnectException
+2026-12-17 04:02:10.994 +0000 I/rest pid=2526 thread=pool-3-thread-2 request_finish id=2 status=200 outcome=ok duration_ms=12
+2026-12-17 04:02:27.044 +0000 I/rest pid=2526 thread=pool-3-thread-3 request_finish id=3 status=200 outcome=ok duration_ms=15
+2026-12-17 04:02:43.100 +0000 I/rest pid=2526 thread=pool-3-thread-1 request_finish id=4 status=200 outcome=ok duration_ms=16
+2026-12-17 04:02:59.140 +0000 I/rest pid=2526 thread=pool-3-thread-2 request_finish id=5 status=200 outcome=ok duration_ms=11
+2026-12-17 04:03:15.189 +0000 I/rest pid=2526 thread=pool-3-thread-3 request_finish id=6 status=200 outcome=ok duration_ms=13
+2026-12-17 04:03:31.242 +0000 I/rest pid=2526 thread=pool-3-thread-1 request_finish id=7 status=200 outcome=ok duration_ms=14
+== logcat buffered counts (current buffer after reboot) ==
+probe_state_ready_lines=1
+binder_authenticated_lines=1
+accessing_hidden_lines=0
+NoSuchMethod_lines=3
+== latest probe_state=ready ==
+12-17 04:01:54.148  2554  2554 I SalesPartner-HookRuntime: [WorkPhoneReceiveProbe] probe_state=ready version=1.11.16-rt-m4-probe build_marker=TS199-SR16K-B10 loader=context anchors=legacy_insert,legacy_insertWithOnConflict,legacy_rawQuery,legacy_update,legacy_delete,message_convertTo,wechat_8066_voice_path binder_protocol=3 wechat_build=8079_3200 manual_text_send=true identity_dedup=true outbound_media_send=true file_transfer=true outbound_file_send=true phone_add_ready=true
+== latest binder authentication + Agent handshake + HTTP requests ==
+12-17 04:01:54.655  2526  2545 I WorkPhoneAgent: probe_hello_connected probe_version=1.11.16-rt-m4-probe capability_revision=1 media_ready=true file_ready=true
+12-17 04:01:54.658  2554  2554 I SalesPartner-HookRuntime: [WorkPhoneReceiveProbe] binder_state=authenticated
+12-17 04:01:54.662  2526  2661 I state   : from=probe_hello_connected to=probe_link_running probe_connected=true wechat_logged_in=false initialized=false inbound_pending=0
+12-17 04:01:54.760  2526  2671 W rest    : request_finish id=1 status=-1 outcome=io_error duration_ms=18 error=ConnectException
+12-17 04:02:10.994  2526  3196 I rest    : request_finish id=2 status=200 outcome=ok duration_ms=12
+12-17 04:02:10.994  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+12-17 04:02:27.044  2526  3343 I rest    : request_finish id=3 status=200 outcome=ok duration_ms=15
+12-17 04:02:27.045  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+12-17 04:02:43.100  2526  2671 I rest    : request_finish id=4 status=200 outcome=ok duration_ms=16
+12-17 04:02:43.102  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+12-17 04:02:59.140  2526  3196 I rest    : request_finish id=5 status=200 outcome=ok duration_ms=11
+12-17 04:02:59.140  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+12-17 04:03:15.189  2526  3343 I rest    : request_finish id=6 status=200 outcome=ok duration_ms=13
+12-17 04:03:15.190  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+12-17 04:03:31.242  2526  2671 I rest    : request_finish id=7 status=200 outcome=ok duration_ms=14
+12-17 04:03:31.244  2526  2662 I heartbeat: status_only wechat_login_state=logged_out
+== mock server log (tail) ==
+mock POST /api/channel/app/heartbeat len 1024 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1024 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+mock POST /api/channel/app/heartbeat len 1022 host 172.17.0.1:18898
+== unrelated NoSuchMethod lines in current buffer ==
+UnsafeUtil: platform method missing - proto runtime falling back to safer methods: java.lang.NoSuchMethodException: sun.misc.Unsafe.copyMemory [class java.lang.Object, long, class java.lang.Object, long, long]
+
+Cleanup and production verification (2026-12-17 12:05–12:06 +08:00)
+- Removed the isolated hx1 container, stopped its mock server, and removed /tmp/g98-hiddenapi-poc-data plus /tmp/g98-hx1-* host logs/APK. After cleanup: mock port 18898 closed; docker ps -a showed only wx1–wx5; no hx1 container or data directory remained.
+- Read-only production check at 2026-12-17T12:06:04+0800 (full sanitized report: uinput-production-state-after-hx1-2026-12-17.json): g98-dashboard and g98-wx-touchd@1–5 and g98-wx@1–5 all active/enabled; containers wx1–wx5 running; dashboard default G98_TOUCH_BACKEND=inputd with G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput,wx3=uinput,wx4=uinput,wx5=uinput; tokens_distinct=true; wx1–wx5 boot_completed=1, default IME com.android.inputmethod.latin/.LatinIME, token mode 600, no inputd processes. Production hashes remained: console3.py 46660fcc192e3f74d35230fc3f02ca5141ee91ee057025dba6a34791d420af27; wx-touchd.py a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e; uinput_bridge.py e0e152e06591d24dea50e1d1c9081a80a34a6b0e219d4f3b977fca3fdb6a9a13; uinput_rollout.py 4db74966e8c9fd3ab4cd9ead04cc7106a7d42198bda1cc31260e2d7ae0ac7c65; helper f41b1badbfa98c9f5b0645fbfb82c350d5a6f8be7b122d9514cbeb79150fa741. No production file, service, container, or mapping was modified by the hx1 test.
