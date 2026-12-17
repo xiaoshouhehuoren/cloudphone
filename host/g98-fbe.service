@@ -1,0 +1,15 @@
+[Unit]
+Description=G98 encrypted WeChat data volumes (dm-crypt)
+Documentation=file:///srv/redroid/g98-fbe-encryption.md
+After=local-fs.target
+Before=docker.service g98-wx@.service
+RequiresMountsFor=/srv/vmdata
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/g98-fbe-mount.sh
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
