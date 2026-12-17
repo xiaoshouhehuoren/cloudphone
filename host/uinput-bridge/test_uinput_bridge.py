@@ -44,6 +44,21 @@ class FakeDevice:
         return frames
 
 
+class KernelDedupDevice(FakeDevice):
+    """Fake device that applies Linux input-core duplicate ABS filtering."""
+
+    def __init__(self):
+        super().__init__()
+        self.abs_state = {}
+
+    def emit(self, event_type, code, value):
+        if event_type == ub.EV_ABS:
+            if self.abs_state.get(code) == value:
+                return
+            self.abs_state[code] = value
+        super().emit(event_type, code, value)
+
+
 class BridgeTestCase(unittest.TestCase):
     def setUp(self):
         self.touch = FakeDevice()
@@ -161,6 +176,43 @@ class TouchEventTests(BridgeTestCase):
         self.assertEqual(len(frames), 3)
         self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, -1), frames[1])
         self.assertIn((ub.EV_ABS, ub.ABS_MT_TRACKING_ID, 2), frames[2])
+
+    def test_repeated_same_coordinate_down_retransmits_position(self):
+        device = KernelDedupDevice()
+        bridge = ub.InputBridge(
+            device, self.keyboard, sleeper=self.sleeps.append,
+        )
+        self.assertTrue(bridge.handle_line("D 10 20")["ok"])
+        self.assertTrue(bridge.handle_line("U 10 20")["ok"])
+        self.assertTrue(bridge.handle_line("D 10 20")["ok"])
+        down = device.frames()[-1]
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_X, 10), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_MT_POSITION_Y, 20), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_X, 10), down)
+        self.assertIn((ub.EV_ABS, ub.ABS_Y, 20), down)
+
+    def test_down_position_pulse_respects_bounds(self):
+        for width, height, x, y in (
+            (1080, 2400, 0, 0),
+            (1080, 2400, 1079, 2399),
+            (1080, 2400, 1079, 0),
+            (1080, 2400, 0, 2399),
+            (1, 1, 0, 0),
+        ):
+            with self.subTest(width=width, height=height, x=x, y=y):
+                device = FakeDevice()
+                bridge = ub.InputBridge(device, self.keyboard,
+                                        width=width, height=height)
+                self.assertTrue(bridge.handle_line("D %d %d" % (x, y))["ok"])
+                frame = device.frames()[-1]
+                xs = [value for event_type, code, value in frame
+                      if (event_type, code) == (ub.EV_ABS, ub.ABS_MT_POSITION_X)]
+                ys = [value for event_type, code, value in frame
+                      if (event_type, code) == (ub.EV_ABS, ub.ABS_MT_POSITION_Y)]
+                self.assertEqual(xs[-1], x)
+                self.assertEqual(ys[-1], y)
+                self.assertTrue(all(0 <= value < width for value in xs))
+                self.assertTrue(all(0 <= value < height for value in ys))
 
     def test_tap_preserves_35ms_delay(self):
         response = self.assertOK('{"a":"tap","fx":0.5,"fy":0.5}')

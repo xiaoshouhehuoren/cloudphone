@@ -642,18 +642,45 @@ class InputBridge:
             self.touch.emit(event_type, code, value)
         self.touch.syn()
 
+    @staticmethod
+    def _nudge_coordinate(value: int, maximum: int) -> Optional[int]:
+        """Return an in-range coordinate that differs from value, if possible."""
+        if maximum <= 0:
+            return None
+        return value + 1 if value < maximum else value - 1
+
     def _touch_down(self, x: int, y: int) -> None:
         self._tracking_id = (self._tracking_id + 1) & 0x7FFFFFFF
         if self._tracking_id == 0:
             self._tracking_id = 1
         self._touch_active = True
         self._x, self._y = x, y
-        self._frame([
+        # The kernel drops an ABS value identical to the last one on the device
+        # (per MT slot for MT axes).  A repeated tap at exactly the previous
+        # coordinates would therefore lose its position events and Android
+        # would not recognize a fresh touch at that point.  Send a one-pixel
+        # pulse before the real coordinates so every down carries a position
+        # update, while the frame still ends at exactly x/y.
+        x_pulse = self._nudge_coordinate(x, self.width - 1)
+        y_pulse = self._nudge_coordinate(y, self.height - 1)
+        events = [
             (EV_ABS, ABS_MT_SLOT, 0),
             (EV_ABS, ABS_MT_TRACKING_ID, self._tracking_id),
+        ]
+        if x_pulse is not None:
+            events.append((EV_ABS, ABS_MT_POSITION_X, x_pulse))
+        if y_pulse is not None:
+            events.append((EV_ABS, ABS_MT_POSITION_Y, y_pulse))
+        events.extend([
             (EV_ABS, ABS_MT_POSITION_X, x), (EV_ABS, ABS_MT_POSITION_Y, y),
-            (EV_KEY, BTN_TOUCH, 1), (EV_ABS, ABS_X, x), (EV_ABS, ABS_Y, y),
+            (EV_KEY, BTN_TOUCH, 1),
         ])
+        if x_pulse is not None:
+            events.append((EV_ABS, ABS_X, x_pulse))
+        if y_pulse is not None:
+            events.append((EV_ABS, ABS_Y, y_pulse))
+        events.extend([(EV_ABS, ABS_X, x), (EV_ABS, ABS_Y, y)])
+        self._frame(events)
 
     def _touch_move(self, x: int, y: int) -> None:
         self._x, self._y = x, y

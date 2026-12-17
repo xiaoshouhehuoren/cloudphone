@@ -1,0 +1,55 @@
+G98 uinput 连续重复坐标触摸修复与五实例并发验证
+时间：2026-12-17 10:05–10:10 +08:00
+范围：生产 wx1–wx5（未清理应用数据；未改变全局默认 inputd）
+
+问题与根因
+- 五实例并发探针首先发现连续点击同一坐标不生效。修复前，五实例并行执行 8 轮
+  `T 540 870` + `K 4` 时，wx1 完成 0 轮，wx2–wx5 各只完成 1 轮。
+- 对照 getevent 事件流确认：Linux input core 对同一 ABS 轴上的重复值不重复上报，
+  导致后续 down 缺少 `ABS_MT_POSITION_X/Y` 位置更新，Android 不识别新的触点。
+
+修复
+- `cloudphone/host/uinput-bridge/uinput_bridge.py` 的 `InputBridge._touch_down`
+  在边界内先发送 X/Y 一像素脉冲，再发送真实的 `ABS_MT_POSITION_X/Y` 与
+  `ABS_X/Y`；每个 down 帧仍以目标坐标结束，并覆盖 0 与最大值边界。
+- 新增 `InputBridge._nudge_coordinate(value, maximum)`。
+- `test_uinput_bridge.py` 新增 `KernelDedupDevice`（模拟 input core 去重）和
+  `test_repeated_same_coordinate_down_retransmits_position`、
+  `test_down_position_pulse_respects_bounds`。
+- 单测：bridge 43 项通过；其余 uinput 相关单测 79 项通过，共 122 项。
+
+生产部署
+- 新 `/srv/redroid/uinput_bridge.py` SHA-256：
+  e0e152e06591d24dea50e1d1c9081a80a34a6b0e219d4f3b977fca3fdb6a9a13
+- 旧版备份：`/root/g98-uinput-bridge.pre-coord-2026-12-17.bak`
+- 重启 `g98-wx-touchd@1`–`g98-wx-touchd@5` 后 5 个服务 active/running、NRestarts=0，
+  ready 文件存在；wx1–wx5 全部 uinput，无 inputd 进程，默认 IME 仍 LatinIME，
+  5 个实例令牌互不相同，全部 unit active/enabled。
+
+修复前后对比
+- 探针：五实例并行粘贴 `G98 parallel wxN ✅`；随后五实例并行 8 轮
+  `T 540 870` + `K 4`。
+- 修复前：duration 126.19 s；completed cycles：wx1=0，wx2=1，wx3=1，wx4=1，wx5=1；
+  paste 全部 ok=true；最终均在 Launcher。
+- 修复后：duration 59.32 s；completed cycles：wx1–wx5 各 8，共 40/40；
+  paste 全部 ok=true，最终均回到 Launcher。
+- 探针的 `view_dump_has_text` 在修复前后均为 false（`dumpsys activity top` 不用于
+  判断 UI 文本）；本次以五张修复后截图逐台确认文本可见。
+
+证据文件
+- uinput-concurrency-probe-before-fix-2026-12-17.json
+  SHA-256 868baf9dd16985a172b5184524660090c482e7ae929f908f8b9401177c72051c
+- uinput-concurrency-probe-after-fix-2026-12-17.json
+  SHA-256 608cf0f449fd756fa36baf36738ccddf408892bf38244d6b99142cc344b3e951
+- uinput-concurrency-after-wx1.png SHA-256 1a2b1284678cdd971f329ab482fc425812ae2cd2fa5c09ae329c38c4958e493c
+- uinput-concurrency-after-wx2.png SHA-256 11ef76d186c1b895bb3eefdde4cc513d85e7fd1d1d7648d23390faf1c165e73c
+- uinput-concurrency-after-wx3.png SHA-256 b45cfe003fcbd9ce7ccf989fee0198aadef82895bf9b263dda43e44dadec8dcc
+- uinput-concurrency-after-wx4.png SHA-256 f54e9abb57421eb8bdc1ba1a4bd9ab50b3a794f9fa284e0ac3bab0f23353d057
+- uinput-concurrency-after-wx5.png SHA-256 17694f264a9d5c22b972135ff7462701dc5a4ecb1c81de18067df5682c7efa51
+- uinput-production-state-after-touchfix-2026-12-17.json
+  SHA-256 137285f3248b4b03bf965b0ba466708179875619fd34eb524c9fb0279734109f
+
+边界
+- 本次只验证并行文本粘贴与五实例重复坐标触摸/返回。
+- 联合回滚、微信业务回归、跨 Android 版本与旋转/缩放、受控 IME 与生产级鉴权
+  文本组件仍未完成。
