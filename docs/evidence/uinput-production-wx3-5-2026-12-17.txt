@@ -1,0 +1,34 @@
+uinput 生产灰度：wx3–wx5 依次增量切换
+日期：2026-12-17（Asia/Shanghai）
+
+前置状态：wx1=uinput，wx2=uinput，wx3–wx5=inputd；全局默认 G98_TOUCH_BACKEND=inputd。
+使用已经审核的 uinput_rollout.py 4db74966e8c9fd3a...（只读 plan/snapshot/preflight）、候选 console3 46660fcc...、wx-touchd a05feac1...、helper APK f41b1bad...。
+
+wx3（09:12:35–09:12:57）
+- snapshot：/var/backups/g98-uinput-rollout-wx3-2026-12-17（五个 expect 全部通过）。
+- preflight ready=true, blockers=0, warning=dashboard_already_configured。
+- plan ready=true, dashboard_instances=wx1,wx2,wx3，reused_support 6 项。
+- 第一次 apply 在 STARTED 前因 rollback 脚本命名不对 rc=1（无生产改动）；修正后 APPLY_OK。
+- 切换后 g98-wx-touchd@3 active/enabled，g98-wx@3 active；dumpsys input 有 g98-wx3-touch / g98-wx3-keyboard；无 inputd 进程。
+- probe：type_text 返回 [true,""]，粘贴 G98 wx3 uinput ✅ 到 Settings SearchAutoComplete（mInputShown=true），默认 IME LatinIME；截图 SHA-256 d3c236045c3b906125b697fda8bba571fde9091360081e97b951bdcf60733722。
+- 证据：uinput-production-wx3-preflight-2026-12-17.json、uinput-production-wx3-snapshot-2026-12-17.json、uinput-production-wx3-plan-2026-12-17.json、uinput-production-wx3-switch-apply-2026-12-17.log、uinput-production-wx3-probe-2026-12-17.json、uinput-production-wx3-2026-12-17.png。
+
+wx4（09:14:54–09:15:07）
+- snapshot：/var/backups/g98-uinput-rollout-wx4-2026-12-17；preflight/plan ready=true, blockers=0。
+- plan dashboard_instances=wx1,wx2,wx3,wx4。APPLY_OK，g98-wx-touchd@4 active/enabled、g98-wx@4 active，有 g98-wx4-touch / g98-wx4-keyboard，无 inputd。
+- probe：type_text [true,""]；截图 SHA-256 044d7afa77b84c8ec70d8294765352b492426b9f951877e89c9c88f71f0c0fa2。
+- 证据：uinput-production-wx4-preflight-2026-12-17.json、uinput-production-wx4-snapshot-2026-12-17.json、uinput-production-wx4-plan-2026-12-17.json、uinput-production-wx4-switch-apply-2026-12-17.log、uinput-production-wx4-probe-2026-12-17.json、uinput-production-wx4-2026-12-17.png。
+
+wx5（09:16:15–09:16:26）
+- snapshot：/var/backups/g98-uinput-rollout-wx5-2026-12-17；preflight/plan ready=true, blockers=0。
+- plan dashboard_instances=wx1,wx2,wx3,wx4,wx5。APPLY_OK，g98-wx-touchd@5 active/enabled、g98-wx@5 active，有 g98-wx5-touch / g98-wx5-keyboard，无 inputd。
+- probe：type_text [true,""]；截图 SHA-256 4517b1bd60496b32b15922044a8308ea000375ed5d95b937979a2e246be5052f。
+- 证据：uinput-production-wx5-preflight-2026-12-17.json、uinput-production-wx5-snapshot-2026-12-17.json、uinput-production-wx5-plan-2026-12-17.json、uinput-production-wx5-switch-apply-2026-12-17.log、uinput-production-wx5-probe-2026-12-17.json、uinput-production-wx5-2026-12-17.png。
+
+全量只读复核（09:17，uinput-production-all5-state-2026-12-17.json）：
+- g98-dashboard.service active/enabled；g98-wx-touchd@1..5、g98-wx@1..5 全部 active/enabled。
+- dashboard Environment: G98_TOUCH_BACKEND=inputd；G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput,wx3=uinput,wx4=uinput,wx5=uinput；G98_TOUCH_CLIPBOARD_HELPER=1。
+- 5 个 /var/lib/g98/uinput-provision/wxN.token 均存在且互不相同；5 个容器 token 均为 600 10080 10080 65，default IME 均 LatinIME，inputd 进程均为 0。
+- 5 个实例均有 manifest 与 /var/backups/g98-uinput-rollout-wxN-2026-12-17 快照；生产运行文件哈希：console3 46660fcc...（0644）、touch_backend cc8e8a1c...（0644）、wx-touchd a05feac1...（0755）、uinput_bridge bb8024e8...（0644）、uinput_provision 7bd65da5...（0644）、uinput_systemd 998f081a...（0644）、uinput_rollout 4db74966...（0644）、g98-texthelper f41b1bad...（0644）。
+- 五个 dashboard drop-in uinput-wx1..5.conf 均在；五个 g98-wx-touchd@N drop-in 10-g98-uinput.conf 均在。
+- 结论：wx1–wx5 已全部切换到 uinput；全局默认仍 inputd，可回退快照与回滚脚本在每个实例在位。尚需多实例并发与联合回滚、微信业务回归、跨版本/旋转缩放、受控 IME 与生产级鉴权、hidden-API Agent/Probe 等验证。
