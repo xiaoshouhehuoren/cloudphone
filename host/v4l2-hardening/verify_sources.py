@@ -57,18 +57,23 @@ def main():
     for name in ("g98-camd-prep.sh", "g98-camd-adopt.sh", "cloudphone_api.py"):
         text = (ROOT / "cloudphone" / "host" / name).read_text(encoding="utf-8")
         assert "/run/g98-v4l2-secure-nodes.lock" in text, f"{name} missing secure-list lock"
-        assert "/etc/g98/v4l2-secure-nodes" in text, f"{name} missing secure-list path"
 
     api_text = (ROOT / "cloudphone" / "host" / "cloudphone_api.py").read_text(encoding="utf-8")
+    assert "/etc/g98/v4l2-secure-nodes" in api_text, "cloudphone_api.py missing legacy compatibility list"
     assert "LOCK_EX | fcntl.LOCK_NB" in api_text, "cloudphone_api.py missing non-blocking bounded flock"
     assert "secure_list_lock_timeout" in api_text, "cloudphone_api.py missing lock timeout error"
+    for name in ("g98-camd-prep.sh", "g98-camd-adopt.sh"):
+        text = (ROOT / "cloudphone" / "host" / name).read_text(encoding="utf-8")
+        assert '0:1006' in text or 'gid=1006' in text, f"{name} missing universal camera group ownership"
+        assert "/etc/g98/v4l2-secure-nodes" not in text, f"{name} still trusts the allow-list"
 
     wx_dep_path = V4L2_DIR / "wx-start.deployed.sh"
     wx_build_path = ROOT / "cloudphone" / "build" / "wx-start.sh"
     assert sha256_file(wx_dep_path) == sha256_file(wx_build_path), "wx-start.sh build/deployed mismatch"
     wx_dep = wx_dep_path.read_text(encoding="utf-8")
     assert "/run/g98-wx-lifecycle.lock" in wx_dep, "wx-start.deployed.sh missing lifecycle lock"
-    assert "/etc/g98/v4l2-secure-nodes" in wx_dep, "wx-start.deployed.sh missing secure-list"
+    assert "/etc/g98/v4l2-secure-nodes" not in wx_dep, "wx-start.deployed.sh still trusts the allow-list"
+    assert "local VGID=1006 VMODE=660" in wx_dep, "wx-start.deployed.sh missing universal camera node policy"
 
     ril_prov = (ROOT / "cloudphone" / "host" / "ril-provision.sh").read_text(encoding="utf-8")
     assert "/vendor/bin/mtk-radio-engine" in ril_prov and "atmodemd.new" not in ril_prov, "ril-provision.sh still deploys legacy atmodemd"

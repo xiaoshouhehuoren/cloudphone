@@ -57,7 +57,6 @@ def _alog(msg):
 #       → multipart/x-mixed-replace。走 adb 时被 33MB/s 卡死在 9fps，故不用 adb。
 STREAMS = {}
 STREAMS_LOCK = threading.Lock()
-ADB_SERIALS = {}
 STREAM_FPS = 15
 # 480x854 在 1080x2400 的屏幕上等于把画面砍掉一半像素，字都在糊；720x1280 是
 # 同样的宽高比、2.25 倍像素，JPEG q=4 后每帧约 100-150KB，局域网完全吃得下。
@@ -731,31 +730,6 @@ FMP4_SESSIONS = {}
 FMP4_LOCK = threading.Lock()
 
 
-def adb_serial(name, force=False):
-    ser = ADB_SERIALS.get(name)
-    if ser and not force:
-        rc, out, _ = sh(["adb", "devices"], timeout=10)
-        for line in out.splitlines():
-            if line.startswith(ser) and line.rstrip().endswith("device"):
-                return ser
-    rc, out, _ = sh(["docker", "inspect", "-f",
-                     "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name], timeout=10)
-    ip = out.strip()
-    if not re.match(r"^\d+\.\d+\.\d+\.\d+$", ip or ""):
-        return ""
-    dexec(name, ["sh", "-c", "setprop service.adb.tcp.port 5555; setprop ctl.start adbd"], timeout=15)
-    ser = ip + ":5555"
-    for _ in range(8):
-        sh(["adb", "connect", ser], timeout=15)
-        rc, out, _ = sh(["adb", "devices"], timeout=10)
-        for line in out.splitlines():
-            if line.startswith(ser) and line.rstrip().endswith("device"):
-                ADB_SERIALS[name] = ser
-                return ser
-        time.sleep(0.4)
-    return ""
-
-
 def drop_stream(name):
     with STREAMS_LOCK:
         st = STREAMS.pop(name, None)
@@ -871,18 +845,22 @@ _WAKE_AT = {}  # name -> epoch
 _WAKE_BID = {}  # name -> container boot_id，容器重启后唤醒缓存必须作废，避免每次切换都花 0.4~1.5s 重复两次 docker exec
 def wake_screen(name):
     """屏幕休眠时 screencap/screenrecord 只会产出黑帧（实测 screencap 15580B 全黑），
-    容器重启或熄屏后先唤醒并保持常亮。"""
+    容器重启或熄屏后先唤醒并解除无密码滑动锁屏。这里不再调用
+    `svc power stayon true`，否则会重新写入常亮/不锁屏状态并抵消刚恢复的
+    正常休眠画像；输入事件本身会由系统续期活动屏幕。"""
     now = time.time()
     if now - _WAKE_AT.get(name, 0.0) < 90.0:
         return
     _WAKE_AT[name] = now
-    for cmd in (["input", "keyevent", "224"], ["svc", "power", "stayon", "true"]):
+    for idx, cmd in enumerate((["input", "keyevent", "224"], ["wm", "dismiss-keyguard"])):
         try:
             subprocess.run(["docker", "exec", name] + cmd, timeout=8,
                            stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:  # noqa: BLE001
             pass
+        if idx == 0:
+            time.sleep(0.15)
 
 
 def capture_seed(name, w, h, wake=False):
@@ -1617,7 +1595,7 @@ body::after{
   background-size:auto,30px 30px,30px 30px;
 }
 .scr::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 52%,rgba(0,0,0,.28))}
-.scrinner{position:relative;display:block;height:100%;width:auto;max-width:100%;aspect-ratio:9/20;margin:auto;line-height:0;background:#000;border-radius:25px;border:7px solid #151b24;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.09),0 30px 90px rgba(0,0,0,.7),0 0 60px rgba(122,167,255,.06);z-index:1}
+.scrinner{position:relative;display:block;height:100%;width:auto;max-width:100%;aspect-ratio:9/20;margin:auto;line-height:0;background:#000;border-radius:25px;border:7px solid #151b24;overflow:hidden;touch-action:none;box-shadow:0 0 0 1px rgba(255,255,255,.09),0 30px 90px rgba(0,0,0,.7),0 0 60px rgba(122,167,255,.06);z-index:1}
 .scrinner::after{content:"";position:absolute;left:50%;top:5px;transform:translateX(-50%);width:32px;height:3px;border-radius:3px;background:rgba(255,255,255,.16);z-index:6;pointer-events:none}
 .scrinner img,.scrinner canvas,.scrinner video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;border-radius:18px}
 .scrinner canvas,.scrinner video{pointer-events:none;z-index:3}
@@ -2523,6 +2501,8 @@ function select(n){
   MSEP.retry = 0;
   try{ h264Stop(); }catch(e){ console.warn('h264 stop', e); }
   S.sel = n; S.stageName = null;
+  G98VIEW = {name:n, rot:0, w:0, h:0};
+  g98RefreshView(n);
   RTCP.retries = 0;
   try{ swShow(n); }catch(e){}
   try{ inputWS(); }catch(e){}            // 提前建好输入 WebSocket，第一次触摸就不用等握手
@@ -2589,23 +2569,75 @@ function pick(e){
 el('q').addEventListener('input', function(e){S.filter=e.target.value;renderList()});
 el('reload').addEventListener('click', function(){snap();toast('已刷新')});
 el('logout').addEventListener('click', function(){document.cookie='g98k=; Path=/; Max-Age=0';location.href='/login'});
+var G98VIEW = {name:null, rot:0, w:0, h:0};
+var G98VIEW_SEQ = 0;
+function g98ViewFor(name){
+  if(G98VIEW.name === name && G98VIEW.w > 0 && G98VIEW.h > 0) return G98VIEW;
+  var si = el('screen');
+  if(si && si.naturalWidth > 0 && si.naturalHeight > 0) return {w:si.naturalWidth, h:si.naturalHeight};
+  return {w:1080, h:2400};
+}
+function g98RefreshView(name){
+  if(!name) return Promise.resolve(null);
+  var seq = ++G98VIEW_SEQ;
+  return fetch('/api/display?name=' + encodeURIComponent(name), {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(seq !== G98VIEW_SEQ || S.sel !== name) return j;
+      if(j && j.ok && j.view_w > 0 && j.view_h > 0)
+        G98VIEW = {name:name, rot:+j.rotation || 0, w:+j.view_w, h:+j.view_h};
+      return j;
+    }).catch(function(){ return null; });
+}
+function g98ScreenNorm(e){
+  var si = el('screen');
+  if(!si) return null;
+  var r = si.getBoundingClientRect();
+  if(!(r.width > 0 && r.height > 0)) return null;
+  var cs = getComputedStyle(si);
+  var bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0;
+  var bt = parseFloat(cs.borderTopWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0;
+  var pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+  var pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+  var bw = r.width - bl - br - pl - pr, bh = r.height - bt - bb - pt - pb;
+  if(!(bw > 0 && bh > 0)) return null;
+  var vs = g98ViewFor(S.sel), vw = vs.w || 1080, vh = vs.h || 2400;
+  // 画面按 object-fit:contain 居中；旋转后低延迟 RTC 帧也可能仍是竖屏且内嵌黑边，
+  // 所以归一化必须用“当前逻辑显示宽高 + 实际媒体内容框”，不能直接用容器或 videoWidth。
+  var k = Math.min(bw / vw, bh / vh), cw = vw * k, ch = vh * k;
+  var left = r.left + bl + pl + (bw - cw) / 2;
+  var top = r.top + bt + pt + (bh - ch) / 2;
+  return {fx:(e.clientX - left) / cw, fy:(e.clientY - top) / ch};
+}
+setInterval(function(){ if(S.sel && !document.hidden) g98RefreshView(S.sel); }, 1000);
 function bindSurface(id){
   var img = el(id); if(!img) return;
   img.draggable = false;
   img.addEventListener('dragstart', function(e){ e.preventDefault(); });
   var d = null;
-  function norm(e){
+  function norm(e, clampToScreen){
+    if(id === 'scrinner'){
+      var p = g98ScreenNorm(e);
+      if(!p) return clampToScreen ? {fx:0, fy:0} : null;
+      if(!clampToScreen && (p.fx < 0 || p.fx > 1 || p.fy < 0 || p.fy > 1)) return null;
+      if(clampToScreen){
+        p.fx = Math.max(0, Math.min(1, p.fx));
+        p.fy = Math.max(0, Math.min(1, p.fy));
+      }
+      return p;
+    }
     var rect = img.getBoundingClientRect();
     return {fx:(e.clientX-rect.left)/rect.width, fy:(e.clientY-rect.top)/rect.height};
   }
   function tch(a, p){ return sendInput(a, p); }
   img.addEventListener('pointerdown', function(e){
-    if(!S.sel) return;
+    if(!S.sel || d) return;
     if(e.button !== undefined && e.button !== 0) return;
+    var p = norm(e, false);
+    if(!p) return;
     e.preventDefault();
-    var p = norm(e);
     d = {id:e.pointerId, x:e.clientX, y:e.clientY, t:Date.now(), fx:p.fx, fy:p.fy,
-         moved:false, sent:false, last:0, held:false, downOk:null};
+         lx:p.fx, ly:p.fy, moved:false, sent:false, last:0, held:false, downOk:null};
     try { img.setPointerCapture(e.pointerId); } catch(err){}
     img.classList.add('dragging');
     // 长按：按住 380ms 不动就先发 touch-down，抬手再发 touch-up；
@@ -2617,21 +2649,25 @@ function bindSurface(id){
     }, 380);
   });
   img.addEventListener('pointermove', function(e){
-    if(!d) return;
+    if(!d || e.pointerId !== d.id) return;
     e.preventDefault();
     var now = Date.now();
     if(now - d.last < 12) return;            // 走 WS 通道，约 80 Hz 上限，够跟手
     d.last = now;
-    var p = norm(e);
+    var p = norm(e, true);
     if(Math.abs(p.fx-d.fx) <= 0.004 && Math.abs(p.fy-d.fy) <= 0.004) return;
     d.moved = true; d.held = false; clearTimeout(d.holdT); img.classList.remove('holding');
-    if(!d.sent){ d.sent = true; tch('d', p); }
-    else tch('m', p);
+    if(!d.sent){
+      d.sent = true;
+      tch('d', {fx:d.fx, fy:d.fy});          // 从真正的按下点开始，不丢第一段
+    }
+    d.lx = p.fx; d.ly = p.fy;               // cancel 时用最后发出的位置，避免斜跳回起点
+    tch('m', p);
   });
   function end(e){
-    if(!d) return;
+    if(!d || e.pointerId !== d.id) return;
     e.preventDefault();
-    var p = norm(e), st = d, dt = Date.now() - st.t;
+    var p = norm(e, true), st = d, dt = Date.now() - st.t;
     d = null; clearTimeout(st.holdT); img.classList.remove('dragging'); img.classList.remove('holding');
     try { img.releasePointerCapture(e.pointerId); } catch(err){}
     if(st.held && !st.moved){
@@ -2658,11 +2694,11 @@ function bindSurface(id){
     if(img.getAttribute('data-mode') !== 'stream') setTimeout(shot, 300);
   }
   img.addEventListener('pointerup', end);
-  img.addEventListener('pointercancel', function(){
-    if(!d) return;
+  img.addEventListener('pointercancel', function(e){
+    if(!d || e.pointerId !== d.id) return;
     var st = d; d = null; clearTimeout(st.holdT);
     img.classList.remove('dragging'); img.classList.remove('holding');
-    if(st.sent) tch('u', {fx:st.fx, fy:st.fy});
+    if(st.sent) tch('u', {fx:st.lx, fy:st.ly});
   });
   img.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 }
@@ -4302,12 +4338,36 @@ var IW={ws:null,ok:false,name:null};
 function inputWS(){if(IW.ws&&IW.ws.readyState===1)return IW.ws;if(IW.ws){try{IW.ws.close()}catch(e){}IW.ws=null}try{var u=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/input?name='+encodeURIComponent(DEV);var w=new WebSocket(u);w.onopen=function(){IW.ok=true};w.onclose=function(){IW.ok=false};w.onerror=function(){IW.ok=false};IW.ws=w;return w}catch(e){return null}}
 function sendInput(a,fx,fy){var w=IW.ok?IW.ws:inputWS();if(w&&w.readyState===1&&IW.ok){try{w.send(JSON.stringify({a:a,fx:fx,fy:fy}));return Promise.resolve({ok:true})}catch(e){}}return post('/api/touch',{name:DEV,a:a,fx:fx,fy:fy})}
 function sendKey(code){var w=IW.ok?IW.ws:inputWS();if(w&&w.readyState===1&&IW.ok){try{w.send(JSON.stringify({a:'k',code:code}));return Promise.resolve({ok:true})}catch(e){}}return post('/api/key',{name:DEV,code:code})}
-function norm(e){var r=V.getBoundingClientRect(),vw=V.videoWidth||480,vh=V.videoHeight||1066,s=Math.min(r.width/vw,r.height/vh),w=vw*s,h=vh*s,l=r.left+(r.width-w)/2,t=r.top+(r.height-h)/2;var fx=(e.clientX-l)/w,fy=(e.clientY-t)/h;return {fx:Math.max(0,Math.min(1,fx)),fy:Math.max(0,Math.min(1,fy))}}
+var SCREENVIEW={w:0,h:0,rot:0};
+function refreshScreenView(){
+  fetch('/api/display?name='+encodeURIComponent(DEV),{cache:'no-store'})
+    .then(function(r){return r.json()})
+    .then(function(j){
+      if(j&&j.ok&&j.view_w>0&&j.view_h>0){SCREENVIEW.w=+j.view_w;SCREENVIEW.h=+j.view_h;SCREENVIEW.rot=+j.rotation||0;}
+    }).catch(function(){});
+}
+refreshScreenView();
+setInterval(function(){if(!document.hidden)refreshScreenView()},1000);
+function norm(e,clampIt){
+  var r=V.getBoundingClientRect(),cs=getComputedStyle(V);
+  var bl=parseFloat(cs.borderLeftWidth)||0,br=parseFloat(cs.borderRightWidth)||0;
+  var bt=parseFloat(cs.borderTopWidth)||0,bb=parseFloat(cs.borderBottomWidth)||0;
+  var pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;
+  var pt=parseFloat(cs.paddingTop)||0,pb=parseFloat(cs.paddingBottom)||0;
+  var bw=r.width-bl-br-pl-pr,bh=r.height-bt-bb-pt-pb;
+  var vw=SCREENVIEW.w||V.videoWidth||480,vh=SCREENVIEW.h||V.videoHeight||1066;
+  // 同主控制台：逻辑显示方向可能与 RTC 帧方向不同，按实际 contain 内容框归一化。
+  var s=Math.min(bw/vw,bh/vh),w=vw*s,h=vh*s;
+  var l=r.left+bl+pl+(bw-w)/2,t=r.top+bt+pt+(bh-h)/2;
+  var fx=(e.clientX-l)/w,fy=(e.clientY-t)/h;
+  if(!clampIt&&(fx<0||fx>1||fy<0||fy>1))return null;
+  return {fx:Math.max(0,Math.min(1,fx)),fy:Math.max(0,Math.min(1,fy))};
+}
 var T=null,longT=null;
-V.addEventListener('pointerdown',function(e){if(T)return;if(e.button!==undefined&&e.button!==0)return;e.preventDefault();var p=norm(e);T={id:e.pointerId,st:p,last:0,moved:false,started:false,t:Date.now()};try{V.setPointerCapture(e.pointerId)}catch(err){}longT=setTimeout(function(){if(T&&!T.moved)T.long=true},380)});
-V.addEventListener('pointermove',function(e){if(!T||e.pointerId!==T.id)return;e.preventDefault();var p=norm(e);if(!T.started){if(Math.abs(p.fx-T.st.fx)<0.007&&Math.abs(p.fy-T.st.fy)<0.007)return;clearTimeout(longT);T.moved=true;T.started=true;sendInput('d',T.st.fx,T.st.fy);}var now=Date.now();if(now-T.last<16)return;T.last=now;sendInput('m',p.fx,p.fy)});
-function end(e){if(!T||e.pointerId!==T.id)return;e.preventDefault();clearTimeout(longT);var st=T;T=null;try{V.releasePointerCapture(e.pointerId)}catch(err){}clearTimeout(longT);if(st.started){var pe=norm(e);sendInput('u',pe.fx,pe.fy)}else if(st.long){post('/api/longpress',{name:DEV,fx:st.st.fx,fy:st.st.fy,dur:Math.max(450,Date.now()-st.t)}).then(function(j){if(!(j&&j.ok))toast((j&&j.error)||'长按失败')})}else{var p=norm(e);sendInput('t',p.fx,p.fy).then(function(j){if(j&&j.ok===false)post('/api/tap',{name:DEV,fx:p.fx,fy:p.fy})})}}
-V.addEventListener('pointerup',end);V.addEventListener('pointercancel',function(e){if(!T||e.pointerId!==T.id)return;clearTimeout(longT);var st=T;T=null;if(st.started)sendInput('u',st.st.fx,st.st.fy)});V.addEventListener('contextmenu',function(e){e.preventDefault()});
+V.addEventListener('pointerdown',function(e){if(T)return;if(e.button!==undefined&&e.button!==0)return;var p=norm(e,false);if(!p)return;e.preventDefault();T={id:e.pointerId,st:p,last:0,moved:false,started:false,t:Date.now(),lastP:p};try{V.setPointerCapture(e.pointerId)}catch(err){}longT=setTimeout(function(){if(T&&!T.moved)T.long=true},380)});
+V.addEventListener('pointermove',function(e){if(!T||e.pointerId!==T.id)return;e.preventDefault();var p=norm(e,true);if(!T.started){if(Math.abs(p.fx-T.st.fx)<0.007&&Math.abs(p.fy-T.st.fy)<0.007)return;clearTimeout(longT);T.moved=true;T.started=true;sendInput('d',T.st.fx,T.st.fy);}var now=Date.now();if(now-T.last<16)return;T.last=now;T.lastP=p;sendInput('m',p.fx,p.fy)});
+function end(e){if(!T||e.pointerId!==T.id)return;e.preventDefault();clearTimeout(longT);var st=T;T=null;try{V.releasePointerCapture(e.pointerId)}catch(err){}clearTimeout(longT);if(st.started){var pe=norm(e,true);sendInput('u',pe.fx,pe.fy)}else if(st.long){post('/api/longpress',{name:DEV,fx:st.st.fx,fy:st.st.fy,dur:Math.max(450,Date.now()-st.t)}).then(function(j){if(!(j&&j.ok))toast((j&&j.error)||'长按失败')})}else{var p=norm(e,true);sendInput('t',p.fx,p.fy).then(function(j){if(j&&j.ok===false)post('/api/tap',{name:DEV,fx:p.fx,fy:p.fy})})}}
+V.addEventListener('pointerup',end);V.addEventListener('pointercancel',function(e){if(!T||e.pointerId!==T.id)return;clearTimeout(longT);var st=T;T=null;if(st.started)sendInput('u',st.lastP.fx,st.lastP.fy)});V.addEventListener('contextmenu',function(e){e.preventDefault()});
 document.querySelectorAll('#dock [data-key]').forEach(function(b){b.addEventListener('click',function(){sendKey(parseInt(b.getAttribute('data-key'),10))})});
 var kbar=document.getElementById('kbar'),kinp=document.getElementById('kinp'),kt=null,kbuf='';
 function kbShow(){kbar.classList.add('show');setTimeout(function(){kinp.focus()},30)}
@@ -6559,6 +6619,15 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 oq = 0
             return self._mjpeg(name, sc_only=sc or rtc_active(), out_w=ow or None, q=oq or None)
+        if p == "/api/display":
+            name = (qs.get("name") or [""])[0]
+            if not NAME_RE.match(name or ""):
+                return self._json({"error": "bad name"}, 400)
+            w, h = screen_size(name)
+            rot = touch_display_rotation(name, ttl=0.0)
+            vw, vh = (h, w) if rot in (90, 270) else (w, h)
+            return self._json({"ok": True, "name": name, "rotation": rot,
+                               "w": w, "h": h, "view_w": vw, "view_h": vh})
         if p == "/api/rtc/status":
             with RTC_LOCK:
                 out = [{"name": n, "alive": st.alive(), "pid": st.proc.pid if st.proc else None,
@@ -7189,6 +7258,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     continue
                 a = str(msg.get("a") or "")[:1].lower()
+                if a in ("k", "x", "d", "m", "u", "t"):
+                    wake_screen(name)
                 with RTC_LOCK:
                     _rtc_st = RTC_SESSIONS.get(name)
                 if _rtc_st is not None:
@@ -7714,6 +7785,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/input/warm":
             ok = input_ready(name) or (input_daemon(name) is not None)
             return self._json({"ok": ok, "ready": input_ready(name)})
+        if p in ("/api/touch", "/api/tap", "/api/swipe", "/api/longpress", "/api/key", "/api/text"):
+            wake_screen(name)
         if p == "/api/touch":
             w, h = screen_size(name)
             use_uinput = touch_backend_for(name) == "uinput"

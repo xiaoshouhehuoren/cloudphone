@@ -1,0 +1,64 @@
+G98 Sogou IME rollout evidence
+captured_at=2026-12-18T16:14:22+08:00
+host=bdy-g98
+host_wx_start_sha256=7bd626231abb82820c6233be4df6e9e3cdbe3b542060d7a6e56ee86d59d0e8ef
+host_apk_sha256=9340cff1a31c6a305d18b2c75e41e9f839def8735e11e116616b570742251d3b
+host_apk_bytes=98840773
+rollout_backup=/var/backups/g98-sogou-ime-20261218/wx-start.pre.sh
+rollout_backup_sha256=216abda81677b9307dd151000ea8de72fe8c39ac16fdc45e95962befc03d62e8
+[wx1]
+sogou_package_path=package:/data/app/~~I7W13eaqy4Wa5KxNjPJb7g==/com.sohu.inputmethod.sogou-v8cQ99XqaM49YVvOLVGrUg==/base.apk
+sogou_package=versionCode=2661 versionName=20.21.1
+default_input_method=com.g98.texthelper/.G98InputMethodService
+enabled_input_methods_begin
+com.android.inputmethod.latin/.LatinIME
+com.g98.texthelper/.G98InputMethodService
+com.sohu.inputmethod.sogou/.SogouIME
+enabled_input_methods_end
+mCurMethodId=com.g98.texthelper/.G98InputMethodService
+mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=false
+[wx2]
+sogou_package_path=package:/data/app/~~1s0oycuiBPCGBUH3mrW_9w==/com.sohu.inputmethod.sogou-1FKS__ygksDG15qM_IMmYA==/base.apk
+sogou_package=versionCode=2661 versionName=20.21.1
+default_input_method=com.g98.texthelper/.G98InputMethodService
+enabled_input_methods_begin
+com.android.inputmethod.latin/.LatinIME
+com.g98.texthelper/.G98InputMethodService
+com.sohu.inputmethod.sogou/.SogouIME
+enabled_input_methods_end
+mCurMethodId=com.g98.texthelper/.G98InputMethodService
+mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=false
+[wx3]
+sogou_package_path=package:/data/app/~~Oz7b-SX2y3fSh_tdQXCOng==/com.sohu.inputmethod.sogou-qeMChCHIDHb-MyqpmtWkeg==/base.apk
+sogou_package=versionCode=2661 versionName=20.21.1
+default_input_method=com.g98.texthelper/.G98InputMethodService
+enabled_input_methods_begin
+com.android.inputmethod.latin/.LatinIME
+com.g98.texthelper/.G98InputMethodService
+com.sohu.inputmethod.sogou/.SogouIME
+enabled_input_methods_end
+mCurMethodId=com.g98.texthelper/.G98InputMethodService
+mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=false
+[wx4]
+sogou_package_path=package:/data/app/~~odVF09qSfd5RPoAcQvtQrA==/com.sohu.inputmethod.sogou-wcKKYNw3I6zJMzNsEcnDNQ==/base.apk
+sogou_package=versionCode=2661 versionName=20.21.1
+default_input_method=com.g98.texthelper/.G98InputMethodService
+enabled_input_methods_begin
+com.android.inputmethod.latin/.LatinIME
+com.g98.texthelper/.G98InputMethodService
+com.sohu.inputmethod.sogou/.SogouIME
+enabled_input_methods_end
+mCurMethodId=com.g98.texthelper/.G98InputMethodService
+mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=false
+[wx5]
+sogou_package_path=package:/data/app/~~V1lqPjpdydrV5VDD7Os3DQ==/com.sohu.inputmethod.sogou-U81eJ0x46ZLfgRR78EE9WA==/base.apk
+sogou_package=versionCode=2661 versionName=20.21.1
+default_input_method=com.g98.texthelper/.G98InputMethodService
+enabled_input_methods_begin
+com.android.inputmethod.latin/.LatinIME
+com.g98.texthelper/.G98InputMethodService
+com.sohu.inputmethod.sogou/.SogouIME
+enabled_input_methods_end
+mCurMethodId=com.g98.texthelper/.G98InputMethodService
+mCurId=com.g98.texthelper/.G98InputMethodService mHaveConnection=true mBoundToMethod=true mVisibleBound=false
+G98_SOGOU_ROLLOUT_EVIDENCE_OK

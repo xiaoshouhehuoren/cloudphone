@@ -53,6 +53,18 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 
     python3 /root/tests/audit_multi_instance.py
 
+## 离线单元测试（不连板子）
+
+| 文件 | 作用 |
+| --- | --- |
+| touch_normalization_test.js | 从 `host/console3.board.py` 抽取桌面端与 `/m` 的触控归一化真实函数，校验 contain 内容框、黑边、横竖屏、拖动 clamp、取消手势与过期 `/api/display` 响应；只测坐标计算与手势守卫，不替代真实浏览器回归 |
+| phone_setup_test.js | 手机初始化模板表单 |
+
+用法（Node，无需网络或浏览器）：
+
+    node tests/touch_normalization_test.js
+    node tests/phone_setup_test.js
+
 ## uinput / 文本通路离线测试（2026-12-18）
 
 在 `cloudphone/` 仓库根目录运行（均为离线测试，不连接板子）：
@@ -60,6 +72,6 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
     python3 -m unittest discover -s tests
     python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py'
 
-- 仓库 `tests/`：95 项通过，覆盖 provision、systemd、rollout、manifest、touch backend 等。
-- `host/uinput-bridge/test_uinput_bridge.py`：48 项通过，含 g98-textclient 常驻 `serve` worker 的复用、token 热轮换不重启、未创建 token 时可预热、超时/异常清理与下一次重启、bridge 关闭清理等回归；2026-12-18 合计 143 项。
-- 端到端生产证据见 `docs/evidence/uinput-textclient-2026-12-18.txt`；说明与回滚见 `host/uinput-bridge/README.md` 的“g98-textclient 常驻 serve”小节。
+- 仓库 `tests/`：104 项通过，覆盖 provision、systemd、rollout、manifest、touch backend 等；其中 `test_sogou_ime.py` 9 项覆盖所有 wxN 的搜狗输入法幂等安装/启用、缺 APK 或安装失败时中止、enabled 列表校验、默认 IME 不被改动、`pm install` 后 IME 识别延迟时重试，以及 `ensure_sogou_ime` 在 LatinIME 默认赋值前执行。
+- `host/uinput-bridge/test_uinput_bridge.py`：48 项通过，含 g98-textclient 常驻 `serve` worker 的复用、token 热轮换不重启、未创建 token 时可预热、超时/异常清理与下一次重启、bridge 关闭清理等回归；2026-12-18 合计 152 项（另有 Node 测试 7+12 项）。
+- 端到端生产证据见 `docs/evidence/uinput-textclient-2026-12-18.txt` 与 `docs/evidence/sogou-ime-rollout-2026-12-18.txt`；说明与回滚见 `host/uinput-bridge/README.md` 的“g98-textclient 常驻 serve”小节。

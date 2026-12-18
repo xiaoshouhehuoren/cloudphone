@@ -54,6 +54,13 @@ if [ -f /etc/g98/policy-full3.bin ]; then cp -a /etc/g98/policy-full3.bin "$OUT_
 if [ -f /root/.ssh/g98_tunnel_ed25519.pub ]; then cp -a /root/.ssh/g98_tunnel_ed25519.pub "$OUT_DIR/configs/"; fi
 if [ -f /srv/redroid/apk/wechat879.apk ]; then cp -a /srv/redroid/apk/wechat879.apk "$OUT_DIR/apks/"; fi
 if [ -f /root/artifacts/ADBKeyboard.apk ]; then cp -a /root/artifacts/ADBKeyboard.apk "$OUT_DIR/apks/"; fi
+# 搜狗输入法是所有实例的强制标准组件，恢复包必须带上固定哈希 APK。
+if [ -f /srv/redroid/apk/sogou.apk ]; then
+  cp -a /srv/redroid/apk/sogou.apk "$OUT_DIR/apks/"
+else
+  echo "ERROR: missing /srv/redroid/apk/sogou.apk; run deploy/stage_sogou_ime.sh first" >&2
+  exit 1
+fi
 
 echo "[6/7] Recording system & container metadata..."
 {

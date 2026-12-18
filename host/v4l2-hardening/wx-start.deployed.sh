@@ -162,6 +162,75 @@ ensure_adbkeyboard() {
   docker exec "$C" ime enable com.android.adbkeyboard/.AdbIME >/dev/null 2>&1 || true
   echo "adbkeyboard installed for $C"
 }
+ensure_sogou_ime() {
+  # 所有实例的标准组件：搜狗输入法必须已安装且处于启用列表；这里只做
+  # 幂等补装和启用，不替换 default_input_method，受控文本通路仍走
+  # G98 helper（或维护模式的 LatinIME）。
+  local pkg=com.sohu.inputmethod.sogou
+  local ime_id="$pkg/.SogouIME"
+  local ime_full="$pkg/$pkg.SogouIME"
+  local apk="" cand out default_before default_after enabled installed_path
+  local tries="${G98_SOGOU_IME_ENABLE_TRIES:-30}" wait="${G98_SOGOU_IME_ENABLE_WAIT:-1}" attempt=1
+  installed_path=$(docker exec "$C" pm path "$pkg" 2>/dev/null || true)
+  if [[ "$installed_path" != package:* ]]; then
+    for cand in "${G98_SOGOU_APK:-}" \
+                "${G98_APK_DIR:-/srv/redroid/apk}/sogou.apk" \
+                "/srv/redroid/apk/sogou.apk" \
+                "/root/apk/sogou.apk" \
+                "/root/artifacts/sogou.apk"; do
+      if [ -n "$cand" ] && [ -f "$cand" ]; then apk="$cand"; break; fi
+    done
+    if [ -z "$apk" ]; then
+      echo "$C: missing Sogou IME APK (expected /srv/redroid/apk/sogou.apk)" >&2
+      return 1
+    fi
+    cp_file "$apk" /data/local/tmp/sogou.apk >/dev/null 2>&1
+    if ! out=$(docker exec "$C" pm install -r /data/local/tmp/sogou.apk 2>&1); then
+      printf '%s\n' "$out" >&2
+      echo "$C: Sogou IME install failed" >&2
+      return 1
+    fi
+    docker exec "$C" rm -f /data/local/tmp/sogou.apk >/dev/null 2>&1 || true
+    case "$out" in
+      *Success*) ;;
+      *) printf '%s\n' "$out" >&2
+         echo "$C: Sogou IME install did not report Success" >&2
+         return 1 ;;
+    esac
+    installed_path=$(docker exec "$C" pm path "$pkg" 2>/dev/null || true)
+    if [[ "$installed_path" != package:* ]]; then
+      echo "$C: Sogou IME not visible after install" >&2
+      return 1
+    fi
+  fi
+  default_before=$(docker exec "$C" settings get secure default_input_method 2>/dev/null | tr -d '\r' || true)
+  # pm install 报 Success 时 InputMethodManagerService 可能还没扫描到新 IME
+  # （wx3 在 16:09:45 实测先报 unrecognized IME ID，1 秒后正常）。短暂重试，
+  # 仍失败才中止；最多等 30 秒，不改变 default_input_method。
+  while true; do
+    if out=$(docker exec "$C" ime enable "$ime_id" 2>&1); then
+      break
+    fi
+    if (( attempt >= tries )); then
+      printf '%s\n' "$out" >&2
+      echo "$C: Sogou IME enable failed after $attempt attempt(s)" >&2
+      return 1
+    fi
+    sleep "$wait"
+    attempt=$((attempt + 1))
+  done
+  enabled=$(docker exec "$C" ime list -s 2>/dev/null | tr -d '\r' || true)
+  if ! grep -Fxq "$ime_id" <<< "$enabled" \
+      && ! grep -Fxq "$ime_full" <<< "$enabled"; then
+    echo "$C: Sogou IME missing from enabled list" >&2
+    return 1
+  fi
+  default_after=$(docker exec "$C" settings get secure default_input_method 2>/dev/null | tr -d '\r' || true)
+  if [ "$default_after" != "$default_before" ]; then
+    echo "$C: enabling Sogou changed default_input_method: $default_before -> $default_after" >&2
+    return 1
+  fi
+}
 ensure_sensors() {
   # 基础镜像没有传感器栈时，从板子上的 artifacts 补齐再重启一次：
   # dex + init rc + 启动器 + 真机 SENC trace + VINTF 声明。
@@ -445,14 +514,10 @@ configure_camera() {
   local FP=$((BP + 1))
   local BN="/dev/video$BP"
   local FN="/dev/video$FP"
-  local VGID=44 VMODE=666 SECURE=0 ENTRIES=""
-  if [ -e /etc/g98/v4l2-secure-nodes ]; then ENTRIES=$(cat /etc/g98/v4l2-secure-nodes) || return 1; fi
-  if printf '%s\n' "$ENTRIES" | grep -Fxq "$C"; then VGID=1006; VMODE=660; SECURE=1; fi
-  if [ "$SECURE" != 1 ]; then
-    for d in "$BN" "$FN"; do
-      if [ -e "$d" ] && [ "$(stat -c '%u:%g:%a' "$d")" = 0:1006:660 ]; then echo "$C: hardened node but secure-list entry missing" >&2; return 1; fi
-    done
-  fi
+  # 所有 v4l2loopback 节点（含尚未启用的实例）都只允许 root:camera(0:1006)
+  # 0660；不再有灰名单外的 root:44 0666 回退。普通 untrusted_app 不在
+  # camera 补充组，直接 open 节点应按 DAC 拒绝，而不是沿旧的宽权限路径。
+  local VGID=1006 VMODE=660
   if ! systemctl is-active --quiet g98-camd; then
     systemctl start g98-camidle.service >/dev/null 2>&1 || true
   fi
@@ -474,9 +539,14 @@ configure_camera() {
   docker exec "$C" chmod $VMODE "$BN" "$FN" >/dev/null 2>&1 || true
   # 容器 /dev 是独立 tmpfs，宿主机 devtmpfs 里的节点不会自动出现；缺节点时
   # Camera HAL 打不开 /dev/videoNN，provider 会枚举出 0 个摄像头（wx3/wx4/wx5 就这样）。
-  docker exec "$C" sh -c "for n in $BP $FP; do [ -c /dev/video\$n ] || mknod /dev/video\$n c 81 \$n; chown 0:$VGID /dev/video\$n; chmod $VMODE /dev/video\$n; done" >/dev/null 2>&1 || true
+  # 未分配给本实例的 30/31 也可能以旧 root:44/0666 出现在容器 /dev；容器
+  # 节点是启动时独立创建的，宿主改权限不会同步进来，因此这里一并收口。
+  docker exec "$C" sh -c "for n in $BP $FP 30 31; do [ -c /dev/video\$n ] || continue; chown 0:$VGID /dev/video\$n; chmod $VMODE /dev/video\$n; done" >/dev/null 2>&1 || true
   # HAL 按该属性决定用哪一对节点（见 v4l2_camera_hal.cpp 的 vendor.camera.mtk_cam.nodes）
   docker exec "$C" setprop vendor.camera.mtk_cam.nodes "$BN,$FN" >/dev/null 2>&1 || true
+  # Android system property 不跨 docker restart；把同一绑定写入 /data，供新 HAL
+  # 在属性为空时读取。写入失败不影响本次启动，adopt 会重新设置属性。
+  docker exec "$C" sh -c 'umask 022; printf "%s\n" "$1" > /data/local/tmp/.g98_cam_nodes.tmp && chmod 644 /data/local/tmp/.g98_cam_nodes.tmp && mv -f /data/local/tmp/.g98_cam_nodes.tmp /data/local/tmp/.g98_cam_nodes' sh "$BN,$FN" >/dev/null 2>&1 || true
   docker exec "$C" setprop ctl.stop vendor.camera-provider-2-7-ext >/dev/null 2>&1 || true
   # The legacy provider must be restarted once after keep_format.  A plain
   # ctl.start leaves a stale HAL and Camera2 fails preview stream setup.
@@ -923,6 +993,45 @@ ensure_bt_disabled() {
   docker exec "$C" pm disable-user --user 0 com.android.bluetooth >/dev/null 2>&1 || true
 }
 
+ensure_runtime_hygiene() {
+  # ADB 不再是本平台的运维通道（控制面走 uinput/Unix socket）。启动时
+  # 只关不启：设置持久化到 /data，显式停止一次 init 的 adbd 并回读验收，
+  # 防止镜像或历史流程留下 5555。更早的 apply-selfcheck-a.sh 只手工做过。
+  local state adb_enabled secure_adb timeout lock_disabled lock_after stay_on bright_mode
+  docker exec "$C" settings put global adb_enabled 0 >/dev/null 2>&1 || true
+  docker exec "$C" settings put global development_settings_enabled 0 >/dev/null 2>&1 || true
+  docker exec "$C" settings put secure adb_enabled 0 >/dev/null 2>&1 || true
+  docker exec "$C" setprop ctl.stop adbd >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do
+    state=$(docker exec "$C" getprop init.svc.adbd 2>/dev/null | tr -d '\r' || true)
+    [ "$state" != "running" ] && break
+    sleep 1
+  done
+  # 长亮不是必要能力：无操作熄屏与自动锁屏保持普通手机行为。
+  # 远端操作由 Console 在注入输入前唤醒并按需解锁，不能靠关闭锁屏绕过。
+  docker exec "$C" settings put system screen_off_timeout 1800000 >/dev/null 2>&1 || true
+  docker exec "$C" settings put global stay_on_while_plugged_in 0 >/dev/null 2>&1 || true
+  docker exec "$C" settings put secure lockscreen.disabled 0 >/dev/null 2>&1 || true
+  docker exec "$C" settings put secure lock_screen_lock_after_timeout 300000 >/dev/null 2>&1 || true
+  # 实际出厂的 v126 APK 用的是旧判据：手动亮度且当前未锁屏会被当成无人值守。
+  # 亮度跟随环境光也是普通手机的正常策略，不关闭自动锁屏。
+  docker exec "$C" settings put system screen_brightness_mode 1 >/dev/null 2>&1 || true
+  adb_enabled=$(docker exec "$C" settings get global adb_enabled 2>/dev/null | tr -d '\r')
+  secure_adb=$(docker exec "$C" settings get secure adb_enabled 2>/dev/null | tr -d '\r')
+  state=$(docker exec "$C" getprop init.svc.adbd 2>/dev/null | tr -d '\r')
+  timeout=$(docker exec "$C" settings get system screen_off_timeout 2>/dev/null | tr -d '\r')
+  lock_disabled=$(docker exec "$C" settings get secure lockscreen.disabled 2>/dev/null | tr -d '\r')
+  lock_after=$(docker exec "$C" settings get secure lock_screen_lock_after_timeout 2>/dev/null | tr -d '\r')
+  stay_on=$(docker exec "$C" settings get global stay_on_while_plugged_in 2>/dev/null | tr -d '\r')
+  bright_mode=$(docker exec "$C" settings get system screen_brightness_mode 2>/dev/null | tr -d '\r')
+  if [ "$adb_enabled" != 0 ] || [ "$secure_adb" != 0 ] || [ "$state" = running ] \
+      || [ "$timeout" != 1800000 ] || [ "$lock_disabled" != 0 ] \
+      || [ "$lock_after" != 300000 ] || [ "$stay_on" != 0 ] || [ "$bright_mode" != 1 ]; then
+    echo "$C runtime hygiene failed: adb=$adb_enabled/$secure_adb state=$state timeout=$timeout lock=$lock_disabled/$lock_after stay=$stay_on bright_mode=$bright_mode" >&2
+    exit 1
+  fi
+}
+
 image_locked=${G98_IMAGE_LOCKED:-0}
 [ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
 if [ "$image_locked" = 1 ]; then
@@ -967,6 +1076,7 @@ if [ "$image_locked" = 1 ]; then
 else
   ensure_fake_battery
 fi
+ensure_runtime_hygiene
 ensure_regional_settings
 # 蓝牙栈在容器里必然 abort，启动完成后立刻压住，避免桌面反复弹崩溃提示。
 ensure_bt_disabled
@@ -980,6 +1090,7 @@ fi
 if [ "${G98_DROP_ADB_IME:-1}" = "1" ]; then
   docker exec "$C" pm uninstall --user 0 com.android.adbkeyboard >/dev/null 2>&1 || true
 fi
+ensure_sogou_ime
 docker exec "$C" settings put secure default_input_method com.android.inputmethod.latin/.LatinIME || true
 if [ "$image_locked" = "1" ] && [ -x /root/g98-camd-adopt.sh ]; then
   /root/g98-camd-adopt.sh "$C" >"/tmp/g98-camd-adopt-$C.log" 2>&1 || { cat "/tmp/g98-camd-adopt-$C.log" >&2; exit 1; }

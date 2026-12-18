@@ -33,6 +33,11 @@ zstd -dc g98-redroid-13-fuxi-v4.tar.zst | docker load
 tar -xzf g98_recovery_bundle_latest.tar.gz -C /
 ```
 
+3. **搜狗输入法（所有云手机的强制标准组件）**：每台新板和每个新容器（包括未来新增的 wxN）都必须安装并启用 `com.sohu.inputmethod.sogou/.SogouIME`，版本固定为 `20.21.1`（versionCode `2661`，APK SHA-256 `9340cff1a31c6a305d18b2c75e41e9f839def8735e11e116616b570742251d3b`）。
+   - 资产由 `cloudphone/deploy/stage_sogou_ime.sh` 校验并暂存到 `/srv/redroid/apk/sogou.apk`；`deploy/install.sh` 会调用它，优先复用本板 `/root/apk/sogou.apk`（或 `deploy/apk/sogou.apk`），都不存在时从 GitHub Release `sogou-ime-20.21.1` 下载；**缺失或哈希不符会直接失败**，不能跳过。
+   - `build/wx-start.sh` 的 `ensure_sogou_ime` 会在每次 `wxN` 启动时幂等安装并 `ime enable`；恢复包必须携带 `apks/sogou.apk`，恢复时复制到 `/srv/redroid/apk/sogou.apk`。
+   - **只启用，不切默认**：`default_input_method` 必须仍是受控文本 helper `com.g98.texthelper/.G98InputMethodService`（维护降级时为 `LatinIME`）。把默认切到搜狗会绕过 G98 的受控文本通路，不是本规范的要求。
+
 ### 步骤 2：为新板子生成全新独立设备身份与代理出口（红线）
 > **严禁复用旧板子的 `/srv/redroid/wx-identities.conf`！** 每块新板子的 5 台云手机必须重新生成独立的 IMEI / Android ID / MAC / 序列号 / Wi-Fi BSSID，并在 `/etc/g98/egress.conf` 配置独立的 5 条代理出口。
 
@@ -73,6 +78,13 @@ done
 python3 /root/tests/g98_health_check.py
 python3 /root/tests/verify_api1_preview.py wx1
 python3 /root/tests/verify_sensors.py wx1
+
+# 所有实例都必须已装搜狗且已启用；默认输入法必须保持 G98 helper
+for i in 1 2 3 4 5; do
+  docker exec wx$i pm path com.sohu.inputmethod.sogou
+  docker exec wx$i ime list -s | grep -Fx 'com.sohu.inputmethod.sogou/.SogouIME'
+  test "$(docker exec wx$i settings get secure default_input_method | tr -d '\r')" = 'com.g98.texthelper/.G98InputMethodService'
+done
 
 # 阿里云 XSHHR 容器内执行端到端冒烟（必须 SUMMARY: PASS）
 docker exec sales-partner-1-0-12-gateway-1 python3 /tmp/smoke_backend_api.py \

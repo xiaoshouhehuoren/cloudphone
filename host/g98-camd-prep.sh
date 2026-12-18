@@ -8,7 +8,7 @@ NODES="${G98_CAMD_NODES:-/dev/video20,/dev/video21,/dev/video22,/dev/video23,/de
 W="${G98_CAMD_W:-1280}"
 H="${G98_CAMD_H:-960}"
 
-# 名单读取、模块准备和权限写入必须与灰度回滚共用同一互斥锁。
+# 模块准备和权限写入必须与相机接管共用同一互斥锁，避免 reload 竞争。
 exec 8>/run/g98-v4l2-secure-nodes.lock
 flock -x -w 300 8 || { echo "cannot lock /run/g98-v4l2-secure-nodes.lock" >&2; exit 1; }
 
@@ -18,9 +18,6 @@ flock -x -w 300 8 || { echo "cannot lock /run/g98-v4l2-secure-nodes.lock" >&2; e
 want=20,21,22,23,24,25,26,27,28,29,30,31
 want_bufs="${G98_V4L2_MAX_BUFFERS:-2}"
 want_labels="mtk-cam0,mtk-cam1,mtk-cam2,mtk-cam3,mtk-cam4,mtk-cam5,mtk-cam6,mtk-cam7,mtk-cam8,mtk-cam9,mtk-cam10,mtk-cam11"
-LIST=/etc/g98/v4l2-secure-nodes
-ENTRIES=""
-if [ -e "$LIST" ]; then ENTRIES=$(cat "$LIST") || exit 1; fi
 have=$(cat /sys/module/v4l2loopback/parameters/video_nr 2>/dev/null | head -c 120)
 have_bufs=$(cat /sys/module/v4l2loopback/parameters/max_buffers 2>/dev/null | tr -d '[:space:]')
 need_reload=0
@@ -30,8 +27,6 @@ case "$have" in
 esac
 [ "$have_bufs" = "$want_bufs" ] || need_reload=1
 if [ "$need_reload" = "1" ]; then
-  secure_count=$(printf '%s\n' "$ENTRIES" | grep -Ec '^wx[1-5]$' || true)
-  if [ "$secure_count" != 5 ]; then echo 'g98-camd-prep: refuse global v4l2loopback reload during staged rollout' >&2; exit 1; fi
   if lsmod | grep -q '^v4l2loopback'; then
     /sbin/rmmod v4l2loopback 2>/dev/null || true
     sleep 0.5
@@ -53,19 +48,11 @@ for n in 20 21 22 23 24 25 26 27 28 29 30 31; do
     mknod "/dev/video$n" c "$mj" "$mn" 2>/dev/null || true
     echo "g98-camd-prep: repaired /dev/video$n ($mj:$mn)"
   fi
-  c=wx$(( (n - 20) / 2 + 1 )); gid=44; mode=666; secure=0
-  if printf '%s\n' "$ENTRIES" | grep -Fxq "$c"; then gid=1006; mode=660; secure=1; fi
-  if [ "$secure" != 1 ] && [ -e "/dev/video$n" ]; then
-    current=$(stat -c '%u:%g:%a' "/dev/video$n") || exit 1
-    if [ "$current" = 0:1006:660 ]; then echo "$c hardened node but secure-list entry missing" >&2; exit 1; fi
-  fi
-  if [ "$secure" = 1 ]; then
-    chown 0:$gid "/dev/video$n" && chmod $mode "/dev/video$n" || exit 1
-    test "$(stat -c '%u:%g:%a' "/dev/video$n")" = 0:1006:660 || exit 1
-  else
-    chown 0:$gid "/dev/video$n" 2>/dev/null || true
-    chmod $mode "/dev/video$n" 2>/dev/null || true
-  fi
+  # 未列入旧灰名单、甚至尚无实例占用的节点（video30/31 等）也一律闭锁。
+  # 只能 root 或 camera 组打开；任何 0666 的残留都会让无 CAMERA 权限的
+  # untrusted_app 直读相机节点，属于真实权限绕过。
+  chown 0:1006 "/dev/video$n" && chmod 660 "/dev/video$n" || exit 1
+  test "$(stat -c '%u:%g:%a' "/dev/video$n")" = 0:1006:660 || exit 1
 done
 
 # V4L2权限改造不改变g98-camidle的enabled/active状态。

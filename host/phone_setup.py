@@ -42,7 +42,7 @@ CHOICES = {
     'density': {'auto': '按分辨率匹配', '320': '320 dpi', '360': '360 dpi', '400': '400 dpi', '440': '440 dpi', '480': '480 dpi'},
     'font': {'1.0': '标准', '0.85': '小', '1.15': '大', '1.3': '特大'},
     'brightness': {'default': '系统默认', '102': '40% · K50', '64': '25%', '128': '50%', '192': '75%', '255': '100%'},
-    'timeout': {'default': '系统默认', '2147483647': '长亮 · K50（约 24.9 天）', '30000': '30 秒', '60000': '1 分钟', '300000': '5 分钟', '1800000': '30 分钟'},
+    'timeout': {'default': '系统默认', '30000': '30 秒', '60000': '1 分钟', '1800000': '30 分钟', '300000': '5 分钟'},
     'rotation': {'default': '系统默认', '0': '锁定竖屏', '1': '锁定横屏', 'auto': '自动旋转'},
     'clock': {'default': '系统默认', '24': '24 小时制', '12': '12 小时制'},
     'animation': {'default': '系统默认', '0': '关闭', '0.5': '缩短一半', '1': '标准'},
@@ -60,6 +60,12 @@ def validated(values):
     for key, options in CHOICES.items():
         value = values.get(key, next(iter(options)))
         if not isinstance(value, str) or value not in options:
+            # 旧版“长亮 · K50”把屏幕超时设为 INT_MAX，会被 riskcheck 识别为
+            # 非人类长亮并叠加到锁屏风险。保留旧档案/模板可读，但迁移到 30 分钟；
+            # 不允许新写入或重放未休眠的超长值。
+            if key == 'timeout' and value == '2147483647':
+                result[key] = '1800000'
+                continue
             raise ValueError('不支持的模板选项 ' + key)
         result[key] = value
     if result['apps'] == 'system' and result['launch'] == 'wechat':
@@ -78,7 +84,7 @@ def template_profile(values):
 def templates():
     base = template_profile(dict(model='rubens', display='120hz', density='440', resolution='native',
                                  apps='work', app_version='v879', carrier='mobile', persona='hangzhou',
-                                 brightness='102', timeout='2147483647', rotation='0', auto_time='1',
+                                 brightness='102', timeout='1800000', rotation='0', auto_time='1',
                                  location_access='on', lock_notifications='1'))
     return {BUILTIN: base, **{k: template_profile(v) for k, v in read_record(STORE).items() if k != BUILTIN}}
 
@@ -139,7 +145,9 @@ def apply_settings(name, values, run):
             raise RuntimeError('系统设置验收失败 ' + key)
 
     if values['brightness'] != 'default':
-        put('system', 'screen_brightness_mode', '0')
+        # 自动亮度仍以所选亮度档位为基准；保持正常环境光调节，避免旧版 v126
+        # 把固定手动亮度误判成无人值守。实际锁屏策略仍由 lockscreen.disabled=0 保证。
+        put('system', 'screen_brightness_mode', '1')
         put('system', 'screen_brightness', values['brightness'])
     rotation = values['rotation']
     if rotation != 'default':
@@ -159,6 +167,11 @@ def apply_settings(name, values, run):
             raise RuntimeError('定位开关验收失败')
     put('system', 'font_scale', values['font'])
     put('system', 'screen_off_timeout', values['timeout'])
+    # 云端设备仍可无人值守操作，但不再用永久熄灭豁免和关闭锁屏来伪装“人在用”。
+    # 30 分钟无操作熄屏、5 分钟后自动锁屏；Console 在输入前负责唤醒并解锁。
+    put('global', 'stay_on_while_plugged_in', '0')
+    put('secure', 'lockscreen.disabled', '0')
+    put('secure', 'lock_screen_lock_after_timeout', '300000')
     put('system', 'time_12_24', values['clock'])
     put('global', 'private_dns_mode', values['dns'])
     for key in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):

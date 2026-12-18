@@ -1,37 +1,30 @@
 #!/bin/bash
-# 按实例接管相机并执行V4L2 DAC授权。无参数时只处理secure-list中已验收实例；
-# 显式wxN用于该实例的生产启动，未列入实例保持原root:44/0666。
+# 按实例接管相机并执行V4L2 DAC授权。所有实例统一为 root:camera(0:1006) 0660，
+# 不再保留未列入灰名单时的 root:44/0666 兼容态；无参数或显式 wxN 都走同一策略。
 set -euo pipefail
-# 无参数自动回调和显式单机接管均在名单锁内读名单并完成所有权限写入。
+# 无参数自动回调和显式单机接管均在锁内完成权限写入，避免 prep reload 竞争。
 exec 8>/run/g98-v4l2-secure-nodes.lock
 flock -x -w 300 8 || { echo "cannot lock /run/g98-v4l2-secure-nodes.lock" >&2; exit 1; }
-LIST=/etc/g98/v4l2-secure-nodes
 ONLY="${1:-}"
 if [ -n "$ONLY" ] && ! printf '%s' "$ONLY" | grep -Eq '^wx[1-5]$'; then
   echo "usage: $0 [wx1|wx2|wx3|wx4|wx5]" >&2
   exit 64
 fi
-ENTRIES=""
-if [ -e "$LIST" ]; then ENTRIES=$(cat "$LIST") || { echo "cannot read $LIST" >&2; exit 1; }; fi
 sleep 3
 for c in $(/usr/bin/docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^wx[0-9]+$' || true); do
   [ -z "$ONLY" ] || [ "$c" = "$ONLY" ] || continue
-  secure=0
-  if printf '%s\n' "$ENTRIES" | grep -Fxq "$c"; then secure=1; fi
-  # camd自动回调不得重启灰度外的其他相机；生产显式启动单机仍保持兼容权限。
-  if [ -z "$ONLY" ] && [ "$secure" != 1 ]; then continue; fi
-  gid=44; mode=666
-  if [ "$secure" = 1 ]; then gid=1006; mode=660; fi
+  gid=1006; mode=660
   n=${c#wx}
   bp=$((20 + 2 * (n - 1)))
   fp=$((bp + 1))
-  if [ "$secure" != 1 ]; then
-    for d in "/dev/video$bp" "/dev/video$fp"; do
-      if [ -e "$d" ] && [ "$(stat -c '%u:%g:%a' "$d")" = 0:1006:660 ]; then echo "$c hardened node but secure-list entry missing" >&2; exit 1; fi
-    done
-  fi
-  /usr/bin/docker exec "$c" sh -c "for n in $bp $fp; do [ -c /dev/video\$n ] || mknod /dev/video\$n c 81 \$n; chown 0:$gid /dev/video\$n; chmod $mode /dev/video\$n; done" >/dev/null
+  # 容器里的 /dev/video* 是启动时各自创建的节点，宿主 chmod 不会同步进来。
+  # 除了本实例的一对节点，未分配的 30/31 也可能是旧 root:44/0666 残留；
+  # 全量收口 20..31，普通 untrusted_app 就不存在可直接 open 的 video 节点。
+  /usr/bin/docker exec "$c" sh -c "for n in $bp $fp 30 31; do [ -c /dev/video\$n ] || continue; chown 0:$gid /dev/video\$n; chmod $mode /dev/video\$n; done" >/dev/null
   /usr/bin/docker exec "$c" setprop vendor.camera.mtk_cam.nodes "/dev/video$bp,/dev/video$fp" >/dev/null
+  # Plain docker restart clears the property; mirror the binding in /data for the
+  # HAL fallback so it cannot regress to scanning all instance nodes.
+  /usr/bin/docker exec "$c" sh -c 'umask 022; printf "%s\n" "$1" > /data/local/tmp/.g98_cam_nodes.tmp && chmod 644 /data/local/tmp/.g98_cam_nodes.tmp && mv -f /data/local/tmp/.g98_cam_nodes.tmp /data/local/tmp/.g98_cam_nodes' sh "/dev/video$bp,/dev/video$fp" >/dev/null
   chown 0:$gid "/dev/video$bp" "/dev/video$fp" >/dev/null
   chmod $mode "/dev/video$bp" "/dev/video$fp" >/dev/null
   /usr/bin/docker exec "$c" sh -c "chown 0:$gid /dev/video$bp /dev/video$fp; chmod $mode /dev/video$bp /dev/video$fp" >/dev/null

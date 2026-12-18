@@ -36,6 +36,8 @@ install -m 644 "$HERE/tmpfiles-g98-video.conf" /etc/tmpfiles.d/g98-video.conf
 # 旧版兼容资产。当前控制台中文走剪贴板，默认卸载 ADBKeyboard。
 install -d -m 755 /srv/redroid/apk
 [ -f "$HERE/apk/ADBKeyboard.apk" ] && install -m 644 "$HERE/apk/ADBKeyboard.apk" /srv/redroid/apk/ADBKeyboard.apk
+# 所有 wxN 的标准组件：固定版本、固定哈希；缺失/不一致直接失败，不能悄悄少装。
+bash "$HERE/stage_sogou_ime.sh"
 # 平台总线补丁版 mac80211_hwsim：开机与重置都会重载模块，未打补丁第二次加载会 -EEXIST
 # 丢父设备，mtk_wifiN 落到 /sys/devices/virtual，容器 wlan0/device 变 virtual，风控
 # hx.phys.net.phy 判 HIGH。装进 /root/g98-hwsim 并幂等安装（不重载，重启后生效）。

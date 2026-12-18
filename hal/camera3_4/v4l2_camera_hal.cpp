@@ -21,7 +21,6 @@
 
 #include "v4l2_camera_hal.h"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
@@ -55,32 +54,35 @@ static V4L2CameraHAL gCameraHAL;
 V4L2CameraHAL::V4L2CameraHAL() : mCameras(), mCallbacks(NULL) {
   HAL_LOG_ENTER();
   // Adds all available V4L2 devices.
-  // List /dev nodes.
-  DIR* dir = opendir("/dev");
-  if (dir == NULL) {
-    HAL_LOGE("Failed to open /dev");
-    return;
-  }
-  // Find /dev/video* nodes. An explicit list can be given through the
-  // vendor.camera.mtk_cam.nodes system property (comma separated). Otherwise
-  // prefer the two loopback devices reserved for the Android camera HAL, so
-  // unrelated ISP nodes (e.g. /dev/video0) don't show up as cameras.
-  dirent* ent;
+  // Only open an explicit node list. Scanning /dev/video* on a multi-instance
+  // host exposes every instance's v4l2loopback nodes as phantom cameras.
   std::vector<std::string> nodes;
   bool explicit_nodes = false;
   char node_prop[PROP_VALUE_MAX];
+  std::string list;
   if (__system_property_get("vendor.camera.mtk_cam.nodes", node_prop) > 0) {
-    std::string list(node_prop);
-    size_t pos = 0;
-    while (pos < list.size()) {
-      size_t next = list.find_first_of(", ", pos);
-      if (next == std::string::npos) next = list.size();
-      if (next > pos) {
-        nodes.push_back(list.substr(pos, next - pos));
-        explicit_nodes = true;
-      }
-      pos = next + 1;
+    list.assign(node_prop);
+  } else {
+    // A plain `docker restart` clears non-persistent Android properties. The
+    // per-instance binding lives in /data so it survives until the next start.
+    int fd = TEMP_FAILURE_RETRY(
+        open("/data/local/tmp/.g98_cam_nodes", O_RDONLY | O_CLOEXEC));
+    if (fd >= 0) {
+      char buf[256];
+      ssize_t n = TEMP_FAILURE_RETRY(read(fd, buf, sizeof(buf) - 1));
+      close(fd);
+      if (n > 0) list.assign(buf, n);
     }
+  }
+  size_t pos = 0;
+  while (pos < list.size()) {
+    size_t next = list.find_first_of(", \r\n\t", pos);
+    if (next == std::string::npos) next = list.size();
+    if (next > pos) {
+      nodes.push_back(list.substr(pos, next - pos));
+      explicit_nodes = true;
+    }
+    pos = next + 1;
   }
   if (!nodes.empty()) {
     for (const auto& node : nodes) {
@@ -93,17 +95,8 @@ V4L2CameraHAL::V4L2CameraHAL() : mCameras(), mCallbacks(NULL) {
     explicit_nodes = true;
     HAL_LOGV("Using default camera nodes /dev/video10, /dev/video11.");
   } else {
-    while ((ent = readdir(dir))) {
-      std::string desired = "video";
-      size_t len = desired.size();
-      if (strncmp(desired.c_str(), ent->d_name, len) == 0) {
-        if (strlen(ent->d_name) > len && isdigit(ent->d_name[len])) {
-          // ent is a numbered video node.
-          nodes.push_back(std::string("/dev/") + ent->d_name);
-          HAL_LOGV("Found video node %s.", nodes.back().c_str());
-        }
-      }
-    }
+    HAL_LOGE("No camera node binding; refusing to scan /dev/video*.");
+    return;
   }
   // Test each for V4L2 support and uniqueness.
   std::unordered_set<std::string> buses;
@@ -111,7 +104,14 @@ V4L2CameraHAL::V4L2CameraHAL() : mCameras(), mCallbacks(NULL) {
   v4l2_capability cap;
   int fd;
   int id = 0;
+  // K50 metadata defines four distinct IDs (0..3). Never pass an out-of-range
+  // ID to the factory (it falls back to the front profile and creates clones).
+  constexpr int kMaxCameras = 4;
   for (const auto& node : nodes) {
+    if (id >= kMaxCameras) {
+      HAL_LOGE("Ignoring extra camera nodes beyond the K50 profile range.");
+      break;
+    }
     // Open the node.
     fd = TEMP_FAILURE_RETRY(open(node.c_str(), O_RDWR));
     if (fd < 0) {
