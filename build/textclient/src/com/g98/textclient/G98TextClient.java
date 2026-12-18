@@ -30,8 +30,11 @@ import java.nio.charset.StandardCharsets;
  * Input protocol (stdin, ASCII):
  *   status:  <auth-token>\n
  *   submit:  <auth-token>\n<base64-utf8-text>\n
- * stdout is exactly one gateway response line. The token and text never
- * appear in argv/environ.
+ *   serve:   (<auth-token>\n<base64-utf8-text>\n)* until stdin EOF
+ * Each request produces exactly one gateway response line. serve reuses the
+ * already-started framework process for subsequent commits so a logical text
+ * operation does not pay app_process startup cost for every character. The
+ * token and text never appear in argv/environ.
  */
 public final class G98TextClient {
     private static final String DEBUG_TAG = "G98TextClient";
@@ -158,6 +161,13 @@ public final class G98TextClient {
 
     public static void main(String[] args) {
         final String mode = args.length == 1 ? args[0] : "";
+        if ("serve".equals(mode)) {
+            serve();
+            // app_process keeps framework threads alive; close this reusable
+            // stdin session once its host closes the pipe.
+            System.exit(0);
+            return;
+        }
         if (!"status".equals(mode) && !"submit".equals(mode)) {
             emit("ERR:InvalidMode");
             return;
@@ -190,6 +200,33 @@ public final class G98TextClient {
             } catch (RuntimeException ignored) {
             }
             System.exit(0);
+        }
+    }
+
+    /** Reusable stdin request loop; one request/response per Binder commit. */
+    private static void serve() {
+        final BufferedReader reader = new BufferedReader(
+                new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+        try {
+            while (true) {
+                final String token = reader.readLine();
+                if (token == null) {
+                    return;
+                }
+                final String payload = reader.readLine();
+                if (payload == null) {
+                    emit("ERR:MissingInput");
+                    return;
+                }
+                try {
+                    emit(callGateway("submit", token, payload));
+                } catch (Throwable error) {
+                    logSafe("unexpected persistent client error", error);
+                    emit("ERR:Client:" + describe(error));
+                }
+            }
+        } catch (IOException exc) {
+            emit("ERR:Stdin");
         }
     }
 }

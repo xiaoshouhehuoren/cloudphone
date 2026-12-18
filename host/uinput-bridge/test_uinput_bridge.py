@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable tests; no test opens /dev/uinput or any event node."""
 import base64
+import queue
 import signal
 import subprocess
 import tempfile
@@ -552,6 +553,173 @@ class TextHelperClipboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "client_dex is required"):
             ub.TextHelperClipboard(
                 1, token_file=str(self.token_file), client_dex="")
+
+    def test_persistent_client_reuses_worker_and_updates_token(self):
+        created = []
+
+        class FakeStdin:
+            def __init__(self, process):
+                self.process = process
+                self.buffer = ""
+                self.closed = False
+
+            def write(self, text):
+                self.buffer += text
+                while "\n" in self.buffer:
+                    line, self.buffer = self.buffer.split("\n", 1)
+                    if self.process.pending_token is None:
+                        self.process.pending_token = line
+                        continue
+                    token, self.process.pending_token = self.process.pending_token, None
+                    payload = line
+                    self.process.requests.append((token, payload))
+                    if base64.b64decode(payload) != b"hang":
+                        self.process.stdout.push(
+                            "OK:bytes=%d" % len(base64.b64decode(payload)))
+
+            def flush(self):
+                pass
+
+            def close(self):
+                if self.closed:
+                    return
+                self.closed = True
+                self.process.returncode = 0
+                self.process.stdout.push(None)
+
+        class FakeStdout:
+            def __init__(self):
+                self.lines = queue.Queue()
+
+            def push(self, line):
+                self.lines.put(line)
+
+            def readline(self):
+                line = self.lines.get()
+                return "" if line is None else line + "\n"
+
+        class FakePopen:
+            def __init__(self, command, **kwargs):
+                self.command = command
+                self.kwargs = kwargs
+                self.returncode = None
+                self.pending_token = None
+                self.requests = []
+                self.stdout = FakeStdout()
+                self.stdin = FakeStdin(self)
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    raise subprocess.TimeoutExpired(self.command, timeout)
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -15
+
+            def kill(self):
+                self.returncode = -9
+
+        def popen(command, **kwargs):
+            process = FakePopen(command, **kwargs)
+            created.append(process)
+            return process
+
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            popen=popen, timeout=1)
+        # systemd's ExecStartPost provisions the token after --stdio starts.
+        self.token_file.unlink()
+        helper.start()
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].command[-1], "serve")
+        self.assertEqual(created[0].command[:5], ["docker", "exec", "-i", "wx1", "sh"])
+        self.assertNotIn(self.token, " ".join(created[0].command))
+        self.assertEqual(created[0].requests, [])
+        self.token_file.write_text(self.token, encoding="ascii")
+        self.assertTrue(helper("G98 中文"))
+        self.assertTrue(helper("second"))
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(created[0].requests), 2)
+        self.assertEqual(
+            base64.b64decode(created[0].requests[1][1]).decode("utf-8"), "second")
+        rotated = "b" * 64
+        self.token_file.write_text(rotated, encoding="ascii")
+        self.assertTrue(helper("x"))
+        self.assertEqual(created[0].requests[-1][0], rotated)
+        helper.close()
+        helper.close()
+        self.assertEqual(created[0].returncode, 0)
+
+    def test_persistent_timeout_stops_worker_and_next_call_restarts(self):
+        created = []
+
+        class Pipe:
+            def __init__(self, process):
+                self.process = process
+                self.lines = queue.Queue()
+
+            def readline(self):
+                line = self.lines.get()
+                return "" if line is None else line + "\n"
+
+            def write(self, text):
+                for line in text.splitlines():
+                    if not hasattr(self, "token") and line not in (
+                            base64.b64encode(b"hang").decode("ascii"),
+                            base64.b64encode(b"ok").decode("ascii")):
+                        self.token = line
+                        continue
+                    payload = line
+                    if base64.b64decode(payload) == b"hang":
+                        continue
+                    self.process.stdout.lines.put(
+                        "OK:bytes=%d" % len(base64.b64decode(payload)))
+
+            def flush(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        class FakePopen:
+            def __init__(self, command, **kwargs):
+                self.command = command
+                self.returncode = None
+                self.closed = False
+                self.stdout = Pipe(self)
+                self.stdin = Pipe(self)
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    self.returncode = 0 if self.stdin.closed else -1
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -15
+
+            def kill(self):
+                self.returncode = -9
+
+        def popen(command, **kwargs):
+            process = FakePopen(command, **kwargs)
+            created.append(process)
+            return process
+
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            popen=popen, timeout=0.5)
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            helper("hang")
+        self.assertEqual(len(created), 1)
+        self.assertTrue(helper("ok"))
+        self.assertEqual(len(created), 2)
+        helper.close()
 
 
 class ShutdownSignalTests(unittest.TestCase):

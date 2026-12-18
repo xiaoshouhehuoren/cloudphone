@@ -52,3 +52,14 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
 用法（板子宿主）：
 
     python3 /root/tests/audit_multi_instance.py
+
+## uinput / 文本通路离线测试（2026-12-18）
+
+在 `cloudphone/` 仓库根目录运行（均为离线测试，不连接板子）：
+
+    python3 -m unittest discover -s tests
+    python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py'
+
+- 仓库 `tests/`：95 项通过，覆盖 provision、systemd、rollout、manifest、touch backend 等。
+- `host/uinput-bridge/test_uinput_bridge.py`：48 项通过，含 g98-textclient 常驻 `serve` worker 的复用、token 热轮换不重启、未创建 token 时可预热、超时/异常清理与下一次重启、bridge 关闭清理等回归；2026-12-18 合计 143 项。
+- 端到端生产证据见 `docs/evidence/uinput-textclient-2026-12-18.txt`；说明与回滚见 `host/uinput-bridge/README.md` 的“g98-textclient 常驻 serve”小节。

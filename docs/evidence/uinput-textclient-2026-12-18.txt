@@ -1,0 +1,87 @@
+云手机 /api/text 持久文本客户端生产修复：证据归档（2026-12-18）
+
+一、问题与根因
+- 现象：Web 手机输入栏/受控文本通过 uinput_bridge -> G98TextClient -> G98InputMethodService.commitText 发字很慢，逐字卡顿。
+- 直接原因：G98TextClient 原先每提交一次文本就启动一个新的 root app_process（one-shot），冷启动约 8–12 秒。旧生产 uinput_bridge 在同一个输入请求内还会为 status/commitText 启动多个 app_process。
+- 修复：G98TextClient 增加 `serve` 长驻模式（stdin 按行接收 Base64 文本/轮换令牌，回执一行），uinput_bridge 为每个实例保留一个受管 worker，提交前确认存活并轮转每实例 token；超时/退出才重启。仍然只走原有的受控 IME `InputConnection.commitText`，不写系统剪贴板、不使用 KEYCODE_PASTE。helper APK 未改，仍为 versionCode=4 / versionName=0.4。
+
+二、制品与范围
+- 仓库改动（本轮）：build/textclient/src/com/g98/textclient/G98TextClient.java、host/uinput-bridge/uinput_bridge.py、host/uinput-bridge/test_uinput_bridge.py；artifacts/g98-textclient.dex 换成新编译制品。
+- 新 g98-textclient.dex：6764 字节，SHA-256 d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74（生产宿主 /srv/redroid 与五个容器 /data/local/tmp 一致）。
+- 修复后的 /srv/redroid/uinput_bridge.py：SHA-256 e0b460908ff838e65228d038e47a2335a740fc0710e4901774850eb1714ba42c。
+- helper APK 未变：/srv/redroid/g98-texthelper.apk SHA-256 216c8247da7caa9711bf1a288d8bd846a8439f87b76acbf1a88f5ee36f194caf。
+- wx-touchd、/root/console3.py 未改：a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e、2173285e9bf51c24a02ef62079c453cfaf89fa4fbeb81572991f63fd76e543a8。
+
+三、离线测试
+- `python3 -m unittest discover -s tests`（cloudphone 仓库）：95 项通过。
+- `python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py'`：48 项通过；新增持久 worker 复用/令牌热轮换/超时不带 token 启动/错误后重启等测试。
+- 合计 143 项通过。测试不需要连接板子或影响生产。
+
+四、生产部署与回滚点
+- 部署窗口 2026-12-18 14:40–14:45 +08:00：依次替换宿主 uinput_bridge.py 与本机及 wx1、wx4、wx5、wx2 的 g98-textclient.dex，再逐台 `systemctl restart g98-wx-touchd@N`（wx3 先试）。
+- 首次 wx3 启动日志警告 text-helper warm-up 读取 wx3.token 过早（ExecStartPost 创建 token 晚于 bridge 启动）。已改为预热不读取 token，每请求仍读取并校验；复测通过后部署最终 e0b460…。
+- 旧文件备份目录 `/var/backups/g98-textclient-persist-2026-12-18/`：uinput_bridge.pre.py、g98-textclient.pre.dex。回滚：复制两份备份回 `/srv/redroid/`，逐台 `systemctl restart g98-wx-touchd@1..5`（必要时同时回滚仓库/部署制品）。
+- 重启期间 wx3/wx1/wx4/wx5/wx2 依次出现约 6 秒的触摸输入中断，随后恢复；未清任何 /data、未改容器数据/微信登录状态/认证令牌。
+
+五、生产验收与最终状态
+- wx3：经生产 `/run/g98/wx-touch-3.sock` 逐字符 paste wx3ok，回执耗时 0.011/0.008/0.006/0.007/0.006 秒；Settings 搜索框截图显示 `G98persist123wx3ok`（`uinput-textclient-2026-12-18-wx3-socket.png`）。
+- wx3：经真实 HTTP `POST /api/text`（Cookie 鉴权）发送含中文与 emoji 的 ` 持久输入OK✅`，返回 HTTP 200、{"ok": true, "error": null, "info": ""}、总耗时 0.529 秒（含 wake_screen）；截图显示搜索框 `23wx3ok 持久输入OK✅`（`uinput-textclient-2026-12-18-wx3-api.png`）。
+- 最终只读状态（2026-12-18 14:49:39 +08:00）：g98-wx-touchd@1..5 全部 active，无 failed unit；宿主根 uinput_bridge.py / g98-textclient.dex 哈希如上；每台容器 g98-textclient.dex 为 d942… 且恰好 1 个常驻 g98-textclient 进程；五台默认 IME 为 com.g98.texthelper/.G98InputMethodService、versionCode=4；root bridge 进程均带 --stdio --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wxN.token。
+- 验证后清理了 /tmp/g98-persist-*、wx3 /data/local/tmp/g98-persist.* 与临时 v5 dex；wx3 前台恢复为原来的 com.mtk.audit/.MainActivity。没有动其它容器前台 App。
+- 本证据不包含任何认证令牌；日志只记录哈希与行为。未做真实微信业务消息发送/登录回归（会改变用户会话）；微信真实输入框路径仍属之前的未覆盖范围。
+
+六、原始最终状态输出
+=== cleanup candidate temp files ===
+=== restore wx3 original foreground riskcheck ===
+  mCurrentFocus=Window{b1c45d5 u0 com.mtk.audit/com.mtk.audit.MainActivity}
+=== final state ===
+2026-12-18 14:49:39 +0800
+--- unit states (g98-wx-touchd@1..5) ---
+g98-wx-touchd@1 active
+g98-wx-touchd@2 active
+g98-wx-touchd@3 active
+g98-wx-touchd@4 active
+g98-wx-touchd@5 active
+--- root artifacts ---
+e0b460908ff838e65228d038e47a2335a740fc0710e4901774850eb1714ba42c  /srv/redroid/uinput_bridge.py
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /srv/redroid/g98-textclient.dex
+216c8247da7caa9711bf1a288d8bd846a8439f87b76acbf1a88f5ee36f194caf  /srv/redroid/g98-texthelper.apk
+a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e  /srv/redroid/wx-touchd.py
+2173285e9bf51c24a02ef62079c453cfaf89fa4fbeb81572991f63fd76e543a8  /root/console3.py
+--- processes ---
+4043896 4043568 /usr/bin/python3 /srv/redroid/uinput_bridge.py 3 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx3.token
+4100020 4099635 /usr/bin/python3 /srv/redroid/uinput_bridge.py 1 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx1.token
+4120771 4120034 /usr/bin/python3 /srv/redroid/uinput_bridge.py 4 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx4.token
+4143355 4142912 /usr/bin/python3 /srv/redroid/uinput_bridge.py 5 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx5.token
+4166366 4166201 /usr/bin/python3 /srv/redroid/uinput_bridge.py 2 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx2.token
+--- wx1 ---
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /data/local/tmp/g98-textclient.dex
+1
+    versionCode=4 minSdk=26 targetSdk=33
+    versionName=0.4
+com.g98.texthelper/.G98InputMethodService
+--- wx2 ---
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /data/local/tmp/g98-textclient.dex
+1
+    versionCode=4 minSdk=26 targetSdk=33
+    versionName=0.4
+com.g98.texthelper/.G98InputMethodService
+--- wx3 ---
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /data/local/tmp/g98-textclient.dex
+1
+    versionCode=4 minSdk=26 targetSdk=33
+    versionName=0.4
+com.g98.texthelper/.G98InputMethodService
+--- wx4 ---
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /data/local/tmp/g98-textclient.dex
+1
+    versionCode=4 minSdk=26 targetSdk=33
+    versionName=0.4
+com.g98.texthelper/.G98InputMethodService
+--- wx5 ---
+d942d7c36a66321153dc2ceaa6344818716058922b56d3f0f300a24469850e74  /data/local/tmp/g98-textclient.dex
+1
+    versionCode=4 minSdk=26 targetSdk=33
+    versionName=0.4
+com.g98.texthelper/.G98InputMethodService
+--- no temp persist files remain ---

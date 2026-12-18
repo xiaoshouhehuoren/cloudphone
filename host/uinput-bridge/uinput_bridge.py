@@ -13,6 +13,7 @@ import errno
 import json
 import math
 import os
+import queue
 import re
 import signal
 import socket
@@ -116,17 +117,23 @@ class TextHelperClipboard:
     """Host adapter for the G98 controlled-IME gateway in wxN.
 
     The per-instance token and Base64 payload are supplied only on stdin to a
-    short-lived root ``app_process`` client.  That client reaches the helper's
+    root ``app_process`` client.  That client reaches the helper's
     signature-protected, exported ContentProvider through a narrow framework
     Binder call; neither the token nor the payload is placed in argv/environ.
-    Success requires exit 0 and the exact ``OK:bytes=<UTF-8 byte count>`` result.
+    Production enables ``persistent`` so one already-started client handles a
+    stream of commits instead of paying framework startup for every character.
+    The historical one-shot path remains available for callers and tests that
+    inject a ``runner``. Success requires exit 0 (one-shot) and the exact
+    ``OK:bytes=<UTF-8 byte count>`` result.
     """
 
     def __init__(self, instance: int,
                  token_file: str,
                  timeout: float = HELPER_TIMEOUT_SECONDS,
                  runner: Callable[..., object] = subprocess.run,
-                 client_dex: str = HELPER_CLIENT_DEX):
+                 client_dex: str = HELPER_CLIENT_DEX,
+                 persistent: bool = False,
+                 popen: Callable[..., object] = subprocess.Popen):
         if not 1 <= instance <= 99:
             raise ValueError("instance must be 1..99")
         if not token_file:
@@ -141,6 +148,12 @@ class TextHelperClipboard:
         self.timeout = timeout
         self.client_dex = client_dex
         self._runner = runner
+        self.persistent = bool(persistent)
+        self._popen = popen
+        self._worker_lock = threading.Lock()
+        self._process: Optional[object] = None
+        self._responses: Optional["queue.Queue[Optional[str]]"] = None
+        self._reader: Optional[threading.Thread] = None
 
     def _read_token(self) -> str:
         try:
@@ -160,8 +173,8 @@ class TextHelperClipboard:
         return token
 
     def command(self, mode: str = "submit") -> List[str]:
-        if mode not in ("status", "submit"):
-            raise ValueError("mode must be status or submit")
+        if mode not in ("status", "submit", "serve"):
+            raise ValueError("mode must be status, submit, or serve")
         return [
             "docker", "exec", "-i", self.container,
             "sh", "-c", HELPER_CLIENT_SCRIPT, "sh",
@@ -196,11 +209,125 @@ class TextHelperClipboard:
             raise RuntimeError("text-helper status was not acknowledged: %s" % line)
         return line
 
-    def __call__(self, text: str) -> bool:
-        raw = text.encode("utf-8")
-        if len(raw) > HELPER_MAX_TEXT_BYTES:
-            return False
-        line = self._run("submit", self._read_token(), text)
+    def _worker_alive(self) -> bool:
+        process = self._process
+        return bool(
+            process is not None
+            and process.poll() is None
+            and self._responses is not None
+        )
+
+    def _stop_worker_locked(self) -> None:
+        process = self._process
+        reader = self._reader
+        self._process = None
+        self._responses = None
+        self._reader = None
+        if process is not None:
+            try:
+                if process.stdin is not None:
+                    process.stdin.close()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    try:
+                        process.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=0.2)
+
+    def _start_worker_locked(self) -> None:
+        self._stop_worker_locked()
+        try:
+            process = self._popen(
+                self.command("serve"),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "text-helper persistent client failed to start: %s" % exc) from exc
+        responses: "queue.Queue[Optional[str]]" = queue.Queue()
+
+        def pump() -> None:
+            stream = process.stdout
+            try:
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    responses.put(line.rstrip("\r\n"))
+            except Exception:
+                pass
+            finally:
+                responses.put(None)
+
+        reader = threading.Thread(
+            target=pump, name="g98-text-helper-reader", daemon=True)
+        self._process = process
+        self._responses = responses
+        self._reader = reader
+        reader.start()
+
+    def start(self) -> None:
+        """Start the reusable client in the background (persistent mode only)."""
+        if not self.persistent:
+            return
+        # Provisioning may create the per-instance token after the bridge has
+        # started (the production ExecStartPost runs after --stdio).  The
+        # Java worker reads the token per request, so it can warm up now and
+        # the first submit will validate the freshly provisioned token.
+        with self._worker_lock:
+            if not self._worker_alive():
+                self._start_worker_locked()
+
+    def close(self) -> None:
+        if not self.persistent:
+            return
+        with self._worker_lock:
+            self._stop_worker_locked()
+
+    def _submit_persistent(self, text: str) -> str:
+        token = self._read_token()
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        with self._worker_lock:
+            if not self._worker_alive():
+                self._start_worker_locked()
+            process = self._process
+            responses = self._responses
+            try:
+                process.stdin.write(token + "\n" + payload + "\n")
+                process.stdin.flush()
+            except (OSError, ValueError) as exc:
+                self._stop_worker_locked()
+                raise RuntimeError(
+                    "text-helper persistent client write failed: %s" % exc) from exc
+            try:
+                line = responses.get(timeout=self.timeout)
+            except queue.Empty as exc:
+                self._stop_worker_locked()
+                raise RuntimeError(
+                    "text-helper persistent client timed out") from exc
+            if line is None:
+                status = process.poll()
+                self._stop_worker_locked()
+                raise RuntimeError(
+                    "text-helper persistent client exited%s"
+                    % ("" if status is None else " with status %s" % status))
+            if not (line.startswith("OK:") or line.startswith("ERR:")):
+                self._stop_worker_locked()
+            return line
+
+    @staticmethod
+    def _validate_submit(raw: bytes, line: str) -> bool:
         if line == "OK:bytes=%d" % len(raw):
             return True
         if line.startswith("ERR:"):
@@ -209,6 +336,16 @@ class TextHelperClipboard:
             # Any other positive acknowledgement is not trustworthy.
             raise RuntimeError("text-helper byte count did not match the committed text")
         raise RuntimeError("text-helper did not acknowledge the text commit")
+
+    def __call__(self, text: str) -> bool:
+        raw = text.encode("utf-8")
+        if len(raw) > HELPER_MAX_TEXT_BYTES:
+            return False
+        if self.persistent:
+            line = self._submit_persistent(text)
+        else:
+            line = self._run("submit", self._read_token(), text)
+        return self._validate_submit(raw, line)
 
 
 class UinputError(Exception):
@@ -968,11 +1105,12 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     if args.clipboard_token_file and not args.clipboard_helper:
         print("ERROR: --clipboard-token-file requires --clipboard-helper", file=sys.stderr)
         return 2
-    touch = keyboard = None
+    touch = keyboard = clipboard = None
     try:
         touch, keyboard = create_devices(
             args.n, args.width, args.height, suffix=args.device_suffix)
-        clipboard = (TextHelperClipboard(args.n, token_file=args.clipboard_token_file)
+        clipboard = (TextHelperClipboard(args.n, token_file=args.clipboard_token_file,
+                                         persistent=True)
                      if args.clipboard_helper else None)
         bridge = InputBridge(
             touch, keyboard, args.width, args.height, clipboard=clipboard)
@@ -986,6 +1124,14 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
     _install_signal_handlers()
+    if clipboard is not None:
+        try:
+            # Warm app_process while the input server starts accepting requests.
+            # Failure is non-fatal here: the first P/C will retry and report an
+            # explicit CLIPBOARD_FAILED response if startup is still broken.
+            clipboard.start()
+        except Exception as exc:
+            print("WARNING: text-helper warm-up failed: %s" % exc, file=sys.stderr, flush=True)
     status = 0
     if args.stdio:
         try:
@@ -996,6 +1142,12 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             except Exception as exc:
                 print("ERROR: cleanup: %s" % exc, file=sys.stderr)
                 status = 1
+            if clipboard is not None:
+                try:
+                    clipboard.close()
+                except Exception as exc:
+                    print("ERROR: cleanup: %s" % exc, file=sys.stderr)
+                    status = 1
         return status
     path = args.socket or DEFAULT_SOCKET_TEMPLATE.format(n=args.n)
     server = None
@@ -1029,6 +1181,12 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         except Exception as exc:
             print("ERROR: cleanup: %s" % exc, file=sys.stderr)
             status = 1
+        if clipboard is not None:
+            try:
+                clipboard.close()
+            except Exception as exc:
+                print("ERROR: cleanup: %s" % exc, file=sys.stderr)
+                status = 1
     return status
 
 
