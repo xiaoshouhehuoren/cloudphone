@@ -8370,6 +8370,25 @@ def stage_probe_copy(name, inside, apk):
     return staged
 
 
+def restore_reset_touch_input(name):
+    """重置后重新登记 uinput 设备并恢复受控 IME。
+
+    wx-start 只负责容器和 Android；uinput 的节点、配置、helper、令牌由
+    g98-wx-touchd@N 的 ExecStartPost 幂等 provision。重置清过 /data 并重启容器，
+    若不复跑这个单元，默认输入法会停回 LatinIME 且文本网关无令牌。
+    """
+    if touch_backend_for(name) != 'uinput':
+        return
+    unit = 'g98-wx-touchd@%s.service' % name[2:]
+    reset_command(['systemctl', 'restart', unit], timeout=180)
+    if reset_command(['systemctl', 'is-active', unit]) != 'active':
+        raise RuntimeError('重置后触摸桥未恢复 ' + unit)
+    ime = reset_command(
+        ['docker', 'exec', name, 'settings', 'get', 'secure', 'default_input_method'])
+    if ime != 'com.g98.texthelper/.G98InputMethodService':
+        raise RuntimeError('重置后默认输入法未恢复受控 G98 helper ' + ime[:80])
+
+
 def initialize_reset_phone(name, apk, values=None, probe_apk=None):
     from cloudphone_api import restore_net_for, adopt_camera_for
     values = phone_setup.validated(values or {})
@@ -8404,6 +8423,9 @@ def initialize_reset_phone(name, apk, values=None, probe_apk=None):
     for pkg in ((WECHAT_PKG,) if work else ()) + (AGENT_PKG,):
         installed_apk(name, pkg)
     reset_command(cmd + ['input', 'keyevent', '224'])
+    # 必须放在容器启动、应用装好之后：provision 会把受控 IME 设回默认并
+    # 把令牌/helper 客户端写进新 /data；仅改 wx-start 的默认 IME 不够。
+    restore_reset_touch_input(name)
 
 
 def setup_blocker():
@@ -8673,8 +8695,9 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
     if mode == 'deep':
         progress('正在重建容器')
         reset_command(['docker', 'rm', cid], timeout=60)
-    elif not creating:
-        reset_command(['docker', 'start', cid], timeout=90)
+    # simple 也由 initialize_reset_phone → wx-start.sh 启动：locked rootfs
+    # 的 MIUI 身份属性必须在那次启动挂盘前由同一入口确保，不能再直接
+    # docker start 绕过。
     progress('正在初始化 Android、网络和应用')
     initialize_reset_phone(name, apk, values, root / 'apk/g98-probe.apk')
     new_id, online = reset_target(name, root)

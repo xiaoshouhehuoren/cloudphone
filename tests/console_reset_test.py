@@ -92,6 +92,7 @@ class ProbeResetTests(unittest.TestCase):
         self.probe_apk.write_bytes(b'probe-bytes')
         self.wechat_apk = self.root / 'wechat879.apk'
         self.wechat_apk.write_bytes(b'wechat-bytes')
+        self.default_ime = 'com.g98.texthelper/.G98InputMethodService'
         self.installed = set()
         self.calls = []
 
@@ -111,6 +112,12 @@ class ProbeResetTests(unittest.TestCase):
 
     def command(self, args, timeout=30):
         self.calls.append(args)
+        if args[:2] == ['systemctl', 'restart']:
+            return ''
+        if args[:2] == ['systemctl', 'is-active']:
+            return 'active'
+        if args == ['docker', 'exec', 'wx2', 'settings', 'get', 'secure', 'default_input_method']:
+            return self.default_ime
         if args[:4] == ['docker', 'exec', 'wx2', 'sh'] and args[4] == '-c':
             # 模拟容器内 cp：容器路径换成宿主路径
             console.data_path('wx2', '/data/local/g98/probe.apk').parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +172,24 @@ class ProbeResetTests(unittest.TestCase):
         self.assertNotIn(PROBE, self.installed)
         self.assertFalse((self.root / 'wx2/local/g98/probe.apk').exists())
 
+    def test_uinput_reset_reprovisions_touch_and_helper_ime(self):
+        self.seed_wechat()
+        with patch.object(console, 'touch_backend_for', return_value='uinput'):
+            self.run_init()
+        self.assertIn(['systemctl', 'restart', 'g98-wx-touchd@2.service'], self.calls)
+        self.assertIn(['systemctl', 'is-active', 'g98-wx-touchd@2.service'], self.calls)
+        self.assertIn(['docker', 'exec', 'wx2', 'settings', 'get', 'secure',
+                       'default_input_method'], self.calls)
+        self.assertLess(self.calls.index(['docker', 'exec', 'wx2', 'input', 'keyevent', '224']),
+                        self.calls.index(['systemctl', 'restart', 'g98-wx-touchd@2.service']))
+
+    def test_uinput_reset_rejects_latinime_default(self):
+        self.seed_wechat()
+        self.default_ime = 'com.android.inputmethod.latin/.LatinIME'
+        with patch.object(console, 'touch_backend_for', return_value='uinput'):
+            with self.assertRaisesRegex(RuntimeError, '默认输入法未恢复'):
+                self.run_init()
+
 
 class ResetTests(unittest.TestCase):
     def setUp(self):
@@ -200,6 +225,7 @@ class ResetTests(unittest.TestCase):
         shutil.copytree(self.root / 'seed', self.data, dirs_exist_ok=True, ignore=shutil.ignore_patterns('vendor'))
         (stage / 'persona-registry.json').rename(self.root / 'persona-registry.json')
         self.running = True
+        self.direct_starts = 0
         self.info = dict(Id='abc', Name='/wx2', Config={'Image': 'redroid'},
                          Mounts=[dict(Destination='/data', Type='bind', Source=str(self.data)),
                                  dict(Destination='/root.img', Source='/srv/rootfs/wx2/rootfs.ext4')])
@@ -229,6 +255,7 @@ class ResetTests(unittest.TestCase):
         elif args == ['docker', 'rm', 'abc']:
             self.info['Id'] = 'def'
         elif args == ['docker', 'start', 'abc']:
+            self.direct_starts += 1
             self.running = True
         elif args == ['bash', '/srv/redroid/wx-start.sh', '2']:
             self.running = True
@@ -255,6 +282,13 @@ class ResetTests(unittest.TestCase):
         self.assertTrue(self.running)
         self.assertFalse((self.data / 'private').exists())
         self.assertFalse((self.root / '.reset-wx2').exists())
+
+    def test_simple_reset_starts_only_through_wx_start(self):
+        # initialize_reset_phone is the single entry point that launches
+        # wx-start; a raw docker start would bypass the offline MIUI props.
+        self.reset()
+        self.assertEqual(self.direct_starts, 0)
+        self.assertTrue(self.running)
 
     def test_never_restore_employee_after_failure(self):
         with patch.object(console, 'initialize_reset_phone', side_effect=RuntimeError('boot')):

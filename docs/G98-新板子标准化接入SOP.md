@@ -38,6 +38,10 @@ tar -xzf g98_recovery_bundle_latest.tar.gz -C /
    - `build/wx-start.sh` 的 `ensure_sogou_ime` 会在每次 `wxN` 启动时幂等安装并 `ime enable`；恢复包必须携带 `apks/sogou.apk`，恢复时复制到 `/srv/redroid/apk/sogou.apk`。
    - **只启用，不切默认**：`default_input_method` 必须仍是受控文本 helper `com.g98.texthelper/.G98InputMethodService`（维护降级时为 `LatinIME`）。把默认切到搜狗会绕过 G98 的受控文本通路，不是本规范的要求。
 
+4. **MIUI 14 版本属性（所有 wxN 的强制基线）**：每台新板、新容器、重建或 simple/deep reset 后的 `wxN` 必须为 `ro.miui.ui.version.name=V140`、`ro.miui.ui.version.code=14`。新版 `build/wx-start.sh` 的 `ensure_rootfs_miui14_props` 会在容器 start/create 前幂等确保 locked rootfs 的 `/vendor/build.prop` 两键（首次缺失才离线挂盘追加并备份；冲突拒绝启动），boot 后用 `verify_running_miui14_props` 回读校验。**禁止绕过 `wx-start.sh` 直接 `docker start`** 来规避离线固化；也不能只依赖旧的 `host/g98-miui14-props.sh` 一次性修补。
+   - 新板导入恢复包时必须使用含该逻辑的 `wx-start.sh`；console 的 reset 入口已统一调用它，并在初始化末尾对 uinput 实例重启 `g98-wx-touchd@N` 重新 provision，确保默认输入法是 G98 helper。
+   - 验收：`docker exec wxN getprop ro.miui.ui.version.name`=`V140`、`getprop ro.miui.ui.version.code`=`14`；`default_input_method` 仍为 `com.g98.texthelper/.G98InputMethodService`。实现/证据见 `docs/G98-架构与验证.md` 与 `docs/evidence/miui14-props-auto-persist-2026-12-18.txt`。
+
 ### 步骤 2：为新板子生成全新独立设备身份与代理出口（红线）
 > **严禁复用旧板子的 `/srv/redroid/wx-identities.conf`！** 每块新板子的 5 台云手机必须重新生成独立的 IMEI / Android ID / MAC / 序列号 / Wi-Fi BSSID，并在 `/etc/g98/egress.conf` 配置独立的 5 条代理出口。
 
@@ -84,6 +88,8 @@ for i in 1 2 3 4 5; do
   docker exec wx$i pm path com.sohu.inputmethod.sogou
   docker exec wx$i ime list -s | grep -Fx 'com.sohu.inputmethod.sogou/.SogouIME'
   test "$(docker exec wx$i settings get secure default_input_method | tr -d '\r')" = 'com.g98.texthelper/.G98InputMethodService'
+  test "$(docker exec wx$i getprop ro.miui.ui.version.name | tr -d '\r')" = 'V140'
+  test "$(docker exec wx$i getprop ro.miui.ui.version.code | tr -d '\r')" = '14'
 done
 
 # 阿里云 XSHHR 容器内执行端到端冒烟（必须 SUMMARY: PASS）

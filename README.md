@@ -79,6 +79,8 @@
 
 - 2026-12-18 18:41–18:50 +08:00：wx1–wx5 全部补上 MIUI 14 版本属性 `ro.miui.ui.version.name=V140`、`ro.miui.ui.version.code=14`。locked rootfs 是只读 ext4，新宿主工具 `host/g98-miui14-props.sh` 逐台 `systemctl stop` 后离线 loop 挂 `/srv/rootfs/wxN/rootfs.ext4` 追加 `/vendor/build.prop`，备份原文件再重启；五台 `getprop` 实测 `V140`/`14`、容器 boot/running、型号/fingerprint/安全补丁/密钥后端均保持原值。过程中发现 `PartOf` 只随 stop 停 `g98-wx-touchd@N` 不会随 start 自动拉起，已立即恢复全部 touch bridge 并改工具显式 start+检查；最终五台 `g98-wx@`、`g98-wx-touchd@` 全 active。离线新增 `tests/test_miui14_props.py` 通过；全套 unittest 110 项 + bridge 48 项 + Node 19 项通过。说明/回滚/实测证据见 `docs/G98-架构与验证.md`、`docs/evidence/miui14-props-rollout-2026-12-18.txt`。只证明了属性回读，不代表微信风控环境异常已消失。
 
+- 2026-12-18 19:28–19:41 +08:00：MIUI 14 两个版本属性改为**默认自动固化**。`wx-start.sh` 在已有容器 start、新 container create、simple/deep reset 共用的启动链中，先幂等检查 locked rootfs 的 `/vendor/build.prop`，缺失才停容器后离线挂载追加并备份，冲突值拒绝启动；容器 boot 后再回读 `V140/14` 才继续，不能靠容器内只读 `setprop` 或运行时写 `ro.*`。console reset 统一经 `initialize_reset_phone` 调生产 `wx-start.sh`，不再 raw `docker start` 绕过；并在初始化末尾对 uinput 实例重跑 `g98-wx-touchd@N`（`uinput_provision up`），否则重置会停回 LatinIME 且无文本网关令牌。wx5 实际 stop/start 灰度验证自动生效；发现并修复上述 reset 的默认 IME 回归后，生产已部署最终 console `c720e4f4…`、wx-start `3d0eb611…`，五台 `V140/14`、默认/当前输入法均为 G98 helper、`g98-wx-touchd@1..5` 全 active。测试：unittest 110 + bridge 48 + `console_reset_test.py` Python 36 & Node 12 全过。未对已登录实例清数据做破坏性 reset，也未验证对微信风控的影响；证据 `docs/evidence/miui14-props-auto-persist-2026-12-18.txt`，说明/回滚见 `docs/G98-架构与验证.md`。
+
 ## 许可
 
 内部工程记录，按现状提供。

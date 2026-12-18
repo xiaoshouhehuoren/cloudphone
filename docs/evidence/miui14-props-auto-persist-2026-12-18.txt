@@ -1,0 +1,129 @@
+G98 新起/重置容器自动固化 MIUI 14 身份属性 + reset 触摸重登记 实证
+时间：2026-12-18 19:28–19:41 +08:00
+目标：把已部署的 MIUI 14 版本标识写进 wx-start 默认启动链，使未来新起、
+重建、重置的实例自动具备；并按用户要求将改动推送 GitHub。
+
+一、代码改动
+1. build/wx-start.sh
+   - 三个实例 profile 都带 MIUI14_NAME=V140、MIUI14_CODE=14。
+   - 新增 ensure_rootfs_miui14_props：在 locked rootfs 每次启动前幂等检查
+     /vendor/build.prop；已有正确两键且值一致 → ALREADY_PRESENT；缺失 →
+     等旧 loop 释放（最多约 20s），loop mount rw 到 /mnt/g98-miui14-$c，
+     备份原文件到 /root/backup/g98-miui14-props-auto/$c，保留 mode/owner
+     追加两行；同名不同值拒绝启动。退出 trap 与正常路径使用脚本级
+     MIUI14_MOUNT_DIR/MIUI14_MOUNTED，避免 local 变量丢失导致未卸载。
+   - 已有实例停容器后调用 ensure 再 docker start；无容器/新 rootfs 路径
+     在 create 之前调用 ensure；rootfs 为 rw ext4 时可回退 chmod 写入。
+   - boot 完成后、root/APEX 只读验收与 runtime hygiene 之前执行
+     verify_running_miui14_props：getprop 回读必须 V140/14 才继续。
+   - 新文件 SHA-256 3d0eb61139487cd88494e59208be589ba82c5ab5e49b573b12b5f8cc07b83524；
+     build/wx-start.deployed.sh 同步同哈希，host/v4l2-hardening/SHA256SUMS 同步。
+2. host/console3.board.py
+   - reset_transaction 的 simple/deep/create 都经 initialize_reset_phone 内的
+     生产 /srv/redroid/wx-start.sh 启动；删除 simple reset 的 raw docker start，
+     不会再绕过 MIUI 离线固化。
+   - 新增 restore_reset_touch_input(name)：uinput 实例在初始化收尾
+     （input keyevent 224 之后）执行 systemctl restart g98-wx-touchd@N，
+     要求 is-active=active 且 settings get secure default_input_method 已回到
+     com.g98.texthelper/.G98InputMethodService，否则 reset 失败。
+     原因：重置清/换 /data 并重建容器后，uinput 设备、helper、令牌、IME
+     绑定必须由该单元 ExecStartPost 的 uinput_provision up 重新登记；仅靠
+     wx-start 会把默认 IME 设回 LatinIME，文本网关没有新令牌。
+   - 最终 SHA-256 c720e4f4a67657a86749732295c8beb2c050d7703c6139ebbaccc5e3c5c9a677
+     （453045 B / 8860 行）；manifest repo_console3_reference 同步。
+3. tests/console_reset_test.py 新增 2 项：uinput reset 必须按
+   keyevent 224 → systemctl restart g98-wx-touchd@2 → is-active → 回读默认 IME helper
+   的顺序执行；回读仍 LatinIME 时 reset 必须抛错。共 36 项通过。
+4. tests/test_miui14_props.py 新增实际 wx-start 追加函数测试和 reset/固定入口
+   静态断言；独立运行输出 MIUI14_PROPS_REGRESSION_OK。
+
+二、离线验证（本地，全部通过）
+- python3 -m unittest discover -s tests：Ran 110 tests OK。
+- python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py'：
+  Ran 48 tests OK。
+- cd /mnt/c/Users/rosetta/Desktop/g98 && python3 cloudphone/tests/console_reset_test.py：
+  Python Ran 36 tests OK；内嵌 Node tests 12、pass 12、fail 0。
+- python3 tests/locked_boot_test.py：LOCKED_BOOT_REGRESSION_OK。
+- python3 host/v4l2-hardening/verify_sources.py：
+  AT_V4L2_SOURCE_CONSISTENCY_OK at_sums=5 v4l2_sums=8。
+- python3 tests/test_miui14_props.py：MIUI14_PROPS_REGRESSION_OK。
+- bash -n build/wx-start.sh、python3 -m py_compile host/console3.board.py 通过。
+- 另做 bash -n / python3 -B py_compile 校验待部署文件。
+
+三、真实文件系统隔离测试（不碰生产容器或 /data）
+- 从生产同内容 wx-start 的 MIUI 函数抽取执行；用两个临时 96 MiB ext4 文件模拟
+  locked rootfs，/vendor/build.prop mode 0600、初始不含 MIUI 键。
+- 首次发现取消路径 trap 依赖函数 local 变量而报 mnt unbound、未 umount；已
+  修成 MIUI14_MOUNT_DIR/MIUI14_MOUNTED 后二次实测：
+  MIUI14_AUTO_ISOLATED_TEST_OK orig_miui_count=0 conflict_rc=1。
+  可验证首次 APPENDED、二次 ALREADY_PRESENT 且字节不变、备份 orig/sha 正确、
+  冲突 V130 拒绝且不改文件，挂载已释放；已清理临时文件/挂载。
+
+四、生产部署（第一次）2026-12-18 19:28:47–19:28:51 +08:00
+- 改前生产：/root/console3.py=741f6ade180904cc9e2671239c8c68ba95040f4aa320700123362229779ea652；
+  /srv/redroid/wx-start.sh=7bd626231abb82820c6233be4df6e9e3cdbe3b542060d7a6e56ee86d59d0e8ef。
+- 备份：/root/console3.py.before-persist-20261218-192847（旧741f）；
+  /srv/redroid/wx-start.sh.before-persist-20261218-192847（旧7bd626）。
+- 上传、py_compile/bash -n 后原子替换，重启 g98-dashboard。
+- 19:28:51 验证：生产 console=a586272c...（旧版）、wx-start=3d0eb611...，
+  dashboard active/running MainPID=327407 NRestarts=0，日志 g98 console on 8099 tls=True；
+  wx1–wx5 running，getprop V140/14。PERSIST_DEPLOY_OK。
+
+五、wx5 容器 stop/start 灰度（只重启 wx5，不清 /data）
+- 选 wx5 原因：journal 最近 20000 行无 wx5 输入记录；wx1/2 最近输入约18:23，
+  wx3 14:48；RTC 最近仅 wx1/2 且已 idle。未触碰微信登录数据。
+- 19:29:47 开始：wx5 容器 id=e82dec30790037410f7a4546ee01b84c7cd5b90f49b353897ca6b550b29dc79a；
+  改前 StartedAt=2026-12-18T10:41:21.535777175Z。
+- docker stop -t 30 wx5：running=false，rootfs loop_attached=0。
+- 直接运行生产 bash /srv/redroid/wx-start.sh 5，rc=0；日志前两行：
+  MIUI14_PROPS_ALREADY_PRESENT
+  wx5: MIUI14_PROPS_OK name=V140 code=14
+- 改后同一容器 id，StartedAt=2026-12-18T11:30:19.77145474Z，running=true，
+  sys.boot_completed=1；rootfs loop_attached=1（运行容器持有），挂载点已消失；
+  WeChat 包路径存在；dashboard active/NRestarts=0；wx1–4 未重启（Up约45–48min），
+  wx5 Up约1min。PERSIST_CANARY_WX5_OK。
+- 说明：未对已登录的 wx1–wx5 执行真实 simple/deep reset（会清数据）。新容器
+  create 分支以同一 ensure 函数真实 fs 隔离测试 + 实际 stopped 启动 + 单测顺序
+  验证，未新建/删除生产容器。
+
+六、灰度暴露并修复的 reset 默认 IME 回归
+- 19:31 canary 输出显示 wx5 默认输入法为 com.android.inputmethod.latin/.LatinIME。
+  19:34 只读核查：wx1–4 default/current 均 G98 helper 且 mHaveConnection=true、
+  mBoundToMethod=true；wx5 仅 default/current LatinIME，enabled 仍含 Sogou 与
+  G98 helper。说明 g98-wx-touchd@5 的 provision 自 18:50 后未重跑，wx-start 把默认
+  IME 设回 LatinIME。检查 reset 路径确认 initialize_reset_phone 未重跑触摸单元，
+  这是重置后可能遗留的既有缺口；已按上文代码改动补上，并测试。
+- 19:35:17 先恢复生产 wx5：systemctl restart g98-wx-touchd@5。19:35:20 新 MainPID=533821；
+  journal：provisioned wx5: nodes=2 configs=2 helper=managed；ready file
+  /run/g98/wx-touch-5.ready；provisioning ready；unix /run/g98/wx-touch-5.sock；
+  tcp 127.0.0.1:18105。默认输入法回读为 G98 helper，mCurMethodId 同值、
+  mHaveConnection=true mBoundToMethod=true。
+
+七、生产部署（第二次：补 reset 重登记）2026-12-18 19:39:25–19:39:29 +08:00
+- 改前生产 console=a586（第一次版本）；上传新版到 /tmp，校验哈希与 py_compile；
+  备份 /root/console3.py.before-reset-touch-20261218-1939（sha=a586...）。
+- 原子安装为 /root/console3.py（c720... / 453045B / 8860 行），重启 dashboard。
+- 19:39:29 验证：dashboard active/running MainPID=659375 NRestarts=0，
+  ExecMainStartTimestamp=19:39:26；wx-start 仍3d0；wx1–5 running 且默认 IME 全 G98；
+  g98-wx-touchd@1..5 active。PERSIST_DEPLOY2_OK。
+
+八、最终复核 19:41:09 +08:00（只读）
+- /root/console3.py=c720e4f4...，/srv/redroid/wx-start.sh=3d0eb611...。
+- g98-dashboard active/running MainPID=659375 NRestarts=0。
+- /proc/659375/environ：G98_TOUCH_BACKEND=inputd，
+  G98_TOUCH_BACKEND_BY_INSTANCE=wx1=uinput,wx2=uinput,wx3=uinput,wx4=uinput,wx5=uinput。
+- 五台 wxN：running=true、ro.miui.ui.version.name=V140、code=14；
+  settings default_input_method 与 dumpsys mCurMethodId 均
+  com.g98.texthelper/.G98InputMethodService；mHaveConnection=true、mBoundToMethod=true；
+  g98-wx-touchd@N active。PERSIST_FINAL_VERIFY_OK。
+- 边界：已证明 wx-start 自动固化、wx5 实际 stop/start 生效、reset 单元测试与
+  wx5 实际 touch 重新 provision 成功；未清空真实实例数据做破坏性 reset，也未
+  验证 MIUI 属性对微信风控/-106 的影响（属性主要是版本标识，环境风控另论）。
+
+九、回滚线索
+- console：备份 1 = a586...（before-persist-20261218-192847）；
+  备份 2 = c720 之前的 a586（before-reset-touch-20261218-1939）。按需要复制回
+  /root/console3.py 后 systemctl restart g98-dashboard。
+- wx-start：复制 /srv/redroid/wx-start.sh.before-persist-20261218-192847 回
+  /srv/redroid/wx-start.sh（755）并重启 dashboard 无需；后续新启动会回到旧行为。
+  代码仓回滚相应 commit 并重跑测试。生产当前未执行回滚。

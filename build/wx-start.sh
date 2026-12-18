@@ -21,6 +21,7 @@ case "$PROFILE" in
     BRAND=Redmi; DEVICE_LABEL="Redmi K50"
     PLATFORM=mt6895; DT_MODEL="Xiaomi Redmi K50"; DT_COMPAT_SOC="mediatek,mt6895"
     BUILD_ID=TP1A.220624.014; BUILD_INC=V14.0.8.0.TLNCNXM
+    MIUI14_NAME=V140; MIUI14_CODE=14
     # Official MIUI 14 China stable (Android 13) fingerprint for Redmi K50 (rubens);
     # can still be overridden via G98_K50_FINGERPRINT if a newer stock dump is supplied.
     FP=${G98_K50_FINGERPRINT:-Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys}
@@ -35,6 +36,7 @@ case "$PROFILE" in
     BRAND=Redmi; DEVICE_LABEL="Redmi K50 Pro"
     PLATFORM=mt6983; DT_MODEL="Xiaomi Redmi K50 Pro"; DT_COMPAT_SOC="mediatek,mt6983"
     BUILD_ID=TKQ1.221114.001; BUILD_INC=V14.0.6.0.TMCCNXM
+    MIUI14_NAME=V140; MIUI14_CODE=14
     FP=Xiaomi/matisse/matisse:13/TKQ1.221114.001/V14.0.6.0.TMCCNXM:user/release-keys
     ;;
   fuxi)
@@ -42,6 +44,7 @@ case "$PROFILE" in
     BRAND=Xiaomi; DEVICE_LABEL="Xiaomi 12"
     PLATFORM=kalama; DT_MODEL="Xiaomi 12"; DT_COMPAT_SOC="qcom,kalama"
     BUILD_ID=TKQ1.221114.001; BUILD_INC=V14.0.9.0.TMCCNXM
+    MIUI14_NAME=V140; MIUI14_CODE=14
     FP=Xiaomi/fuxi/fuxi:13/TKQ1.221114.001/V14.0.9.0.TMCCNXM:user/release-keys
     ;;
   *)
@@ -50,6 +53,10 @@ case "$PROFILE" in
     ;;
 esac
 DEVICE_LABEL=${DEVICE_LABEL:-$MODEL}
+MIUI14_PROPERTIES=(
+  "ro.miui.ui.version.name=$MIUI14_NAME"
+  "ro.miui.ui.version.code=$MIUI14_CODE"
+)
 read -r S M P A < <(awk -v c="$C" '$1==c {print $2, $3, $4, $5}' "$CONF")
 [ -n "${S:-}" ] && [ -n "${A:-}" ] || { echo "no identity for $C" >&2; exit 1; }
 cp_file() {
@@ -1032,6 +1039,122 @@ ensure_runtime_hygiene() {
   fi
 }
 
+miui14_properties_present() {
+  local target=$1 kv
+  for kv in "${MIUI14_PROPERTIES[@]}"; do
+    grep -Fxq -- "$kv" "$target" || return 1
+  done
+}
+
+append_miui14_properties() {
+  local target=${1:?target build.prop required}
+  local kv key missing=0
+  if [ ! -f "$target" ] || [ ! -r "$target" ] || [ ! -w "$target" ]; then
+    echo "MIUI14_PROPS_ERROR target missing or not writable: $target" >&2
+    return 1
+  fi
+  for kv in "${MIUI14_PROPERTIES[@]}"; do
+    key=${kv%%=*}
+    if grep -qE "^${key}=" -- "$target" && ! grep -Fxq -- "$kv" "$target"; then
+      echo "MIUI14_PROPS_ERROR $key already has a different value in $target" >&2
+      return 1
+    fi
+  done
+  for kv in "${MIUI14_PROPERTIES[@]}"; do
+    grep -Fxq -- "$kv" "$target" || missing=$((missing + 1))
+  done
+  if [ "$missing" -eq 0 ]; then
+    echo "MIUI14_PROPS_ALREADY_PRESENT"
+    return 0
+  fi
+  printf '\n# G98 MIUI 14 version identity\n' >> "$target"
+  for kv in "${MIUI14_PROPERTIES[@]}"; do
+    if ! grep -Fxq -- "$kv" "$target"; then
+      printf '%s\n' "$kv" >> "$target"
+    fi
+  done
+  for kv in "${MIUI14_PROPERTIES[@]}"; do
+    if ! grep -Fxq -- "$kv" "$target"; then
+      echo "MIUI14_PROPS_ERROR verify failed for $kv" >&2
+      return 1
+    fi
+  done
+  echo "MIUI14_PROPS_APPENDED"
+}
+
+# locked 容器的 /vendor/build.prop 在只读 ext4 rootfs 里，setprop ro.* 或启动后
+# 直接改文件都不能成为下一次 boot 的身份。所有新建/重建/重置启动都必须在
+# 容器挂载该镜像之前离线补齐；已存在同键不同值则拒绝启动，避免静默改机型。
+ensure_rootfs_miui14_props() {
+  local c=$1
+  local img="/srv/rootfs/$c/rootfs.ext4"
+  local mnt="/mnt/g98-miui14-$c"
+  local backup="/root/backup/g98-miui14-props-auto/$c"
+  if [ "$image_locked" != 1 ]; then
+    return 0
+  fi
+  [ -f "$img" ] && [ -s "$img" ] || { echo "$c: missing locked rootfs image $img" >&2; return 1; }
+  for _ in $(seq 1 40); do
+    [ -z "$(losetup -j "$img" 2>/dev/null || true)" ] && break
+    sleep 0.5
+  done
+  if [ -n "$(losetup -j "$img" 2>/dev/null || true)" ]; then
+    echo "$c: rootfs image is already attached: $img" >&2
+    return 1
+  fi
+  if mountpoint -q "$mnt"; then
+    echo "$c: mountpoint already busy: $mnt" >&2
+    return 1
+  fi
+  mkdir -p "$mnt"
+  # cleanup_mount runs on subshell EXIT, after the function-local scope is
+  # unwound; keep the mount target in a subshell-visible variable so a failed
+  # append still unmounts instead of leaving the loop device busy.
+  MIUI14_MOUNT_DIR=$mnt
+  (
+    set -Eeuo pipefail
+    MIUI14_MOUNTED=0
+    cleanup_mount() {
+      local rc=$?
+      trap - EXIT
+      if [ "$MIUI14_MOUNTED" = 1 ]; then
+        sync >/dev/null 2>&1 || true
+        umount "$MIUI14_MOUNT_DIR" >/dev/null 2>&1 || true
+      fi
+      exit "$rc"
+    }
+    trap cleanup_mount EXIT
+    mount -o loop,rw "$img" "$MIUI14_MOUNT_DIR"
+    MIUI14_MOUNTED=1
+    target="$MIUI14_MOUNT_DIR/vendor/build.prop"
+    [ -f "$target" ] || { echo "$c: missing $target on rootfs" >&2; exit 1; }
+    if ! miui14_properties_present "$target"; then
+      mkdir -p "$backup"
+      if [ ! -f "$backup/vendor.build.prop.orig" ]; then
+        original_sha=$(sha256sum "$target" | awk '{print $1}')
+        cp -a "$target" "$backup/vendor.build.prop.orig"
+        printf '%s  /vendor/build.prop\n' "$original_sha" > "$backup/original.sha256"
+      fi
+    fi
+    append_miui14_properties "$target"
+    sync
+    umount "$MIUI14_MOUNT_DIR"
+    MIUI14_MOUNTED=0
+    trap - EXIT
+  )
+}
+
+verify_running_miui14_props() {
+  local name code
+  name=$(docker exec "$C" getprop ro.miui.ui.version.name 2>/dev/null | tr -d '\r' || true)
+  code=$(docker exec "$C" getprop ro.miui.ui.version.code 2>/dev/null | tr -d '\r' || true)
+  if [ "$name" != "$MIUI14_NAME" ] || [ "$code" != "$MIUI14_CODE" ]; then
+    echo "$C: MIUI 14 props missing or wrong (got name=$name code=$code; expected $MIUI14_NAME/$MIUI14_CODE); stop it and rerun wx-start so the rootfs can be prepared offline" >&2
+    return 1
+  fi
+  echo "$C: MIUI14_PROPS_OK name=$name code=$code"
+}
+
 image_locked=${G98_IMAGE_LOCKED:-0}
 [ -f "/srv/redroid/$C.image_locked" ] && image_locked=1
 if [ "$image_locked" = 1 ]; then
@@ -1044,9 +1167,11 @@ fi
 ensure_boot_props
 if docker inspect "$C" >/dev/null 2>&1; then
   if [ "$(docker inspect -f '{{.State.Running}}' "$C")" != "true" ]; then
+    ensure_rootfs_miui14_props "$C"
     docker start "$C" >/dev/null 2>&1 || { docker rm -f "$C" >/dev/null 2>&1 || true; create; }
   fi
 else
+  ensure_rootfs_miui14_props "$C"
   create
 fi
 attach_tcp_keepalive
@@ -1064,6 +1189,9 @@ for i in $(seq 1 60); do
   sleep 3
 done
 [ "$B" = "1" ] || { echo "$C boot timeout" >&2; exit 1; }
+if [ "$image_locked" = 1 ]; then
+  verify_running_miui14_props
+fi
 if [ "$image_locked" = 1 ]; then
   if ! docker exec "$C" cat /proc/1/mountinfo | awk '
     $5 == "/" { root = ($6 ~ /^ro(,|$)/ && $3 ~ /^7:/) }
