@@ -77,6 +77,8 @@
 
 - 2026-12-18 17:52–17:54 +08:00：修复 uinput 拖动/滑动周期性卡顿。根因是 `console3` 的 WS 输入线程在每次移动时同步用 `docker exec ... dumpsys window displays` 读旋转，每 0.5 秒及每次 D/T 阻塞约 120ms，后面的指针事件排队形成约 140ms 级锯齿延迟。`touch_rotation_for_input()` 现在改为旋转缓存 stale-while-revalidate：热路径立即返回最近角度，过期后只起一个后台刷新线程；`/api/display` 仍同步强制刷新。修复前 warm 60Hz M 流 p90=89.0ms、max=137.7ms、mean=21.3ms；修复并重启后同流 p90=4.7ms、max=36.3ms、mean=3.1ms（120/120 事件落日志，响应间隔约 16ms）。生产 `/root/console3.py` 已更新为 `741f6ade…`（旧版备份 `/root/console3.py.before-touchrot-20261218-175255`，`g98-dashboard` active）。离线回归：仓库 unittest 110 项 + bridge 48 项 + Node 19 项全部通过。说明与残余冷启动限制见 `docs/evidence/uinput-touch-hotpath-2026-12-18.txt` 与 `docs/G98-架构与验证.md`。
 
+- 2026-12-18 18:41–18:50 +08:00：wx1–wx5 全部补上 MIUI 14 版本属性 `ro.miui.ui.version.name=V140`、`ro.miui.ui.version.code=14`。locked rootfs 是只读 ext4，新宿主工具 `host/g98-miui14-props.sh` 逐台 `systemctl stop` 后离线 loop 挂 `/srv/rootfs/wxN/rootfs.ext4` 追加 `/vendor/build.prop`，备份原文件再重启；五台 `getprop` 实测 `V140`/`14`、容器 boot/running、型号/fingerprint/安全补丁/密钥后端均保持原值。过程中发现 `PartOf` 只随 stop 停 `g98-wx-touchd@N` 不会随 start 自动拉起，已立即恢复全部 touch bridge 并改工具显式 start+检查；最终五台 `g98-wx@`、`g98-wx-touchd@` 全 active。离线新增 `tests/test_miui14_props.py` 通过；全套 unittest 110 项 + bridge 48 项 + Node 19 项通过。说明/回滚/实测证据见 `docs/G98-架构与验证.md`、`docs/evidence/miui14-props-rollout-2026-12-18.txt`。只证明了属性回读，不代表微信风控环境异常已消失。
+
 ## 许可
 
 内部工程记录，按现状提供。

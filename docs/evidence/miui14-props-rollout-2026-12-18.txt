@@ -1,0 +1,109 @@
+2026-12-18T18:50:33+08:00
+=== wx1 ===
+wx_unit=active airrm_unit=active
+running=true restarts=0 started=2026-12-18T10:42:34.615084904Z
+boot=1
+model=22041211AC incremental=V14.0.8.0.TLNCNXM fingerprint=Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys
+miui_name=V140 miui_code=14
+keystore=keymaster-4.1 keymint=keymint tee=trustonic
+root_opts=ro,seclabel,noatime
+vendor_sha=3899cf6aaafb3bf83f07c5c859608e5712a64c6cf71c16f9df92b6aa4bf71f05 size=3369 mode=600 0:0
+  # G98 MIUI 14 version identity
+  ro.miui.ui.version.name=V140
+  ro.miui.ui.version.code=14
+touchd_pids=3267480  bridge_pids=3268457
+backup_orig=dad3925149f7f003b8a2dadaccf441f1f9311f3c8d0212a319142663896d03da
+=== wx2 ===
+wx_unit=active airrm_unit=active
+running=true restarts=0 started=2026-12-18T10:46:20.031659781Z
+boot=1
+model=22041211AC incremental=V14.0.8.0.TLNCNXM fingerprint=Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys
+miui_name=V140 miui_code=14
+keystore=keymaster-4.1 keymint=keymint tee=trustonic
+root_opts=ro,seclabel,noatime
+vendor_sha=3899cf6aaafb3bf83f07c5c859608e5712a64c6cf71c16f9df92b6aa4bf71f05 size=3369 mode=600 0:0
+  # G98 MIUI 14 version identity
+  ro.miui.ui.version.name=V140
+  ro.miui.ui.version.code=14
+touchd_pids=3267515  bridge_pids=3268238
+backup_orig=dad3925149f7f003b8a2dadaccf441f1f9311f3c8d0212a319142663896d03da
+=== wx3 ===
+wx_unit=active airrm_unit=active
+running=true restarts=0 started=2026-12-18T10:43:49.855225786Z
+boot=1
+model=22041211AC incremental=V14.0.8.0.TLNCNXM fingerprint=Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys
+miui_name=V140 miui_code=14
+keystore=keymaster-4.1 keymint=keymint tee=trustonic
+root_opts=ro,seclabel,noatime
+vendor_sha=3899cf6aaafb3bf83f07c5c859608e5712a64c6cf71c16f9df92b6aa4bf71f05 size=3369 mode=600 0:0
+  # G98 MIUI 14 version identity
+  ro.miui.ui.version.name=V140
+  ro.miui.ui.version.code=14
+touchd_pids=3267534  bridge_pids=3268236
+backup_orig=dad3925149f7f003b8a2dadaccf441f1f9311f3c8d0212a319142663896d03da
+=== wx4 ===
+wx_unit=active airrm_unit=active
+running=true restarts=0 started=2026-12-18T10:45:06.13176931Z
+boot=1
+model=22041211AC incremental=V14.0.8.0.TLNCNXM fingerprint=Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys
+miui_name=V140 miui_code=14
+keystore=keymaster-4.1 keymint=keymint tee=trustonic
+root_opts=ro,seclabel,noatime
+vendor_sha=3899cf6aaafb3bf83f07c5c859608e5712a64c6cf71c16f9df92b6aa4bf71f05 size=3369 mode=600 0:0
+  # G98 MIUI 14 version identity
+  ro.miui.ui.version.name=V140
+  ro.miui.ui.version.code=14
+touchd_pids=3267549  bridge_pids=3268370
+backup_orig=dad3925149f7f003b8a2dadaccf441f1f9311f3c8d0212a319142663896d03da
+=== wx5 ===
+wx_unit=active airrm_unit=active
+running=true restarts=0 started=2026-12-18T10:41:21.535777175Z
+boot=1
+model=22041211AC incremental=V14.0.8.0.TLNCNXM fingerprint=Redmi/rubens/rubens:13/TP1A.220624.014/V14.0.8.0.TLNCNXM:user/release-keys
+miui_name=V140 miui_code=14
+keystore=keymaster-4.1 keymint=keymint tee=trustonic
+root_opts=ro,seclabel,noatime
+vendor_sha=3899cf6aaafb3bf83f07c5c859608e5712a64c6cf71c16f9df92b6aa4bf71f05 size=3369 mode=600 0:0
+  # G98 MIUI 14 version identity
+  ro.miui.ui.version.name=V140
+  ro.miui.ui.version.code=14
+touchd_pids=3324759  bridge_pids=3325340
+backup_orig=dad3925149f7f003b8a2dadaccf441f1f9311f3c8d0212a319142663896d03da
+=== host processes ===
+3325340      43 /usr/bin/python3 /srv/redroid/uinput_bridge.py 5 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx5.token
+3324759      44 /usr/bin/python3 /srv/redroid/wx-touchd.py 5 --tcp 127.0.0.1:18105 --uinput-script /srv/redroid/uinput_bridge.py --backend uinput --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx5.token --uinput-device-suffix= --ready-file /run/g98/wx-touch-5.ready
+3268236     131 /usr/bin/python3 /srv/redroid/uinput_bridge.py 3 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx3.token
+3268238     131 /usr/bin/python3 /srv/redroid/uinput_bridge.py 2 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx2.token
+3268370     131 /usr/bin/python3 /srv/redroid/uinput_bridge.py 4 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx4.token
+3268457     131 /usr/bin/python3 /srv/redroid/uinput_bridge.py 1 --stdio --width 1080 --height 2400 --device-suffix= --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx1.token
+3267480     132 /usr/bin/python3 /srv/redroid/wx-touchd.py 1 --tcp 127.0.0.1:18101 --uinput-script /srv/redroid/uinput_bridge.py --backend uinput --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx1.token --uinput-device-suffix= --ready-file /run/g98/wx-touch-1.ready
+3267515     132 /usr/bin/python3 /srv/redroid/wx-touchd.py 2 --tcp 127.0.0.1:18102 --uinput-script /srv/redroid/uinput_bridge.py --backend uinput --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx2.token --uinput-device-suffix= --ready-file /run/g98/wx-touch-2.ready
+3267534     132 /usr/bin/python3 /srv/redroid/wx-touchd.py 3 --tcp 127.0.0.1:18103 --uinput-script /srv/redroid/uinput_bridge.py --backend uinput --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx3.token --uinput-device-suffix= --ready-file /run/g98/wx-touch-3.ready
+3267549     132 /usr/bin/python3 /srv/redroid/wx-touchd.py 4 --tcp 127.0.0.1:18104 --uinput-script /srv/redroid/uinput_bridge.py --backend uinput --clipboard-helper --clipboard-token-file /var/lib/g98/uinput-provision/wx4.token --uinput-device-suffix= --ready-file /run/g98/wx-touch-4.ready
+=== touch journals tail ===
+--- g98-wx-touchd@1
+[wx-touchd wx1] provisioning ready
+[wx-touchd wx1] unix /run/g98/wx-touch-1.sock
+[wx-touchd wx1] tcp 127.0.0.1:18101
+Started g98-wx-touchd@1.service - G98 wx1 touch bridge.
+--- g98-wx-touchd@2
+[wx-touchd wx2] provisioning ready
+[wx-touchd wx2] unix /run/g98/wx-touch-2.sock
+[wx-touchd wx2] tcp 127.0.0.1:18102
+Started g98-wx-touchd@2.service - G98 wx2 touch bridge.
+--- g98-wx-touchd@3
+[wx-touchd wx3] provisioning ready
+[wx-touchd wx3] unix /run/g98/wx-touch-3.sock
+[wx-touchd wx3] tcp 127.0.0.1:18103
+Started g98-wx-touchd@3.service - G98 wx3 touch bridge.
+--- g98-wx-touchd@4
+[wx-touchd wx4] provisioning ready
+[wx-touchd wx4] unix /run/g98/wx-touch-4.sock
+[wx-touchd wx4] tcp 127.0.0.1:18104
+Started g98-wx-touchd@4.service - G98 wx4 touch bridge.
+--- g98-wx-touchd@5
+[wx-touchd wx5] provisioning ready
+[wx-touchd wx5] unix /run/g98/wx-touch-5.sock
+[wx-touchd wx5] tcp 127.0.0.1:18105
+Started g98-wx-touchd@5.service - G98 wx5 touch bridge.
+VERIFY_ALL_MIUI14_OK
