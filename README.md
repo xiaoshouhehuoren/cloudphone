@@ -75,6 +75,8 @@
 
 - 2026-12-18 16:08–16:14 +08:00：搜狗输入法 `20.21.1`（versionCode `2661`，APK SHA-256 `9340cff1a31c6a305d18b2c75e41e9f839def8735e11e116616b570742251d3b`）成为所有 wxN（含未来新建实例）的标准组件。`wx-start.sh` 的 `ensure_sogou_ime` 幂等确保已安装并进入 `ime list -s`，但**不替换默认输入法**；默认及当前连接仍是 G98 helper，受控文本通路不变。新板 `deploy/install.sh` 调用 `deploy/stage_sogou_ime.sh`：复用本板验证过哈希的 APK，否则从 GitHub Release `sogou-ime-20.21.1` 下载；恢复包强制带上 `apks/sogou.apk`。实际部署 wx1–wx5 时 wx3 首次遇到 `pm install` 报 Success 后 IME 服务尚未扫描完（`unrecognized IME ID`），于是增加最多 30 次、每次间隔 1 秒的重试并补回归测试。最终五台均为 `versionName=20.21.1`、`com.sohu.inputmethod.sogou/.SogouIME` 已启用、默认和当前绑定均为 `com.g98.texthelper/.G98InputMethodService`。测试：仓库 unittest 104 项 + bridge 48 项 = 152 项通过，Node 7+12 项通过，`locked_boot_test.py` 与 `verify_sources.py` 通过。证据见 `docs/evidence/sogou-ime-rollout-2026-12-18.txt`；板子脚本备份在 `/var/backups/g98-sogou-ime-20261218/wx-start.pre.sh`。
 
+- 2026-12-18 17:52–17:54 +08:00：修复 uinput 拖动/滑动周期性卡顿。根因是 `console3` 的 WS 输入线程在每次移动时同步用 `docker exec ... dumpsys window displays` 读旋转，每 0.5 秒及每次 D/T 阻塞约 120ms，后面的指针事件排队形成约 140ms 级锯齿延迟。`touch_rotation_for_input()` 现在改为旋转缓存 stale-while-revalidate：热路径立即返回最近角度，过期后只起一个后台刷新线程；`/api/display` 仍同步强制刷新。修复前 warm 60Hz M 流 p90=89.0ms、max=137.7ms、mean=21.3ms；修复并重启后同流 p90=4.7ms、max=36.3ms、mean=3.1ms（120/120 事件落日志，响应间隔约 16ms）。生产 `/root/console3.py` 已更新为 `741f6ade…`（旧版备份 `/root/console3.py.before-touchrot-20261218-175255`，`g98-dashboard` active）。离线回归：仓库 unittest 110 项 + bridge 48 项 + Node 19 项全部通过。说明与残余冷启动限制见 `docs/evidence/uinput-touch-hotpath-2026-12-18.txt` 与 `docs/G98-架构与验证.md`。
+
 ## 许可
 
 内部工程记录，按现状提供。

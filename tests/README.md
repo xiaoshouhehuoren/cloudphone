@@ -72,6 +72,6 @@ Windows 侧的封装：`run_verify_all.sh`（全量）、`run_verify.sh`（单�
     python3 -m unittest discover -s tests
     python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py'
 
-- 仓库 `tests/`：104 项通过，覆盖 provision、systemd、rollout、manifest、touch backend 等；其中 `test_sogou_ime.py` 9 项覆盖所有 wxN 的搜狗输入法幂等安装/启用、缺 APK 或安装失败时中止、enabled 列表校验、默认 IME 不被改动、`pm install` 后 IME 识别延迟时重试，以及 `ensure_sogou_ime` 在 LatinIME 默认赋值前执行。
-- `host/uinput-bridge/test_uinput_bridge.py`：48 项通过，含 g98-textclient 常驻 `serve` worker 的复用、token 热轮换不重启、未创建 token 时可预热、超时/异常清理与下一次重启、bridge 关闭清理等回归；2026-12-18 合计 152 项（另有 Node 测试 7+12 项）。
-- 端到端生产证据见 `docs/evidence/uinput-textclient-2026-12-18.txt` 与 `docs/evidence/sogou-ime-rollout-2026-12-18.txt`；说明与回滚见 `host/uinput-bridge/README.md` 的“g98-textclient 常驻 serve”小节。
+- 仓库 `tests/`：110 项通过，覆盖 provision、systemd、rollout、manifest、touch backend 等；其中 `test_sogou_ime.py` 9 项覆盖所有 wxN 的搜狗输入法幂等安装/启用、缺 APK 或安装失败时中止、enabled 列表校验、默认 IME 不被改动、`pm install` 后 IME 识别延迟时重试，以及 `ensure_sogou_ime` 在 LatinIME 默认赋值前执行；`test_touch_rotation_hot_path.py` 6 项覆盖旋转缓存新鲜命中不调用 dumpsys、过期缓存立即返回且仅一个后台刷新、显式 `/api/display` 同步刷新、短暂读取失败保留最后正确角度，以及触摸处理器不再走同步旋转读取。
+- `host/uinput-bridge/test_uinput_bridge.py`：48 项通过，含 g98-textclient 常驻 `serve` worker 的复用、token 热轮换不重启、未创建 token 时可预热、超时/异常清理与下一次重启、bridge 关闭清理等回归；2026-12-18 合计 158 项（另有 Node 测试 7+12 项）。
+- 端到端生产证据见 `docs/evidence/uinput-textclient-2026-12-18.txt`、`docs/evidence/sogou-ime-rollout-2026-12-18.txt` 与 `docs/evidence/uinput-touch-hotpath-2026-12-18.txt`；说明与回滚见 `host/uinput-bridge/README.md` 的“g98-textclient 常驻 serve”小节。

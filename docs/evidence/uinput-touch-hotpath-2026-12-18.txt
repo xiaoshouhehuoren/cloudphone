@@ -1,0 +1,71 @@
+G98 console3 触摸拖动热路径修复证据
+日期: 2026-12-18 +08:00
+目标实例: wx2（dashboard 为五实例共用进程；只改 /root/console3.py 并重启 dashboard）
+
+== 修复前（生产旧版 /root/console3.py） ==
+旧 SHA-256: 2173285e9bf51c24a02ef62079c453cfaf89fa4fbeb81572991f63fd76e543a8
+旧文件: /root/console3.py, 449986 bytes
+进程: g98-dashboard MainPID 3196445, active
+
+1) uinput UDS 基准（200 次新连接，M x=270 y=1800）
+wait_reply_ms p50=1.069 p90=1.493 p99=1.829 max=2.130
+total_ms      p50=1.116 p90=1.535 p99=1.875 mean=1.143
+TCP 持久连接 M total p50=0.572ms p90=0.817ms max=1.488ms
+
+2) docker exec wx2 dumpsys window displays（12 次）
+ms p50=120.7 min=99.1 max=139.9 mean=123.0
+输出 mCurrentRotation=ROTATION_0, 约 17250 bytes
+
+3) 真实 /ws/input?name=wx2，60Hz 连续 M x=270 y=1800，120 次，约 16ms/次（warm）
+ws sent=120 logged=120 elapsed=1.905s journal_rc=0
+send->journal-response lag ms: first=137.7 p50=1.8 p90=89.0 max=137.7 mean=21.3
+发送到 journald wx-touchd 记录的逐事件延迟呈约 0.5s 周期锯齿:
+首段 138 123 108 94 80 65 51 35 21 6 1 ... 随后重复约 125 110 95 ... 的批次。
+说明：dumpsys 同步阻塞 WS 读循环，后面的 pointermove 事件依次排队。
+
+== 代码修复 ==
+文件: cloudphone/host/console3.board.py
+新 SHA-256: 741f6ade180904cc9e2671239c8c68ba95040f4aa320700123362229779ea652
+字节数: 451715, 行数: 8837, py_compile 通过
+变更:
+- 新 touch_rotation_for_input: 命中缓存立即返回；超过 1s 只启动一个后台 daemon 刷新。
+- touch_display_rotation 保留同步刷新，供 /api/display?ttl=0 使用；读取失败保留最后正确角度。
+- WS 与 /api/touch、/api/tap、/api/swipe、/api/longpress 的 uinput 旋转读取改走非阻塞接口。
+- manifest repo_console3_reference 同步新哈希/字节数/行数。
+- 新增 tests/test_touch_rotation_hot_path.py 6 项。
+
+== 离线回归 ==
+仓库 python3 -m unittest discover -s tests: Ran 110 tests ... OK
+bridge python3 -m unittest discover -s host/uinput-bridge -p 'test_*.py': Ran 48 tests ... OK
+Node node --test tests/touch_normalization_test.js tests/phone_setup_test.js: 19 pass, 0 fail
+
+== 生产部署 ==
+2026-12-18 17:52:55 +08:00 原子替换 /root/console3.py 后 systemctl restart g98-dashboard
+旧版备份: /root/console3.py.before-touchrot-20261218-175255
+备份 SHA-256: 2173285e9bf51c24a02ef62079c453cfaf89fa4fbeb81572991f63fd76e543a8
+新 /root/console3.py SHA-256: 741f6ade180904cc9e2671239c8c68ba95040f4aa320700123362229779ea652
+g98-dashboard: MainPID 1571016, ActiveState=active, SubState=running, NRestarts=0
+journal: 17:52:59 g98 console tls on 8443 / g98 console on 8099 tls=True
+未重启任何容器、未改 /data 或 input 设备。
+
+== 修复后基准（同一 WS 60Hz M 120 次，1.904~1.905s） ==
+17:53:13 重启后的第一条流（冷启动，含既有的首次 wake_screen 和首次旋转读取）:
+ws sent=120 logged=120 elapsed=1.905s journal_rc=0
+first=703.4 p50=2.1 p90=523.6 max=703.4 mean=142.1
+前约 48 个事件被首次唤醒阻塞后追平；此流同时预热了 wake/旋转缓存。
+
+17:53:24 warm 流（专项验证旋转热路径）:
+ws sent=120 logged=120 elapsed=1.904s journal_rc=0
+send->journal-response lag ms: first=36.3 p50=1.8 p90=4.7 max=36.3 mean=3.1
+steady lag (skip first 15): p50=1.8 p90=4.3 p99=7.1 max=9.0
+响应间隔约 16ms 均匀节拍；未再出现修复前 0.5s 周期的 100ms 级积压。
+
+== 说明与残余限制 ==
+1. 根因已明确为每个触摸事件前的同步 dumpsys；传输与 uinput socket 均非主瓶颈。
+2. 触屏数学未改；/api/display 仍同步强制刷新，用于方向切换后的权威角度。
+3. 本次没有修改 wake_screen；console 重启后的第一下直接 WS 触摸，或空闲后触发
+   wake_screen 的首事件仍可能有一次性唤醒延迟（上列 703.4ms 为冷首实测）。
+   正常打开 Web 页时 RTC prewarm 与 /api/display 轮询会先激活/填充，稳定拖动为
+   上列 warm 数据；wake_screen 可另行优化。
+4. 回滚: 将备份复制回 /root/console3.py，python3 -m py_compile /root/console3.py，
+   systemctl restart g98-dashboard。

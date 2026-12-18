@@ -6282,15 +6282,14 @@ def screen_size(name):
 
 
 TOUCH_ROT_CACHE = {}
+TOUCH_ROT_REFRESH_AGE = 1.0
+_TOUCH_ROT_STATE_LOCK = threading.Lock()
+_TOUCH_ROT_FETCH_LOCK = threading.Lock()
+_TOUCH_ROT_PENDING = set()
 
 
-def touch_display_rotation(name, ttl=0.25):
-    """当前显示旋转角 0/90/180/270；只供触摸坐标映射做短缓存。"""
-    now = time.time()
-    cached = TOUCH_ROT_CACHE.get(name)
-    if cached and now - cached[0] < ttl:
-        return cached[1]
-    deg = 0
+def _read_touch_display_rotation(name):
+    """同步读取一次旋转角；失败或输出无法识别时返回 None，保留已有缓存。"""
     try:
         rc, out, _ = dexec(name, ["dumpsys", "window", "displays"], timeout=8)
         if rc == 0 and out:
@@ -6300,11 +6299,59 @@ def touch_display_rotation(name, ttl=0.25):
             if not m:
                 m = re.search(r"(?<![A-Za-z])rotation=(\d+)", out)
             if m:
-                deg = int(m.group(1)) % 360
+                return int(m.group(1)) % 360
     except Exception:  # noqa: BLE001
-        deg = 0
-    TOUCH_ROT_CACHE[name] = (now, deg)
-    return deg
+        pass
+    return None
+
+
+def touch_display_rotation(name, ttl=0.25):
+    """阻塞刷新当前显示旋转角 0/90/180/270；用于 /api/display 等主动查询。"""
+    now = time.time()
+    cached = TOUCH_ROT_CACHE.get(name)
+    if cached and now - cached[0] < ttl:
+        return cached[1]
+    with _TOUCH_ROT_FETCH_LOCK:
+        now = time.time()
+        cached = TOUCH_ROT_CACHE.get(name)
+        if cached and now - cached[0] < ttl:
+            return cached[1]
+        deg = _read_touch_display_rotation(name)
+        if deg is None:
+            return cached[1] if cached else 0
+        TOUCH_ROT_CACHE[name] = (time.time(), deg)
+        return deg
+
+
+def _touch_rotation_refresh_worker(name):
+    """后台刷新旋转缓存，完成前触摸热路径继续复用旧值。"""
+    try:
+        touch_display_rotation(name, ttl=TOUCH_ROT_REFRESH_AGE)
+    finally:
+        with _TOUCH_ROT_STATE_LOCK:
+            _TOUCH_ROT_PENDING.discard(name)
+
+
+def touch_rotation_for_input(name):
+    """触摸热路径读取旋转：优先返回缓存，过期只在后台刷新，绝不因 dumpsys 阻塞拖动。"""
+    cached = TOUCH_ROT_CACHE.get(name)
+    if cached is None:
+        return touch_display_rotation(name, ttl=0.0)
+    if time.time() - cached[0] >= TOUCH_ROT_REFRESH_AGE:
+        start = False
+        with _TOUCH_ROT_STATE_LOCK:
+            if name not in _TOUCH_ROT_PENDING:
+                _TOUCH_ROT_PENDING.add(name)
+                start = True
+        if start:
+            try:
+                threading.Thread(target=_touch_rotation_refresh_worker,
+                                 args=(name,), name="touch-rot-%s" % name,
+                                 daemon=True).start()
+            except Exception:  # noqa: BLE001
+                with _TOUCH_ROT_STATE_LOCK:
+                    _TOUCH_ROT_PENDING.discard(name)
+    return cached[1]
 
 
 def touch_coords_for(width, height, fx, fy, rotation, uinput):
@@ -7288,8 +7335,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     continue
                 use_uinput = touch_backend_for(name) == "uinput"
-                rot = touch_display_rotation(
-                    name, ttl=0.0 if m in ("D", "T") else 0.5) if use_uinput else 0
+                rot = touch_rotation_for_input(name) if use_uinput else 0
                 try:
                     cx, cy = touch_coords_for(w, h, fx, fy, rot, use_uinput)
                 except Exception:  # noqa: BLE001
@@ -7799,8 +7845,7 @@ class Handler(BaseHTTPRequestHandler):
             m = {"d": "D", "m": "M", "u": "U", "t": "T"}.get(a)
             if not m:
                 return self._json({"error": "bad action"}, 400)
-            rot = touch_display_rotation(
-                name, ttl=0.0 if m in ("D", "T") else 0.5) if use_uinput else 0
+            rot = touch_rotation_for_input(name) if use_uinput else 0
             try:
                 x, y = touch_coords_for(w, h, fx, fy, rot, use_uinput)
                 lx, ly = touch_coords_for(w, h, fx, fy, rot, False)
@@ -7817,7 +7862,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 fx = float(body.get("fx"))
                 fy = float(body.get("fy"))
-                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                rot = touch_rotation_for_input(name) if use_uinput else 0
                 x, y = touch_coords_for(w, h, fx, fy, rot, False)
             except Exception:  # noqa: BLE001
                 return self._json({"error": "bad coords"}, 400)
@@ -7828,7 +7873,7 @@ class Handler(BaseHTTPRequestHandler):
             w, h = screen_size(name)
             use_uinput = touch_backend_for(name) == "uinput"
             try:
-                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                rot = touch_rotation_for_input(name) if use_uinput else 0
                 x1, y1 = touch_coords_for(w, h, float(body.get("fx1")),
                                           float(body.get("fy1")), rot, False)
                 x2, y2 = touch_coords_for(w, h, float(body.get("fx2")),
@@ -7845,7 +7890,7 @@ class Handler(BaseHTTPRequestHandler):
             w, h = screen_size(name)
             use_uinput = touch_backend_for(name) == "uinput"
             try:
-                rot = touch_display_rotation(name, ttl=0.0) if use_uinput else 0
+                rot = touch_rotation_for_input(name) if use_uinput else 0
                 x, y = touch_coords_for(w, h, float(body.get("fx")),
                                         float(body.get("fy")), rot, False)
             except Exception:  # noqa: BLE001
