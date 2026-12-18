@@ -1,0 +1,30 @@
+# G98 网关迁移与 Web 扫码 401 修复（2026-12-18）
+
+## 现象
+
+云手机控制台（`http://192.168.5.111:8099`）点「扫码」后，二维码弹窗显示网关 `401 unauthorized`，无法生成外网一次性门户链接。
+
+## 根因
+
+1. 旧 prod（`192.168.6.251:32409` / 公网 `sales-ck.kuaihuoyun.com`）已下线，本地 XSHHR 控制配置的 `hosts.prod` 仍指向旧机；新网关在 `sales-ck1`（`192.168.6.253:31295`，即 build 入口）。
+2. 新机上 `g98-ota-server.service`、`g98-board-tunnel.service`、nginx 均已运行且 enabled；板端 `G98_OTA_PUBLIC=http://127.0.0.1:13080` 通过新网关的反向隧道可用，无需改板端环境。
+3. 新机 `/etc/g98/dash.token` 与板端 `/etc/g98/cloudphone.token` 不一致；板端携 token 调新网关 `/api/remote/new` 返回 401。
+
+注：新机 nginx 共用 knowledge-management-api，`/health` 被转给 127.0.0.1:8000（返回 KMS JSON），OTA 自己的 `ok` 健康响应在 `127.0.0.1:3001/health`；不能用公网 `/health` 判断 OTA。
+
+## 修复
+
+- 本地 `XSHHR/config/hosts.json`：`hosts.prod.host` 由 `192.168.6.251` 改为 `192.168.6.253`，`port` 由 `32409` 改为 `31295`，`hostname` 改为 `sales-ck1`；更新前备份到同目录 `hosts.json.bak-20261218-pre-gateway`。`_attic/scripts/_prod_run.py prod` 已验证可登录。
+- 新网关：备份 `/etc/g98/dash.token` 到 `/etc/g98/dash.token.before-sync-20261218`（0600），把板端 token（去行尾换行）写入 `/etc/g98/dash.token`（0600），再 `systemctl restart g98-ota-server`（active）。修复前网关 token SHA-256 `3af6ebe1b487fac32e6ec68cf93fddc1bf982a7fcb942379d05b3ceee0867d11`；修复后与板端内容一致：`74e61058924f7c1cf538b5cf87d68baf9ae2f45638c1f9a16d27d642b8ae5a3e`（均为 64 字节，未记录明文）。
+
+## 验证
+
+- 新网关 `systemctl is-active g98-ota-server g98-board-tunnel nginx` 全 active，`is-enabled` 全 enabled；从新网关访问 `http://192.168.5.111:8099/` 返回 200。
+- 新域名 `https://sales-ck1.kuaihuoyun.com/api/remote/new` 无 token 返回 401；带板端 `X-G98-Token`（经板端 localhost:13080 或新网关本地）返回 200，响应形如 `{"ok":true,"token":"...","url":"https://sales-ck1.kuaihuoyun.com/r/...","expires_in":300,...}`。
+- 真实 Edge CDP 打开控制台，点击「扫码」；`#qrimg` 为 296×296 data:image/png，`#qrlog` 显示 `https://sales-ck1.kuaihuoyun.com/r/...`，无 JS 错误、无 401。临时截图仅保存在本机 `tmp/g98_web_qr_fixed.png`（含临时二维码，不入库）。
+- 用该 QR 的 URL curl：`HEAD /r/<token>` 返回 200（不消费）；`GET /r/<token>` 302 → `/p`，带 `g98r` cookie 的 `/p` 返回 200、48503 字节、含 portal 标记；无旧域名引用。期间另一次 mint→consume→/p 也返回 200。
+
+## 备注
+
+- 服务器明文 token 只在 `/etc/g98/dash.token` 与板端 `/etc/g98/cloudphone.token`，证据中仅记录哈希。
+- 本地测试产生的临时 gateways 凭据/会话均在 `tmp/`，未写入仓库源码；修复证据文件不含 token 明文。
