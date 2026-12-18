@@ -505,12 +505,25 @@ class Provisioner:
             self._write_state(state)
         ime["managed"] = True
         self._write_state(state)
+        # The helper is an implementation detail of controlled text commits.
+        # Keep it enabled for temporary selection by the bridge, but Sogou is
+        # the steady default exposed to people and every normal app.
+        completed = self._exec("ime", "enable", ub.SOGOU_IME_ID, check=False)
+        if completed.returncode != 0:
+            raise ProvisionError("cannot enable Sogou IME")
         completed = self._exec("ime", "enable", HELPER_IME_ID, check=False)
         if completed.returncode != 0:
             raise ProvisionError("cannot enable controlled-IME text-helper")
-        completed = self._exec("ime", "set", HELPER_IME_ID, check=False)
-        if completed.returncode != 0:
-            raise ProvisionError("cannot select controlled-IME text-helper")
+        current = self._ime_default()
+        if not ub.ime_names_equal(current, ub.SOGOU_IME_ID):
+            completed = self._exec("ime", "set", ub.SOGOU_IME_ID, check=False)
+            if completed.returncode != 0:
+                raise ProvisionError("cannot select Sogou IME as default")
+            current = self._ime_default()
+            if not ub.ime_names_equal(current, ub.SOGOU_IME_ID):
+                raise ProvisionError(
+                    "Sogou IME was selected but default_input_method is %s"
+                    % current)
         self._write_state(state)
 
     def _restore_ime_errors(self, state: Dict[str, Any]) -> list:
@@ -525,13 +538,25 @@ class Provisioner:
         except Exception:
             helper_present = False
         helper_will_remain = helper_present and not helper.get("installed_by_us")
-        previous = ime.get("previous_default") or FALLBACK_IME_ID
-        if previous in ("", "null") or (
-                previous == HELPER_IME_ID and not helper_will_remain):
-            previous = FALLBACK_IME_ID
-        completed = self._exec("ime", "set", previous, check=False)
-        if completed.returncode != 0:
-            errors.append("ime set %s rc=%d" % (previous, completed.returncode))
+        # Prefer the Sogou steady state on every rollback too. Fall back to the
+        # manifest's pre-provision default only when Sogou is unavailable (for
+        # example in an older container that never received the Sogou APK).
+        restored = False
+        completed = self._exec("ime", "set", ub.SOGOU_IME_ID, check=False)
+        if completed.returncode == 0:
+            try:
+                restored = ub.ime_names_equal(
+                    self._ime_default(), ub.SOGOU_IME_ID)
+            except ProvisionError:
+                restored = False
+        if not restored:
+            previous = ime.get("previous_default") or FALLBACK_IME_ID
+            if previous in ("", "null") or (
+                    previous == HELPER_IME_ID and not helper_will_remain):
+                previous = FALLBACK_IME_ID
+            completed = self._exec("ime", "set", previous, check=False)
+            if completed.returncode != 0:
+                errors.append("ime set %s rc=%d" % (previous, completed.returncode))
         if not ime.get("helper_was_enabled") and helper_will_remain:
             completed = self._exec("ime", "disable", HELPER_IME_ID, check=False)
             if completed.returncode != 0:

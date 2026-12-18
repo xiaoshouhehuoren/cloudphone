@@ -56,6 +56,14 @@ HELPER_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 HELPER_TOKEN_MAX_BYTES = 128
 HELPER_MAX_TEXT_BYTES = 32 * 1024
 HELPER_TIMEOUT_SECONDS = 20.0
+HELPER_IME_ID = "com.g98.texthelper/.G98InputMethodService"
+SOGOU_IME_ID = "com.sohu.inputmethod.sogou/.SogouIME"
+IME_SWITCH_TIMEOUT_SECONDS = 2.0
+IME_SWITCH_POLL_SECONDS = 0.05
+CURRENT_IME_RE = re.compile(r"^\s*mCurMethodId=(\S+)\s*$", re.MULTILINE)
+CURRENT_IME_BINDING_RE = re.compile(
+    r"^\s*mCurId=(\S+)\s+mHaveConnection=(true|false)\s+"
+    r"mBoundToMethod=(true|false)\b", re.MULTILINE)
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -113,6 +121,19 @@ class ClipboardUnavailable(CommandError):
     code = "CLIPBOARD_UNAVAILABLE"
 
 
+def ime_names_equal(left: str, right: str) -> bool:
+    """Compare short ``pkg/.Service`` and expanded IME component names."""
+    def expand(value: str) -> Optional[str]:
+        package, sep, service = value.partition("/")
+        if not sep or not package or not service:
+            return None
+        if service.startswith("."):
+            service = package + service
+        return package + "/" + service
+
+    return expand(left) is not None and expand(left) == expand(right)
+
+
 class TextHelperClipboard:
     """Host adapter for the G98 controlled-IME gateway in wxN.
 
@@ -122,7 +143,10 @@ class TextHelperClipboard:
     Binder call; neither the token nor the payload is placed in argv/environ.
     Production enables ``persistent`` so one already-started client handles a
     stream of commits instead of paying framework startup for every character.
-    The historical one-shot path remains available for callers and tests that
+    Android only delivers input to the selected IME, so persistent production
+    calls temporarily select this helper, wait for its input connection, commit
+    the text, and restore the user-facing Sogou default in all cases. The
+    historical one-shot path remains available for callers and tests that
     inject a ``runner``. Success requires exit 0 (one-shot) and the exact
     ``OK:bytes=<UTF-8 byte count>`` result.
     """
@@ -133,7 +157,11 @@ class TextHelperClipboard:
                  runner: Callable[..., object] = subprocess.run,
                  client_dex: str = HELPER_CLIENT_DEX,
                  persistent: bool = False,
-                 popen: Callable[..., object] = subprocess.Popen):
+                 popen: Callable[..., object] = subprocess.Popen,
+                 steady_ime: str = SOGOU_IME_ID,
+                 ime_runner: Optional[Callable[..., object]] = None,
+                 ime_ready_timeout: float = IME_SWITCH_TIMEOUT_SECONDS,
+                 ime_poll_interval: float = IME_SWITCH_POLL_SECONDS):
         if not 1 <= instance <= 99:
             raise ValueError("instance must be 1..99")
         if not token_file:
@@ -142,14 +170,22 @@ class TextHelperClipboard:
             raise ValueError("timeout must be positive")
         if not client_dex:
             raise ValueError("client_dex is required")
+        if ime_ready_timeout <= 0:
+            raise ValueError("ime_ready_timeout must be positive")
+        if ime_poll_interval <= 0:
+            raise ValueError("ime_poll_interval must be positive")
         self.instance = instance
         self.container = "wx%d" % instance
         self.token_file = token_file
         self.timeout = timeout
         self.client_dex = client_dex
         self._runner = runner
+        self._ime_runner = ime_runner or subprocess.run
         self.persistent = bool(persistent)
         self._popen = popen
+        self.steady_ime = steady_ime
+        self.ime_ready_timeout = ime_ready_timeout
+        self.ime_poll_interval = ime_poll_interval
         self._worker_lock = threading.Lock()
         self._process: Optional[object] = None
         self._responses: Optional["queue.Queue[Optional[str]]"] = None
@@ -208,6 +244,104 @@ class TextHelperClipboard:
         if not re.fullmatch(r"OK:ready=1;connection=[01]", line):
             raise RuntimeError("text-helper status was not acknowledged: %s" % line)
         return line
+
+    def _ime_command(self, *args: str) -> List[str]:
+        return ["docker", "exec", self.container] + list(args)
+
+    def _ime_error(self, completed: object) -> str:
+        detail = ((getattr(completed, "stderr", "") or "")
+                  or (getattr(completed, "stdout", "") or "")).strip()
+        return detail[-240:] if detail else "no diagnostic output"
+
+    def _ime_default(self) -> str:
+        try:
+            completed = self._ime_runner(
+                self._ime_command(
+                    "settings", "get", "secure", "default_input_method"),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=min(self.timeout, 5.0),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "cannot read current default input method: %s" % exc) from exc
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "cannot read current default input method: %s"
+                % self._ime_error(completed))
+        value = (completed.stdout or "").strip()
+        if value in ("", "null"):
+            raise RuntimeError("current default input method is empty")
+        return value
+
+    def _ime_set(self, ime_id: str, label: str) -> None:
+        try:
+            completed = self._ime_runner(
+                self._ime_command("ime", "set", ime_id),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=min(self.timeout, 5.0),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("cannot select %s: %s" % (label, exc)) from exc
+        if completed.returncode != 0:
+            raise RuntimeError("cannot select %s: %s"
+                               % (label, self._ime_error(completed)))
+
+    def _restore_steady_ime(self) -> None:
+        self._ime_set(self.steady_ime, "Sogou IME")
+        actual = self._ime_default()
+        if not ime_names_equal(actual, self.steady_ime):
+            raise RuntimeError(
+                "Sogou IME was selected but default input method is %s" % actual)
+
+    def _input_method_state(self) -> Tuple[str, bool]:
+        """Read the active IME and whether it is bound to the focused editor.
+
+        The one-shot helper ``status`` command starts an app_process VM and is
+        too slow for a readiness poll. Android's own input-method dump is
+        cheap and reflects the framework binding we actually need.
+        """
+        try:
+            completed = self._ime_runner(
+                self._ime_command("dumpsys", "input_method"),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=min(self.timeout, 5.0),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "cannot inspect input method state: %s" % exc) from exc
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "cannot inspect input method state: %s"
+                % self._ime_error(completed))
+        output = completed.stdout or ""
+        method_match = CURRENT_IME_RE.search(output)
+        binding_match = CURRENT_IME_BINDING_RE.search(output)
+        if method_match is None or binding_match is None:
+            raise RuntimeError("input method state is incomplete")
+        method = method_match.group(1)
+        current = binding_match.group(1)
+        connected = binding_match.group(2) == "true"
+        bound = binding_match.group(3) == "true"
+        return method, connected and bound and ime_names_equal(method, current)
+
+    def _wait_for_helper_connection(self) -> None:
+        deadline = time.monotonic() + self.ime_ready_timeout
+        last = "not ready"
+        while True:
+            try:
+                method, bound = self._input_method_state()
+            except Exception as exc:
+                last = str(exc)
+            else:
+                if bound and ime_names_equal(method, HELPER_IME_ID):
+                    return
+                last = "method=%s bound=%s" % (method, "true" if bound else "false")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    "text-helper did not bind an input connection within %.2fs (%s)"
+                    % (self.ime_ready_timeout, last))
+            time.sleep(min(self.ime_poll_interval, remaining))
 
     def _worker_alive(self) -> bool:
         process = self._process
@@ -295,36 +429,51 @@ class TextHelperClipboard:
         with self._worker_lock:
             self._stop_worker_locked()
 
-    def _submit_persistent(self, text: str) -> str:
+    def _submit_persistent_locked(self, text: str) -> str:
         token = self._read_token()
         payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        if not self._worker_alive():
+            self._start_worker_locked()
+        process = self._process
+        responses = self._responses
+        try:
+            process.stdin.write(token + "\n" + payload + "\n")
+            process.stdin.flush()
+        except (OSError, ValueError) as exc:
+            self._stop_worker_locked()
+            raise RuntimeError(
+                "text-helper persistent client write failed: %s" % exc) from exc
+        try:
+            line = responses.get(timeout=self.timeout)
+        except queue.Empty as exc:
+            self._stop_worker_locked()
+            raise RuntimeError(
+                "text-helper persistent client timed out") from exc
+        if line is None:
+            status = process.poll()
+            self._stop_worker_locked()
+            raise RuntimeError(
+                "text-helper persistent client exited%s"
+                % ("" if status is None else " with status %s" % status))
+        if not (line.startswith("OK:") or line.startswith("ERR:")):
+            self._stop_worker_locked()
+        return line
+
+    def _submit_persistent(self, text: str) -> str:
         with self._worker_lock:
-            if not self._worker_alive():
-                self._start_worker_locked()
-            process = self._process
-            responses = self._responses
+            return self._submit_persistent_locked(text)
+
+    def _submit_with_steady_ime(self, text: str, raw: bytes) -> bool:
+        with self._worker_lock:
             try:
-                process.stdin.write(token + "\n" + payload + "\n")
-                process.stdin.flush()
-            except (OSError, ValueError) as exc:
-                self._stop_worker_locked()
-                raise RuntimeError(
-                    "text-helper persistent client write failed: %s" % exc) from exc
-            try:
-                line = responses.get(timeout=self.timeout)
-            except queue.Empty as exc:
-                self._stop_worker_locked()
-                raise RuntimeError(
-                    "text-helper persistent client timed out") from exc
-            if line is None:
-                status = process.poll()
-                self._stop_worker_locked()
-                raise RuntimeError(
-                    "text-helper persistent client exited%s"
-                    % ("" if status is None else " with status %s" % status))
-            if not (line.startswith("OK:") or line.startswith("ERR:")):
-                self._stop_worker_locked()
-            return line
+                current = self._ime_default()
+                if not ime_names_equal(current, HELPER_IME_ID):
+                    self._ime_set(HELPER_IME_ID, "controlled-IME text-helper")
+                self._wait_for_helper_connection()
+                line = self._submit_persistent_locked(text)
+                return self._validate_submit(raw, line)
+            finally:
+                self._restore_steady_ime()
 
     @staticmethod
     def _validate_submit(raw: bytes, line: str) -> bool:
@@ -342,6 +491,8 @@ class TextHelperClipboard:
         if len(raw) > HELPER_MAX_TEXT_BYTES:
             return False
         if self.persistent:
+            if self.steady_ime:
+                return self._submit_with_steady_ime(text, raw)
             line = self._submit_persistent(text)
         else:
             line = self._run("submit", self._read_token(), text)

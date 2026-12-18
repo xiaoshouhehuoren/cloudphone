@@ -170,9 +170,9 @@ ensure_adbkeyboard() {
   echo "adbkeyboard installed for $C"
 }
 ensure_sogou_ime() {
-  # 所有实例的标准组件：搜狗输入法必须已安装且处于启用列表；这里只做
-  # 幂等补装和启用，不替换 default_input_method，受控文本通路仍走
-  # G98 helper（或维护模式的 LatinIME）。
+  # 所有实例（当前容器、新建容器和重置后的容器）的稳态默认输入法都是搜狗。
+  # 幂等补装、启用并写入 default_input_method，随后读回校验；受控文本由
+  # uinput bridge 在提交窗口临时切到 G98 helper，提交后恢复这个默认值。
   local pkg=com.sohu.inputmethod.sogou
   local ime_id="$pkg/.SogouIME"
   local ime_full="$pkg/$pkg.SogouIME"
@@ -210,10 +210,9 @@ ensure_sogou_ime() {
       return 1
     fi
   fi
-  default_before=$(docker exec "$C" settings get secure default_input_method 2>/dev/null | tr -d '\r' || true)
   # pm install 报 Success 时 InputMethodManagerService 可能还没扫描到新 IME
   # （wx3 在 16:09:45 实测先报 unrecognized IME ID，1 秒后正常）。短暂重试，
-  # 仍失败才中止；最多等 30 秒，不改变 default_input_method。
+  # 仍失败才中止；最多等 30 秒。启用完成后再选择默认输入法。
   while true; do
     if out=$(docker exec "$C" ime enable "$ime_id" 2>&1); then
       break
@@ -232,9 +231,15 @@ ensure_sogou_ime() {
     echo "$C: Sogou IME missing from enabled list" >&2
     return 1
   fi
+  if ! out=$(docker exec "$C" ime set "$ime_id" 2>&1); then
+    printf '%s\n' "$out" >&2
+    echo "$C: Sogou IME selection failed" >&2
+    return 1
+  fi
   default_after=$(docker exec "$C" settings get secure default_input_method 2>/dev/null | tr -d '\r' || true)
-  if [ "$default_after" != "$default_before" ]; then
-    echo "$C: enabling Sogou changed default_input_method: $default_before -> $default_after" >&2
+  if ! grep -Fxq "$ime_id" <<< "$default_after" \
+      && ! grep -Fxq "$ime_full" <<< "$default_after"; then
+    echo "$C: Sogou IME selection did not stick (default_input_method=$default_after)" >&2
     return 1
   fi
 }
@@ -1219,7 +1224,8 @@ if [ "${G98_DROP_ADB_IME:-1}" = "1" ]; then
   docker exec "$C" pm uninstall --user 0 com.android.adbkeyboard >/dev/null 2>&1 || true
 fi
 ensure_sogou_ime
-docker exec "$C" settings put secure default_input_method com.android.inputmethod.latin/.LatinIME || true
+# ensure_sogou_ime 已安装、启用、选择并读回校验 Sogou 默认；这里不能再把
+# default_input_method 改回 G98 helper 或 LatinIME，否则会覆盖产品默认。
 if [ "$image_locked" = "1" ] && [ -x /root/g98-camd-adopt.sh ]; then
   /root/g98-camd-adopt.sh "$C" >"/tmp/g98-camd-adopt-$C.log" 2>&1 || { cat "/tmp/g98-camd-adopt-$C.log" >&2; exit 1; }
 fi

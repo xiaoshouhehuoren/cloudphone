@@ -68,6 +68,16 @@ case "$cmd" in
         echo "Input method $1 enabled" ;;
       list)
         if [ "${1:-}" = -s ]; then cat "$FAKE/enabled"; fi ;;
+      set)
+        printf '%s\n' "${1:-}" >> "$FAKE/set.calls"
+        if [ -f "$FAKE/set_nonzero" ]; then
+          echo "Error: Could not set input method" >&2
+          exit 1
+        fi
+        if [ ! -f "$FAKE/set_noop" ]; then
+          printf '%s\n' "$1" > "$FAKE/default"
+        fi
+        echo "Input method $1 selected" ;;
       *) echo unexpected ime "$sub" >&2; exit 1 ;;
     esac ;;
   rm) exit 0 ;;
@@ -89,7 +99,8 @@ class SogouImeTests(unittest.TestCase):
         docker = self.bin_dir / "docker"
         docker.write_text(FAKE_DOCKER, encoding="utf-8")
         docker.chmod(0o755)
-        (self.state / "enabled").write_text(LATIN_ID + "\n" + HELPER_ID + "\n", encoding="utf-8")
+        (self.state / "enabled").write_text(
+            LATIN_ID + "\n" + HELPER_ID + "\n" + SOGOU_ID + "\n", encoding="utf-8")
         (self.state / "default").write_text(HELPER_ID + "\n", encoding="utf-8")
 
     def seed_apk(self):
@@ -118,14 +129,14 @@ class SogouImeTests(unittest.TestCase):
     def enabled(self):
         return (self.state / "enabled").read_text(encoding="utf-8").splitlines()
 
-    def test_installs_enables_and_preserves_default(self):
+    def test_installs_enables_and_selects_sogou_default(self):
         self.seed_apk()
-        before = (self.state / "default").read_text(encoding="utf-8")
         result = self.run_ensure()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.state / "installed").exists())
         self.assertIn(SOGOU_ID, self.enabled())
-        self.assertEqual((self.state / "default").read_text(encoding="utf-8"), before)
+        self.assertEqual((self.state / "default").read_text(encoding="utf-8").strip(), SOGOU_ID)
+        self.assertIn(SOGOU_ID, (self.state / "set.calls").read_text(encoding="utf-8"))
         self.assertIn(SOGOU_ID, (self.state / "enable.log").read_text(encoding="utf-8"))
         cp_log = (self.state / "cp.log").read_text(encoding="utf-8")
         self.assertIn(str(self.apk_dir / "sogou.apk"), cp_log)
@@ -137,6 +148,7 @@ class SogouImeTests(unittest.TestCase):
         log = (self.state / "docker.log").read_text(encoding="utf-8")
         self.assertNotIn("pm install", log)
         self.assertIn("ime enable " + SOGOU_ID, log)
+        self.assertIn("ime set " + SOGOU_ID, log)
         self.assertEqual(self.enabled().count(SOGOU_ID), 1)
 
     def test_already_installed_without_apk_only_enables(self):
@@ -145,6 +157,7 @@ class SogouImeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(SOGOU_ID, self.enabled())
         self.assertIn(SOGOU_ID, (self.state / "enable.log").read_text(encoding="utf-8"))
+        self.assertEqual((self.state / "default").read_text(encoding="utf-8").strip(), SOGOU_ID)
         self.assertFalse((self.state / "cp.log").exists())
         self.assertNotIn("pm install", (self.state / "docker.log").read_text(encoding="utf-8"))
 
@@ -186,24 +199,32 @@ class SogouImeTests(unittest.TestCase):
 
     def test_enable_success_without_enabled_list_entry_is_rejected(self):
         (self.state / "installed").touch()
+        (self.state / "enabled").write_text(
+            LATIN_ID + "\n" + HELPER_ID + "\n", encoding="utf-8")
         (self.state / "enable_noop").touch()
         result = self.run_ensure()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing from enabled list", result.stderr)
 
-    def test_unexpected_default_ime_change_is_rejected(self):
+    def test_selection_failure_is_reported(self):
         (self.state / "installed").touch()
-        (self.state / "switch_default").touch()
+        (self.state / "set_nonzero").touch()
         result = self.run_ensure()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("changed default_input_method", result.stderr)
+        self.assertIn("Sogou IME selection failed", result.stderr)
+        self.assertNotEqual((self.state / "default").read_text(encoding="utf-8").strip(), SOGOU_ID)
 
-    def test_launch_wires_sogou_before_default_assignment(self):
-        call = LAUNCH.index("\nensure_sogou_ime\n")
-        assign = LAUNCH.index(
-            "settings put secure default_input_method com.android.inputmethod.latin/.LatinIME"
-        )
-        self.assertLess(call, assign)
+    def test_selection_success_without_readback_change_is_rejected(self):
+        (self.state / "installed").touch()
+        (self.state / "set_noop").touch()
+        result = self.run_ensure()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Sogou IME selection did not stick", result.stderr)
+        self.assertNotEqual((self.state / "default").read_text(encoding="utf-8").strip(), SOGOU_ID)
+
+    def test_launch_no_longer_overwrites_default_after_selection(self):
+        self.assertIn("\nensure_sogou_ime\n", LAUNCH)
+        self.assertNotIn("settings put secure default_input_method", LAUNCH)
         self.assertIn('local pkg=com.sohu.inputmethod.sogou', body("ensure_sogou_ime"))
         self.assertIn('local ime_id="$pkg/.SogouIME"', body("ensure_sogou_ime"))
         self.assertIn("/root/apk/sogou.apk", body("ensure_sogou_ime"))

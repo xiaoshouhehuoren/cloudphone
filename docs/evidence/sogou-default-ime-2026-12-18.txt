@@ -1,0 +1,98 @@
+搜狗输入法改为稳态默认与受控文本临时切换（2026-12-18 +08:00）
+============================================================
+
+范围
+----
+所有现有 wx1–wx5 及未来新建/重建/simple-deep reset 的 wxN：系统默认输入法改为搜狗
+com.sohu.inputmethod.sogou/.SogouIME；G98 helper 保持 enabled，但只在 uinput bridge
+执行受控 P/C 文本提交的窗口内临时成为默认，提交后恢复 Sogou。
+本轮未清 /data，未对已登录实例做 reset，未在真实微信输入框输入，也未代用户处理
+搜狗首次欢迎/隐私授权弹窗。
+
+源文件（仓库与生产一致）
+------------------------
+wx-start.sh (repo build/ 与 host/v4l2-hardening/wx-start.deployed.sh 相同)
+  sha256 ab643044c6a9f12d3ccaefcf635df0108750605e5d66993a3b8703670903fa43
+  /srv/redroid/wx-start.sh 相同；host/v4l2-hardening/SHA256SUMS 已同步。
+uinput_bridge.py
+  sha256 fb90263bef9e4321235e838af6d37c4b5cd6749d45002e5a7880a8cf324123f9
+  /srv/redroid/uinput_bridge.py 相同。
+uinput_provision.py
+  sha256 8e1806eeed44e10d6178ad12186a28fae20d2454b2fa502e2f0ede584374b749
+  /srv/redroid/uinput_provision.py 相同。
+未改：/srv/redroid/wx-touchd.py a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e
+      /root/console3.py c720e4f4a67657a86749732295c8beb2c050d7703c6139ebbaccc5e3c5c9a677
+
+实现摘要
+--------
+- wx-start.sh 的 ensure_sogou_ime：安装（缺失时）、ime enable（保留注册延迟重试）、
+  ime set com.sohu.inputmethod.sogou/.SogouIME、回读 default_input_method 校验；
+  启动链末尾不再把默认写回 LatinIME/helper。已有容器 start、新容器 create、
+  console simple/deep reset 都经同一启动入口。
+- uinput_provision.py 的 _ensure_ime：保持 Sogou 与 G98 helper enabled，强制默认
+  Sogou 并回读；回滚/down 也优先恢复 Sogou，只有 Sogou 不可用才退回旧默认。
+- uinput_bridge.py 的 TextHelperClipboard：steady_ime 默认 SOGOU_IME_ID；
+  _submit_with_steady_ime 持 worker_lock 临时 ime set 到 G98 helper，轮询
+  dumpsys input_method 确认 mCurMethodId/mCurId 为 helper 且
+  mHaveConnection=true mBoundToMethod=true（2 秒超时、50ms 间隔），再经常驻
+  g98-textclient serve、既有窄 Binder/每实例令牌提交；finally 恢复并回读 Sogou。
+  helper 拒绝、绑定超时或切换失败也不会遗留 helper 为默认。
+
+离线测试（2026-12-18 21:30 +08:00 复跑）
+----------------------------------------
+- python3 -m unittest discover -s tests -p 'test_*.py' -q : Ran 111 tests OK
+- python3 -m unittest discover -s host/uinput-bridge -p 'test_uinput_bridge.py' -q : Ran 58 tests OK
+- python3 tests/locked_boot_test.py : LOCKED_BOOT_REGRESSION_OK
+  （其中包含 MIUI14_PROPS_REGRESSION_OK）
+- python3 host/v4l2-hardening/verify_sources.py : AT_V4L2_SOURCE_CONSISTENCY_OK at_sums=5 v4l2_sums=8
+- bash -n build/wx-start.sh ; git diff --check : 通过
+- node tests/touch_normalization_test.js : 7 pass, 0 fail
+- node tests/phone_setup_test.js : 12 pass, 0 fail
+- python3 cloudphone/tests/console_reset_test.py（在 g98 父目录运行）: Ran 36 tests OK；
+  内嵌 Node 12 pass, 0 fail
+合计：unittest 111 + bridge 58 = 169；另有 Node 7+12 与 console_reset 36+12。
+
+生产灰度与实测
+--------------
+- 备份目录 /var/backups/g98-sogou-default-20261218/：
+  uinput_bridge.pre.py, uinput_bridge.canary1.py, uinput_provision.pre.py, wx-start.pre.sh。
+- wx5 先灰度：systemctl restart g98-wx-touchd@5 成功，耗时 8.752 秒；默认 Sogou。
+- 首版临时切换 bridge 在提交窗口轮询一次性 helper status：实测单次约 7.9 秒，
+  21:16:25 与 21:19:04 的默认 Sogou 粘贴分别耗时 8932ms、9031ms，均返回
+  ok:true（不是失败或 10 秒超时）；根因是轮询走了冷启动的 app_process，而不是
+  提交本身慢。改为 dumpsys input_method 快速读取框架绑定后，21:25 真实粘贴
+  G98-WX5-SOGOU-FAST-2125 成功，elapsed_ms=994，返回 ok:true；
+  截图 sogou-wx5-after-fast-paste.png（sha256 0ef32074e9e2246c97c7855ef2c699a8d8d764512e3befcf9e4d042a450fbd2f）
+  显示搜索框已出现输入的末尾片段（横向滚动）与搜狗键盘；首次欢迎/隐私授权弹窗
+  仍在屏幕上，未替用户点同意或拒绝。
+- 随后逐台重启 bridge：wx1 9015ms、wx2 9757ms、wx3 8640ms、wx4 9740ms，均
+  active/running、NRestarts=0、默认 Sogou；wx5 MainPID 924959。
+
+最终只读回读（21:29:42 +08:00；21:31:03 复核文件哈希）
+-------------------------------------------------------
+host: 2026-12-18T21:29:42+08:00，boot_id=9b239a95-770d-4476-ad57-824beaa0e5aa
+g98-dashboard: ActiveState=active, MainPID=10122, NRestarts=0 (21:31:03)
+五台（wx1–wx5）逐台：
+  g98-wx@N active，g98-wx-touchd@N active，docker running=true
+  default_input_method = com.sohu.inputmethod.sogou/.SogouIME
+  enabled_input_methods =
+    com.android.inputmethod.latin/.LatinIME:
+    com.sohu.inputmethod.sogou/.SogouIME:
+    com.g98.texthelper/.G98InputMethodService
+  ime list -s 输出同样含以上三个 IME
+  dumpsys input_method: mCurMethodId=com.sohu.inputmethod.sogou/.SogouIME
+  g98-wx-touchd MainPID / NRestarts：
+    wx1 993397 / 0
+    wx2 999698 / 0
+    wx3 1007132 / 0
+    wx4 1012919 / 0
+    wx5 924959 / 0
+  journalctl -u 'g98-wx-touchd@*' --since '2026-12-18 20:56:00' -p warning : No entries
+
+限制
+----
+- 默认 Sogou 是产品配置；受控文本临时切 helper 仅验证了 Android 设置搜索框和
+  进程/框架绑定回读，未验证真实微信输入框、多用户、其它 Android 版本或缩放。
+- 首次手动输入需要用户处理搜狗欢迎/隐私授权弹窗；自动化不代替用户同意。
+- 未清 /data、未对已登录实例 reset；已有五台通过逐台 systemctl restart
+  g98-wx-touchd@N 生效，未重启容器。新建/重建/reset 路径由代码与离线测试验证。

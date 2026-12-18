@@ -440,6 +440,64 @@ class TextHelperClipboardTests(unittest.TestCase):
 
         return runner, calls
 
+    def fake_ime_runner(self, default=ub.SOGOU_IME_ID, connections=None,
+                        fail_sets=(), fail_read=False):
+        state = {
+            "default": default,
+            "connections": list(connections or ["1"]),
+            "fail_sets": set(fail_sets),
+            "fail_read": fail_read,
+            "sets": [],
+            "status_polls": 0,
+            "calls": [],
+        }
+
+        def runner(command, **kwargs):
+            state["calls"].append((command, kwargs))
+            if command[0:2] != ["docker", "exec"]:
+                self.fail("unexpected IME command: %r" % (command,))
+            if command[-3:] == ["get", "secure", "default_input_method"]:
+                if state["fail_read"]:
+                    return subprocess.CompletedProcess(
+                        command, 1, "", "settings failed")
+                return subprocess.CompletedProcess(
+                    command, 0, state["default"] + "\n", "")
+            if command[-3:-1] == ["ime", "set"]:
+                target = command[-1]
+                state["sets"].append(target)
+                if target in state["fail_sets"]:
+                    return subprocess.CompletedProcess(
+                        command, 1, "", "injected ime set failure")
+                state["default"] = target
+                return subprocess.CompletedProcess(
+                    command, 0, "Input method selected\n", "")
+            if command[-1] == "status":
+                self.assertEqual(command[:4], ["docker", "exec", "-i", "wx1"])
+                state["status_polls"] += 1
+                connection = (state["connections"].pop(0)
+                              if len(state["connections"]) > 1
+                              else state["connections"][0])
+                return subprocess.CompletedProcess(
+                    command, 0,
+                    "OK:ready=1;connection=%s\n" % connection, "")
+            if command[-2:] == ["dumpsys", "input_method"]:
+                state["status_polls"] += 1
+                connection = (state["connections"].pop(0)
+                              if len(state["connections"]) > 1
+                              else state["connections"][0])
+                method = state["default"]
+                connected = "true" if connection == "1" else "false"
+                bound = connected
+                return subprocess.CompletedProcess(
+                    command, 0,
+                    "  mCurMethodId=%s\n"
+                    "  mCurId=%s mHaveConnection=%s mBoundToMethod=%s "
+                    "mVisibleBound=true\n" % (method, method, connected, bound),
+                    "")
+            self.fail("unexpected fake IME command: %r" % (command,))
+
+        return runner, state
+
     def test_helper_client_uses_stdin_and_checks_ack(self):
         text = "G98 中文提交 ✅ 结束"
         raw = text.encode("utf-8")
@@ -517,6 +575,46 @@ class TextHelperClipboardTests(unittest.TestCase):
                         1, token_file=str(self.token_file),
                         runner=runner).status()
 
+    def test_input_method_state_reads_framework_binding_without_helper_status(self):
+        ime_runner, state = self.fake_ime_runner(
+            default=ub.HELPER_IME_ID, connections=["0", "1"])
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), ime_runner=ime_runner)
+        self.assertEqual(
+            helper._input_method_state(), (ub.HELPER_IME_ID, False))
+        self.assertEqual(
+            helper._input_method_state(), (ub.HELPER_IME_ID, True))
+        self.assertEqual(state["sets"], [])
+        self.assertEqual(state["status_polls"], 2)
+        self.assertEqual(
+            [call[0][-2:] for call in state["calls"]],
+            [["dumpsys", "input_method"], ["dumpsys", "input_method"]])
+
+    def test_input_method_state_requires_the_helper_client_to_be_bound(self):
+        output = (
+            "  mCurMethodId=%s\n"
+            "  mCurId=%s mHaveConnection=true mBoundToMethod=true "
+            "mVisibleBound=true\n" % (ub.HELPER_IME_ID, ub.SOGOU_IME_ID)
+        )
+        runner, _calls = self.fake_runner(stdout=output)
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), ime_runner=runner)
+        self.assertEqual(
+            helper._input_method_state(), (ub.HELPER_IME_ID, False))
+
+    def test_input_method_state_rejects_incomplete_or_failed_dump(self):
+        for runner, _calls in (
+            self.fake_runner(stdout="  mCurMethodId=%s\n" % ub.HELPER_IME_ID),
+            self.fake_runner(returncode=1),
+            self.fake_runner(error=subprocess.TimeoutExpired(["docker"], 1)),
+        ):
+            with self.subTest(runner=runner):
+                helper = ub.TextHelperClipboard(
+                    1, token_file=str(self.token_file), ime_runner=runner)
+                with self.assertRaisesRegex(
+                        RuntimeError, "input method state"):
+                    helper._input_method_state()
+
     def test_clipboard_helper_is_opt_in(self):
         parser = ub.build_parser()
         self.assertFalse(parser.parse_args(["1"]).clipboard_helper)
@@ -553,6 +651,102 @@ class TextHelperClipboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "client_dex is required"):
             ub.TextHelperClipboard(
                 1, token_file=str(self.token_file), client_dex="")
+
+    def test_ime_names_compare_short_and_expanded_components(self):
+        self.assertTrue(ub.ime_names_equal(
+            ub.SOGOU_IME_ID, "com.sohu.inputmethod.sogou/"
+            "com.sohu.inputmethod.sogou.SogouIME"))
+        self.assertTrue(ub.ime_names_equal(
+            ub.HELPER_IME_ID, "com.g98.texthelper/"
+            "com.g98.texthelper.G98InputMethodService"))
+        self.assertFalse(ub.ime_names_equal(
+            ub.HELPER_IME_ID, ub.SOGOU_IME_ID))
+        self.assertFalse(ub.ime_names_equal("", ub.SOGOU_IME_ID))
+        self.assertFalse(ub.ime_names_equal("broken", ub.SOGOU_IME_ID))
+
+    def test_persistent_switches_to_helper_waits_for_connection_and_restores_sogou(self):
+        ime_runner, state = self.fake_ime_runner(
+            default=ub.SOGOU_IME_ID, connections=["0", "1"])
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner)
+        text = "G98 中文"
+        raw = text.encode("utf-8")
+        with mock.patch.object(
+                helper, "_submit_persistent_locked",
+                return_value="OK:bytes=%d" % len(raw)) as submit:
+            self.assertTrue(helper(text))
+        self.assertEqual(state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.SOGOU_IME_ID)
+        self.assertEqual(state["status_polls"], 2)
+        submit.assert_called_once_with(text)
+
+    def test_persistent_already_on_helper_still_restores_sogou(self):
+        ime_runner, state = self.fake_ime_runner(default=ub.HELPER_IME_ID)
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner)
+        with mock.patch.object(
+                helper, "_submit_persistent_locked",
+                return_value="OK:bytes=1"):
+            self.assertTrue(helper("x"))
+        self.assertEqual(state["sets"], [ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.SOGOU_IME_ID)
+
+    def test_persistent_restores_sogou_when_helper_rejects_text(self):
+        ime_runner, state = self.fake_ime_runner(default=ub.SOGOU_IME_ID)
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner)
+        with mock.patch.object(
+                helper, "_submit_persistent_locked",
+                return_value="ERR:IME_NOT_READY"):
+            with self.assertRaisesRegex(RuntimeError, "rejected the text"):
+                helper("x")
+        self.assertEqual(state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.SOGOU_IME_ID)
+
+    def test_persistent_does_not_submit_or_leave_helper_selected_when_binding_times_out(self):
+        ime_runner, state = self.fake_ime_runner(
+            default=ub.SOGOU_IME_ID, connections=["0"])
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner,
+            ime_ready_timeout=0.1, ime_poll_interval=0.01)
+        with mock.patch.object(helper, "_submit_persistent_locked") as submit:
+            with self.assertRaisesRegex(RuntimeError, "did not bind an input connection"):
+                helper("x")
+        self.assertEqual(submit.call_count, 0)
+        self.assertEqual(state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.SOGOU_IME_ID)
+        self.assertGreaterEqual(state["status_polls"], 2)
+
+    def test_persistent_reports_helper_selection_failure_and_restores_sogou(self):
+        ime_runner, state = self.fake_ime_runner(
+            default=ub.SOGOU_IME_ID, fail_sets={ub.HELPER_IME_ID})
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner)
+        with mock.patch.object(helper, "_submit_persistent_locked") as submit:
+            with self.assertRaisesRegex(RuntimeError, "cannot select controlled-IME text-helper"):
+                helper("x")
+        self.assertEqual(submit.call_count, 0)
+        self.assertEqual(state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.SOGOU_IME_ID)
+
+    def test_persistent_reports_restore_failure_after_successful_commit(self):
+        ime_runner, state = self.fake_ime_runner(
+            default=ub.SOGOU_IME_ID, fail_sets={ub.SOGOU_IME_ID})
+        helper = ub.TextHelperClipboard(
+            1, token_file=str(self.token_file), persistent=True,
+            runner=ime_runner, ime_runner=ime_runner)
+        with mock.patch.object(
+                helper, "_submit_persistent_locked",
+                return_value="OK:bytes=1"):
+            with self.assertRaisesRegex(RuntimeError, "cannot select Sogou IME"):
+                helper("x")
+        self.assertEqual(state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID])
+        self.assertEqual(state["default"], ub.HELPER_IME_ID)
 
     def test_persistent_client_reuses_worker_and_updates_token(self):
         created = []
@@ -627,9 +821,10 @@ class TextHelperClipboardTests(unittest.TestCase):
             created.append(process)
             return process
 
+        ime_runner, ime_state = self.fake_ime_runner()
         helper = ub.TextHelperClipboard(
             1, token_file=str(self.token_file), persistent=True,
-            popen=popen, timeout=1)
+            popen=popen, timeout=1, runner=ime_runner, ime_runner=ime_runner)
         # systemd's ExecStartPost provisions the token after --stdio starts.
         self.token_file.unlink()
         helper.start()
@@ -641,6 +836,9 @@ class TextHelperClipboardTests(unittest.TestCase):
         self.token_file.write_text(self.token, encoding="ascii")
         self.assertTrue(helper("G98 中文"))
         self.assertTrue(helper("second"))
+        self.assertEqual(ime_state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID] * 2)
+        self.assertEqual(ime_state["default"], ub.SOGOU_IME_ID)
+        self.assertEqual(ime_state["status_polls"], 2)
         self.assertEqual(len(created), 1)
         self.assertEqual(len(created[0].requests), 2)
         self.assertEqual(
@@ -649,6 +847,8 @@ class TextHelperClipboardTests(unittest.TestCase):
         self.token_file.write_text(rotated, encoding="ascii")
         self.assertTrue(helper("x"))
         self.assertEqual(created[0].requests[-1][0], rotated)
+        self.assertEqual(ime_state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID] * 3)
+        self.assertEqual(ime_state["default"], ub.SOGOU_IME_ID)
         helper.close()
         helper.close()
         self.assertEqual(created[0].returncode, 0)
@@ -711,14 +911,18 @@ class TextHelperClipboardTests(unittest.TestCase):
             created.append(process)
             return process
 
+        ime_runner, ime_state = self.fake_ime_runner()
         helper = ub.TextHelperClipboard(
             1, token_file=str(self.token_file), persistent=True,
-            popen=popen, timeout=0.5)
+            popen=popen, timeout=0.5, runner=ime_runner, ime_runner=ime_runner)
         with self.assertRaisesRegex(RuntimeError, "timed out"):
             helper("hang")
+        self.assertEqual(ime_state["default"], ub.SOGOU_IME_ID)
         self.assertEqual(len(created), 1)
         self.assertTrue(helper("ok"))
         self.assertEqual(len(created), 2)
+        self.assertEqual(ime_state["sets"], [ub.HELPER_IME_ID, ub.SOGOU_IME_ID] * 2)
+        self.assertEqual(ime_state["default"], ub.SOGOU_IME_ID)
         helper.close()
 
 

@@ -34,8 +34,8 @@ class FakeRunner:
         self.configs = {}
         self.fail_mknod = False
         self.fail_install = False
-        self.default_ime = up.FALLBACK_IME_ID
-        self.enabled_ime = {up.FALLBACK_IME_ID}
+        self.default_ime = ub.SOGOU_IME_ID
+        self.enabled_ime = {up.FALLBACK_IME_ID, ub.SOGOU_IME_ID}
         self.ime_events = []
 
     def run(self, argv, *, input=None, check=True, timeout=30.0):
@@ -110,7 +110,7 @@ class FakeRunner:
                     self.helper = False
                     self.token_input = None
                     if self.default_ime == up.HELPER_IME_ID:
-                        self.default_ime = up.FALLBACK_IME_ID
+                        self.default_ime = ub.SOGOU_IME_ID
                     out = "Success\n"
             elif cmd == "settings":
                 if args[1:] == ["get", "secure", "default_input_method"]:
@@ -121,13 +121,16 @@ class FakeRunner:
                 self.ime_events.append(args[1:])
                 if args[1:] == ["list", "-s"]:
                     out = "\n".join(sorted(self.enabled_ime)) + "\n"
-                elif args[1:3] == ["enable", up.HELPER_IME_ID]:
-                    self.enabled_ime.add(up.HELPER_IME_ID)
-                elif args[1:3] == ["disable", up.HELPER_IME_ID]:
-                    self.enabled_ime.discard(up.HELPER_IME_ID)
-                elif args[1:3] == ["set", up.HELPER_IME_ID] or (
-                        len(args) == 3 and args[1] == "set"
-                        and args[2] in self.enabled_ime):
+                elif (len(args) == 3 and args[1] == "enable"
+                      and args[2] in {up.HELPER_IME_ID, up.FALLBACK_IME_ID,
+                                      ub.SOGOU_IME_ID}):
+                    self.enabled_ime.add(args[2])
+                elif (len(args) == 3 and args[1] == "disable"
+                      and args[2] in {up.HELPER_IME_ID, up.FALLBACK_IME_ID,
+                                      ub.SOGOU_IME_ID}):
+                    self.enabled_ime.discard(args[2])
+                elif (len(args) == 3 and args[1] == "set"
+                      and args[2] in self.enabled_ime):
                     self.default_ime = args[2]
                 else:
                     rc, err = 1, "unsupported ime command"
@@ -229,10 +232,10 @@ class ProvisionTests(unittest.TestCase):
         self.assertIn(up.HELPER_CLIENT_DEX, self.runner.existing)
         self.assertEqual(
             state["client_dex"]["sha256"], hashlib.sha256(b"fake-dex").hexdigest())
-        self.assertEqual(self.runner.default_ime, up.HELPER_IME_ID)
+        self.assertEqual(self.runner.default_ime, ub.SOGOU_IME_ID)
         self.assertIn(up.HELPER_IME_ID, self.runner.enabled_ime)
         self.assertEqual(
-            state["ime"]["previous_default"], up.FALLBACK_IME_ID)
+            state["ime"]["previous_default"], ub.SOGOU_IME_ID)
         self.assertFalse(state["ime"]["helper_was_enabled"])
         result = self.provisioner.down()
         self.assertTrue(result["removed"])
@@ -244,7 +247,7 @@ class ProvisionTests(unittest.TestCase):
         for path in self.provisioner.paths.values():
             self.assertNotIn(path, self.runner.existing)
         self.assertNotIn(up.DEVICES_DIR, self.runner.existing)
-        self.assertEqual(self.runner.default_ime, up.FALLBACK_IME_ID)
+        self.assertEqual(self.runner.default_ime, ub.SOGOU_IME_ID)
         self.assertNotIn(up.HELPER_CLIENT_DEX, self.runner.existing)
 
     def test_preexisting_helper_is_not_installed_or_uninstalled(self):
@@ -262,7 +265,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(self.runner.helper)
         self.assertIsNone(self.runner.token_input)
         self.assertFalse(self.provisioner.token_path.exists())
-        self.assertTrue(self.runner.default_ime == up.HELPER_IME_ID)
+        self.assertEqual(self.runner.default_ime, ub.SOGOU_IME_ID)
         self.assertIn(up.HELPER_IME_ID, self.runner.enabled_ime)
         self.assertNotIn(up.HELPER_CLIENT_DEX, self.runner.existing)
 

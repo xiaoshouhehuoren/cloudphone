@@ -33,14 +33,14 @@ zstd -dc g98-redroid-13-fuxi-v4.tar.zst | docker load
 tar -xzf g98_recovery_bundle_latest.tar.gz -C /
 ```
 
-3. **搜狗输入法（所有云手机的强制标准组件）**：每台新板和每个新容器（包括未来新增的 wxN）都必须安装并启用 `com.sohu.inputmethod.sogou/.SogouIME`，版本固定为 `20.21.1`（versionCode `2661`，APK SHA-256 `9340cff1a31c6a305d18b2c75e41e9f839def8735e11e116616b570742251d3b`）。
+3. **搜狗输入法（所有云手机的强制默认输入法）**：每台新板和每个新容器（包括未来新增、重建或 reset 的 wxN）都必须安装、启用并作为系统默认输入法 `com.sohu.inputmethod.sogou/.SogouIME`，版本固定为 `20.21.1`（versionCode `2661`，APK SHA-256 `9340cff1a31c6a305d18b2c75e41e9f839def8735e11e116616b570742251d3b`）。
    - 资产由 `cloudphone/deploy/stage_sogou_ime.sh` 校验并暂存到 `/srv/redroid/apk/sogou.apk`；`deploy/install.sh` 会调用它，优先复用本板 `/root/apk/sogou.apk`（或 `deploy/apk/sogou.apk`），都不存在时从 GitHub Release `sogou-ime-20.21.1` 下载；**缺失或哈希不符会直接失败**，不能跳过。
-   - `build/wx-start.sh` 的 `ensure_sogou_ime` 会在每次 `wxN` 启动时幂等安装并 `ime enable`；恢复包必须携带 `apks/sogou.apk`，恢复时复制到 `/srv/redroid/apk/sogou.apk`。
-   - **只启用，不切默认**：`default_input_method` 必须仍是受控文本 helper `com.g98.texthelper/.G98InputMethodService`（维护降级时为 `LatinIME`）。把默认切到搜狗会绕过 G98 的受控文本通路，不是本规范的要求。
+   - `build/wx-start.sh` 的 `ensure_sogou_ime` 会在每次 `wxN` 启动/重建/reset 时幂等安装、`ime enable`、`ime set com.sohu.inputmethod.sogou/.SogouIME` 并回读 `default_input_method`；恢复包必须携带 `apks/sogou.apk`，恢复时复制到 `/srv/redroid/apk/sogou.apk`。`uinput_provision.py up` 也保持 helper enabled，但强制 Sogou 为默认（回滚/`down` 也优先恢复 Sogou）。
+   - **默认必须是搜狗，受控文本仍走 G98 helper**：`default_input_method` 与 `dumpsys input_method` 的当前方法必须为 `com.sohu.inputmethod.sogou/.SogouIME`；`com.g98.texthelper/.G98InputMethodService` 只保持 enabled，由 `uinput_bridge.py` 在每次 `P/C` 提交窗口临时切换、等待绑定、在 `finally` 恢复并回读 Sogou。`wx-start.sh` 中设置 LatinIME 只是启动中间步骤，不是最终状态。首次在搜狗界面手动输入时，欢迎/隐私授权弹窗必须由用户自行选择，不能代用户点同意。
 
 4. **MIUI 14 版本属性（所有 wxN 的强制基线）**：每台新板、新容器、重建或 simple/deep reset 后的 `wxN` 必须为 `ro.miui.ui.version.name=V140`、`ro.miui.ui.version.code=14`。新版 `build/wx-start.sh` 的 `ensure_rootfs_miui14_props` 会在容器 start/create 前幂等确保 locked rootfs 的 `/vendor/build.prop` 两键（首次缺失才离线挂盘追加并备份；冲突拒绝启动），boot 后用 `verify_running_miui14_props` 回读校验。**禁止绕过 `wx-start.sh` 直接 `docker start`** 来规避离线固化；也不能只依赖旧的 `host/g98-miui14-props.sh` 一次性修补。
-   - 新板导入恢复包时必须使用含该逻辑的 `wx-start.sh`；console 的 reset 入口已统一调用它，并在初始化末尾对 uinput 实例重启 `g98-wx-touchd@N` 重新 provision，确保默认输入法是 G98 helper。
-   - 验收：`docker exec wxN getprop ro.miui.ui.version.name`=`V140`、`getprop ro.miui.ui.version.code`=`14`；`default_input_method` 仍为 `com.g98.texthelper/.G98InputMethodService`。实现/证据见 `docs/G98-架构与验证.md` 与 `docs/evidence/miui14-props-auto-persist-2026-12-18.txt`。
+   - 新板导入恢复包时必须使用含该逻辑的 `wx-start.sh`；console 的 reset 入口已统一调用它，并在初始化末尾对 uinput 实例重启 `g98-wx-touchd@N` 重新 provision，确保默认输入法是 Sogou、helper 仍 enabled。
+   - 验收：`docker exec wxN getprop ro.miui.ui.version.name`=`V140`、`getprop ro.miui.ui.version.code`=`14`；`default_input_method` 为 `com.sohu.inputmethod.sogou/.SogouIME`。实现/证据见 `docs/G98-架构与验证.md`、`docs/evidence/miui14-props-auto-persist-2026-12-18.txt` 与 `docs/evidence/sogou-default-ime-2026-12-18.txt`。
 
 ### 步骤 2：为新板子生成全新独立设备身份与代理出口（红线）
 > **严禁复用旧板子的 `/srv/redroid/wx-identities.conf`！** 每块新板子的 5 台云手机必须重新生成独立的 IMEI / Android ID / MAC / 序列号 / Wi-Fi BSSID，并在 `/etc/g98/egress.conf` 配置独立的 5 条代理出口。
@@ -83,11 +83,13 @@ python3 /root/tests/g98_health_check.py
 python3 /root/tests/verify_api1_preview.py wx1
 python3 /root/tests/verify_sensors.py wx1
 
-# 所有实例都必须已装搜狗且已启用；默认输入法必须保持 G98 helper
+# 所有实例都必须已装搜狗、已启用且为默认；G98 helper 必须仍在 enabled 列表中
 for i in 1 2 3 4 5; do
   docker exec wx$i pm path com.sohu.inputmethod.sogou
   docker exec wx$i ime list -s | grep -Fx 'com.sohu.inputmethod.sogou/.SogouIME'
-  test "$(docker exec wx$i settings get secure default_input_method | tr -d '\r')" = 'com.g98.texthelper/.G98InputMethodService'
+  docker exec wx$i ime list -s | grep -Fx 'com.g98.texthelper/.G98InputMethodService'
+  test "$(docker exec wx$i settings get secure default_input_method | tr -d '\r')" = 'com.sohu.inputmethod.sogou/.SogouIME'
+  docker exec wx$i dumpsys input_method | grep -m1 -E 'mCurMethodId=' | grep -Fq 'com.sohu.inputmethod.sogou/.SogouIME'
   test "$(docker exec wx$i getprop ro.miui.ui.version.name | tr -d '\r')" = 'V140'
   test "$(docker exec wx$i getprop ro.miui.ui.version.code | tr -d '\r')" = '14'
 done
