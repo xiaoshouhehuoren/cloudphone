@@ -73,6 +73,7 @@ host_phy_ifaces() {  # $1=wiphy 序号 -> 该 phy 名下的宿主接口名
 
 # 2a) 先认自己那份：g98park$N / hwsim$N，其次才是已有的 wlan0
 WANT=""
+INJECTED=0
 for i in $(ct_ifaces); do
   case "$i" in "$PARK"|"hwsim$N") WANT="$i" ;; esac
 done
@@ -130,6 +131,10 @@ if [ -z "$WANT" ]; then
   fi
   sleep 0.3
   WANT=$(ct_ifaces | head -n1)
+  # 本容器的无线口是本次才注入的。若 Android 已启动，wificond 在无线口出现前
+  # 已经打开 netlink 并缓存了状态，后续 GET_WIPHY 会超时（Wi-Fi 卡在 disabled）。
+  # 重启 wificond 让它重新枚举新注入的 phy；只在本次确实注入时做，避免打断已连上的 Wi-Fi。
+  INJECTED=1
 fi
 
 if [ -n "$WANT" ] && [ "$WANT" != "wlan0" ]; then
@@ -152,6 +157,13 @@ docker exec "$C" sh -c '
 # 4) 等容器 boot_completed 再操作 Android Wi-Fi 框架
 BOOT=$(docker exec "$C" getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
 [ "$BOOT" = "1" ] || { echo "g98-wifi-attach: $C wlan0 injected (mac=$W_MAC), waiting boot_completed"; exit 0; }
+if [ "$INJECTED" = "1" ]; then
+  docker exec "$C" setprop ctl.restart wificond >/dev/null 2>&1 || true
+  for _i in 1 2 3 4 5; do
+    [ "$(docker exec "$C" getprop init.svc.wificond 2>/dev/null | tr -d '\r')" = "running" ] && break
+    sleep 1
+  done
+fi
 
 # 5) 若尚未连上目标 SSID，则关掉 eth0、确保 wpa_supplicant 就绪、拉起 Wi-Fi 并关联
 CONN=$(docker exec "$C" sh -c 'dumpsys connectivity 2>/dev/null | grep -q "Transports: WIFI.*VALIDATED" && echo OK || echo NO' 2>/dev/null || echo NO)

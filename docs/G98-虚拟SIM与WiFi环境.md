@@ -391,8 +391,7 @@ persona.py registry / verify --all [--with-riskcheck]
    根治办法是用 `cloudphone/host/atmodem.rc` 统一覆盖 `/vendor/etc/init/atmodem.rc`（docker cp + chmod 644 + 重启容器），然后删掉旧路径文件。
 2. **`gsm.sim.operator.numeric` / `gsm.operator.numeric` 来自调制解调器读的 IMSI，不是 `persist.vendor.radio.iccid`。**
    所以改人格后必须让 `atmodemd` 真正重启（整容器 restart），并确认 `ps -A -o ARGS | grep atmodemd` 的 argv 指向新的 prop 路径。
-3. **容器重启后的第一次 `g98-wifi-attach.sh` 有时只把射频搬进容器就返回**（boot 未完成的分支），表现为 `ip=none`、`Wifi is disabled`。
-   再执行一次即可（第二次会 `svc wifi enable` + `cmd wifi connect-network`）。批量脚本里应对 `dumpsys connectivity` 做重试，而不是只看退出码。
+3. **容器重启后如果 Android 已在无线口注入前启动，`wificond` 会缓存“没有 wiphy”，随后 Wi-Fi 卡在 disabled。** 现在 `g98-wifi-attach.sh` 只在“本次确实新注入 phy”时 `setprop ctl.restart wificond` 并等 `init.svc.wificond=running`，然后再 `svc wifi enable` 和连接；已有 wlan0 的后续 attach 不重启 wificond。boot 未完成时仍可能只搬射频就返回（`ip=none`），需稍后重试。批量脚本不能把 attach 早期的 `validated=NO` 当作最终结论：2026-12-18 冷启动实测约 1–2 分钟后关联/DHCP 自行完成，之后应以 `cmd wifi status`、`ip -4 addr show wlan0` 和 ping 复验。
 4. `g98-wifi-attach.sh` 的孤儿射频兜底已允许认领 `wlan1`（`wlan0` 仍保留给主口），因为 `docker rm -f` 重建容器后旧 `g98ct<N>` 会随 netns 消失，只剩 wlan1 这类空余口。
-
+5. **冷启动时 `mac80211_hwsim` 未必已加载。** `g98-wifi-ap.sh` 在 `set -o pipefail` 下对空 glob 执行 `ls | wc -l` 会以 status 2 退出，根本走不到 modprobe；脚本现在把无匹配按 0 射频处理。2026-12-18 已实测修复后的 AP 服务随重启自动起来。
 

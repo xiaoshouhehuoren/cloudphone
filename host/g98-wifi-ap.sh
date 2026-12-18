@@ -76,7 +76,10 @@ rmmod virt_wifi 2>/dev/null || true
 sleep 0.5
 # hwsim devices no longer live at a fixed /sys/devices/virtual path on this kernel.
 # debugfs exposes every hwsim phy even when its netdev is in another network namespace.
-CUR_RADIOS=$(ls -d /sys/kernel/debug/ieee80211/*/hwsim 2>/dev/null | wc -l)
+# 开机冷启动时 mac80211_hwsim 可能尚未加载，glob 无匹配会让 ls 返回 2；
+# 在 set -o pipefail 下这曾让整个脚本直接退出（status=2），根本走不到下面的 modprobe。
+# 没有 wlan phys 时按 0 处理，让下面的分支负责加载 hwsim。
+CUR_RADIOS=$(ls -d /sys/kernel/debug/ieee80211/*/hwsim 2>/dev/null | wc -l || true)
 if [ "$CUR_RADIOS" -ne "$RADIOS" ]; then
   rmmod mac80211_hwsim 2>/dev/null || true
   modprobe mac80211_hwsim radios="$RADIOS" channels=2

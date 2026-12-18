@@ -1,0 +1,64 @@
+checked_at=2026-12-18T10:18:08+08:00
+uptime=up 9 minutes
+kernel=6.18.48-ophub-g98
+boot_id=4ebb02de-2d4d-4f45-bb4c-5f318316d0bd
+system_state=running
+failed_unit_count=0
+g98-fbe=active
+g98-wifi-ap=active
+g98-wx@1=active
+g98-wx@2=active
+g98-wx@3=active
+g98-wx@4=active
+g98-wx@5=active
+crypt_mapping_count=5
+---- wx1
+host_mount=/dev/mapper/wx1data ext4
+container=running started=2026-12-18T02:10:18.03539069Z
+boot_completed=1
+wificond=running
+wifi=Wi-Fi is enabled
+wlan0=10.88.0.178/24
+ping=1 packets transmitted, 1 received, 0% packet loss, time 0ms rtt min/avg/max/mdev = 13.469/13.469/13.469/0.000 ms
+wechat_pids=2394
+wechat_data_dir=present
+---- wx2
+host_mount=/dev/mapper/wx2data ext4
+container=running started=2026-12-18T02:09:23.038986328Z
+boot_completed=1
+wificond=running
+wifi=Wi-Fi is enabled
+wlan0=10.88.0.197/24
+ping=1 packets transmitted, 1 received, 0% packet loss, time 0ms rtt min/avg/max/mdev = 8.868/8.868/8.868/0.000 ms
+wechat_pids=2811
+wechat_data_dir=present
+---- wx3
+host_mount=/dev/mapper/wx3data ext4
+container=running started=2026-12-18T02:12:16.707081512Z
+boot_completed=1
+wificond=running
+wifi=Wi-Fi is enabled
+wlan0=10.88.0.162/24
+ping=1 packets transmitted, 1 received, 0% packet loss, time 0ms rtt min/avg/max/mdev = 8.159/8.159/8.159/0.000 ms
+wechat_pids=2558
+wechat_data_dir=present
+---- wx4
+host_mount=/dev/mapper/wx4data ext4
+container=running started=2026-12-18T02:11:17.433489285Z
+boot_completed=1
+wificond=running
+wifi=Wi-Fi is enabled
+wlan0=10.88.0.116/24
+ping=1 packets transmitted, 1 received, 0% packet loss, time 0ms rtt min/avg/max/mdev = 7.793/7.793/7.793/0.000 ms
+wechat_pids=2412
+wechat_data_dir=present
+---- wx5
+host_mount=/dev/mapper/wx5data ext4
+container=running started=2026-12-18T02:13:22.412816827Z
+boot_completed=1
+wificond=running
+wifi=Wi-Fi is enabled
+wlan0=10.88.0.117/24
+ping=1 packets transmitted, 1 received, 0% packet loss, time 0ms rtt min/avg/max/mdev = 13.414/13.414/13.414/0.000 ms
+wechat_pids=2743
+wechat_data_dir=present
