@@ -34,11 +34,11 @@ D 540 1200       # down
 M 560 1300       # move
 U 560 1300       # up
 K 4              # Android KEYCODE_BACK，经映射后发送 Linux KEY_BACK
-P aGVsbG8=       # 开启 --clipboard-helper 时，经受控 IME 提交 hello
-C aGVsbG8=       # 开启 --clipboard-helper 时，经受控 IME 提交 hello
+P aGVsbG8=       # 提交 hello；当前生产走 inputd 剪贴板+粘贴，见“逐字流畅输入”
+C aGVsbG8=       # 同上；历史回退 helper 通路则走受控 IME commitText
 ```
 
-P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有文本适配器，所以这两条会明确返回 `CLIPBOARD_UNAVAILABLE`。helper v4 起 P/C 都通过受控 IME 的 `commitText` 提交文本，不再设置系统剪贴板，也不发送 `KEYCODE_PASTE`；协议中的 P/C 名称为了兼容保留。
+P/C 的 payload 必须是严格 Base64，解码后必须是 UTF-8。默认没有文本适配器，所以这两条会明确返回 `CLIPBOARD_UNAVAILABLE`。当前生产启用 `--clipboard-helper` 时选择 `InputdClipboard`（P/C 同一快速通路）：root inputd 设置剪贴板并注入 `KEYCODE_PASTE`，不切输入法，见下文“逐字流畅输入”。历史回退的 `TextHelperClipboard`（helper v4）则通过受控 IME 的 `commitText` 提交文本，不设置系统剪贴板也不发送 `KEYCODE_PASTE`；协议中的 P/C 名称为了兼容保留。
 
 ### JSON（每行一个对象）
 
@@ -265,9 +265,9 @@ rm -rf /tmp/g98-uinput-poc
 
 如果曾安装 IDC/key layout，只删除对应的两个 PoC 文件；若 `idc`、`keylayout` 和 `devices` 目录是本次新建且已空，再依次 `rmdir /data/system/devices/idc /data/system/devices/keylayout /data/system/devices`。若使用了镜像/overlay/临时挂载，则恢复原状。不要删除整个 `/dev/input`，不要回滚或重启现有 `wx-touchd.py`；本次实测清理无需重启 InputReader/容器。现有 InputDaemon 通路未被本 PoC 修改，可继续作为生产回退。
 
-## 文本通路（受控 IME + 窄 Binder helper；当前 v4 / g98-textclient serve 2026-12-18）
+## 文本通路（当前生产 inputd 快速通路；历史回退为 v4 helper / g98-textclient）
 
-uinput 只能产生输入事件，不能输入任意 Unicode。`InputBridge(..., clipboard=callback)` 使用独立适配器：callback 接收 Unicode 文本，必须明确返回 `True` 才视为成功。当前 helper v4 中 P/C 都走同一受控 IME 的 `InputConnection.commitText`，不再设置系统剪贴板或注入 `KEYCODE_PASTE`。下面保留 v1–v3 的历史剪贴板兼容层记录；当前 v4 的接口、构建、权限边界与部署证据见本节末尾“helper v4”。2026-12-18 起 g98-textclient.dex 增加每实例常驻 `serve`（仍为 helper v4，APK 未改），见本节末尾“g98-textclient 常驻 serve”。
+uinput 只能产生输入事件，不能输入任意 Unicode。`InputBridge(..., clipboard=callback)` 使用独立适配器：callback 接收 Unicode 文本，必须明确返回 `True` 才视为成功。2026-12-18 23:11 起生产启用 `InputdClipboard`：root inputd 设置系统剪贴板并注入 `KEYCODE_PASTE`，不再切换输入法；见本节末尾“逐字流畅输入”。下面的 v4 helper 与常驻 `g98-textclient serve` 是历史/回退通路：v4 中 P/C 通过受控 IME 的 `InputConnection.commitText`，不设置系统剪贴板或注入 `KEYCODE_PASTE`。下面保留 v1–v3 的历史剪贴板兼容层记录；当前 v4 接口/权限/部署以及 2026-12-18 的每实例常驻 `serve` 见本节末尾对应小节。
 
 历史 v1–v3（当前已由 v4 取代）：
 
@@ -449,11 +449,21 @@ python3 host/uinput-bridge/uinput_rollout.py snapshot \
 
 ### 搜狗输入法稳态默认与受控文本临时切换（2026-12-18 已部署 wx1–wx5）
 
+> 历史说明：2026-12-18 23:11 起生产 `P/C` 已改走下方“逐字流畅输入”的常驻 `inputd` 快速通路；默认输入法仍保持搜狗，临时切 helper 的 `TextHelperClipboard` 实现与测试保留供回滚/参考。
+
 - **规范**：所有现有/新建/重建/reset 的 `wxN` 稳态默认输入法都是 `com.sohu.inputmethod.sogou/.SogouIME`。`wx-start.sh` 的 `ensure_sogou_ime` 幂等安装、启用、`ime set` 并回读默认；`uinput_provision.py up` 启用 Sogou 与 G98 helper，但强制默认和读回是 Sogou；回滚/`down` 也优先恢复 Sogou（仅 Sogou 不可用时退回旧默认/ LatinIME）。
 - **受控文本**：`uinput_bridge.py` 的 `TextHelperClipboard` 以 Sogou 为 `steady_ime`；`P/C` 的 `_submit_with_steady_ime` 在 `_worker_lock` 内临时 `ime set com.g98.texthelper/.G98InputMethodService`，用 `dumpsys input_method` 解析 `mCurMethodId/mCurId/mHaveConnection/mBoundToMethod`，仅在当前与绑定均是该 helper 时提交；等待超时 2 秒、轮询 50ms。`finally` 始终切回并回读 Sogou。提交仍由常驻 `g98-textclient serve` worker 经既有窄 Binder/每实例令牌完成；若已在 helper 也仍恢复 Sogou，helper 拒绝/超时/选择失败也不遗留 helper 默认。绑定轮询使用框架 `dumpsys input_method`，不再使用冷启动的一次性 helper `status`（实测单次约 7.9 秒）。
 - **验证**：仓库 unittest 111 项 + bridge 58 项 = 169 项通过；`test_sogou_ime.py` 10 项覆盖安装/启用/选择并回读默认、缺 APK/安装/选择失败、注册延迟重试及启动链不覆盖默认；bridge 新增 Sogou 默认临时切 helper、绑定成功/失败/超时/拒绝后的恢复、短/全名比较和 `dumpsys` 状态解析测试。Node 19 项、`console_reset_test.py` Python 36 项 + Node 12 项、`locked_boot_test.py`、`verify_sources.py` 通过。
 - **生产灰度**：`/srv/redroid/uinput_bridge.py` `fb90263bef9e4321235e838af6d37c4b5cd6749d45002e5a7880a8cf324123f9`、`/srv/redroid/uinput_provision.py` `8e1806eeed44e10d6178ad12186a28fae20d2454b2fa502e2f0ede584374b749`、`/srv/redroid/wx-start.sh` `ab643044c6a9f12d3ccaefcf635df0108750605e5d66993a3b8703670903fa43`。wx5 先灰度：重启 bridge 约 8.75 秒，粘贴 `G98-WX5-SOGOU-FAST-2125` 成功、回执 994ms；首版在提交窗口轮询一次性 helper `status`（实测单次约 7.9 秒），默认 Sogou 时每次 `P/C` 约 8.9–9.0 秒仍成功；改为解析 `dumpsys input_method` 后，wx5 真实粘贴 `G98-WX5-SOGOU-FAST-2125` 成功、回执 994ms。随后 wx1–wx4 逐台重启 bridge，各约 8.6–9.8 秒，未清 `/data`。21:29:42 只读复核：五台 default 与 `mCurMethodId` 均 Sogou、enabled 列表含 LatinIME/Sogou/helper，`g98-wx@` 与 `g98-wx-touchd@` active、NRestarts=0，`g98-dashboard` active。
 - **边界与回滚**：首次手动用搜狗输入会显示欢迎/隐私授权弹窗，必须由用户自行选择同意或拒绝，自动化不代点。未对已登录实例做 reset、未清 `/data`、未在真实微信会话输入验证；只在 Android 13/Redroid 设置搜索框验证。备份在 `/var/backups/g98-sogou-default-20261218/`：`uinput_bridge.pre.py`、`uinput_bridge.canary1.py`、`uinput_provision.pre.py`、`wx-start.pre.sh`。回滚需同时恢复三者并逐台 `systemctl restart g98-wx-touchd@N`；旧版 bridge/provision 未包含“Sogou 稳态默认 + 提交窗口临时切 helper”适配，回滚时必须同时按旧规范把默认输入法设回 G98 helper（维护降级用 LatinIME），不能直接与 Sogou 默认混用。证据见 `docs/evidence/sogou-default-ime-2026-12-18.txt` 与 `sogou-default-ime-2026-12-18-wx5.png`。
+
+### 逐字流畅输入：常驻 inputd 剪贴板快速通路（2026-12-18 23:11–23:23 已部署 wx1–wx5）
+
+- **现象与根因**：搜狗改为稳态默认后，上一节 `TextHelperClipboard` 在每个 `P/C` 请求里都要临时 `ime set` G98 helper、等待绑定、提交，再在 `finally` 切回并回读搜狗。wx5 实测逐字 HTTP 输入约 650–960ms/字，用户体感是连续输入明显不流畅；耗时在每字的输入法往返，不是网关/渲染。默认搜狗方案不变。
+- **改动**：`uinput_bridge.py` 新增 `InputdClipboard`，生产 `--clipboard-helper` 开关选择该通路（开关名保留给 `wx-touchd` 与旧部署兼容；仍会校验既有 `--clipboard-token-file`，但快速通路本身不读取 token、不调用 text-helper APK，也不执行任何 `ime` 命令）。`start()` 预热并校验一个常驻 root `inputd.InputDaemon` worker：`docker cp` 宿主 `/srv/redroid/inputd.jar` 到 `wxN:/data/local/tmp/inputd.jar`，再 `docker exec -i wxN sh -c <INPUTD_CLIENT_SCRIPT>` 启动 `app_process --nice-name=g98-inputd-clipboard inputd.InputDaemon`。请求只在同一把 `_worker_lock` 内串行写一行 `P <base64>` 并等待 `PASTE ok=true`；支持中文/emoji，不切输入法。文本最多仍为 32 KiB；安装失败、未 READY、ACK 异常、超时或 worker 退出都会报明确错误，下一次调用可重装/重启；`close()` 向 stdin 发 EOF。旧 `TextHelperClipboard` 实现与测试保留，但生产 `main` 不再实例化它。
+- **制品与持久化**：`build/inputd.jar`（已追踪）从旧的 2692B 字节码更新为已含 `P/C`、可执行 `setPrimaryClip` + `KEYCODE_PASTE` 的 3819B 版本，SHA-256 `b5eb30ebe13cc680697e31d1fd512f1ce0501c0c79607fde78ccc7c4adbb216b`；宿主持久文件 `/srv/redroid/inputd.jar` 同哈希（源 `/root/inputd.jar` 一致）。该文件在容器外；新容器/重建/reset 后每次 `InputdClipboard.start()` 都会重新 `docker cp` 到该实例 `/data/local/tmp/inputd.jar` 并拉起常驻 worker，不依赖容器 `/data` 里预先有 jar。本轮未做破坏性 reset/新实例创建；`down` 不删宿主 jar，下一次启动照常安装。若要持久回退到旧 helper 文本方案，需要恢复旧 `/srv/redroid/uinput_bridge.py` 并逐台重启；旧桥不读取 `/srv/redroid/inputd.jar`，是否删除它不影响旧通路。
+- **验证**：仓库 unittest `111` 项 + bridge unittest `64` 项 = `175` 项通过（bridge 由 58 增至 64；新增 6 个 `InputdClipboardTests`：复用一个 worker 且无 `ime`、坏参数/超长文本、安装/启动失败、退出/READY 超时、坏 ACK 清零后重启、请求超时停 worker 后下次恢复）。wx5 灰度重启 `g98-wx-touchd@5` 用时约 8.56s；真实 `/api/text` POST 逐字符：重启后首个 ASCII 为 540ms（一次性冷请求），随后 10 次 ASCII 为 31.7、31.5、33.2、37.5、35.7、32.1、31.6、35.4、35.0、34.9ms，中文“微信输入测速”为 33.2ms；对比此前同通路约 650–960ms/字。截图 `docs/evidence/uinput-inputd-fast-2026-12-18-wx5.png` 确认设置搜索框已追加 `ABC998abc微信输入测速`（其中还包含前面残留的旧输入）且键盘仍为搜狗。随后 wx1–wx4 逐台重启（各 8.47–8.94s）；23:23:42–45 只读复核：五台 `g98-wx-touchd@1..5` 与 `g98-wx@1..5` active、`NRestarts=0`，每台容器内恰有一个 `g98-inputd-clipboard` worker 且宿主机 `journal` 无异常，默认/当前 IME 均为 Sogou。最终 `/srv/redroid/uinput_bridge.py` SHA-256 `4ba3f06b717bde94d7f8e7ebbb1d11610cbc677094d56d112ed2a5b5b63dedb2`（644）；`wx-touchd.py`（`a05feac1…`）、`console3.py`、`uinput_provision.py`、helper APK 与启动脚本未改。证据：`docs/evidence/uinput-inputd-fast-2026-12-18.txt`（规范化 UTF-8）与 `docs/evidence/uinput-inputd-fast-2026-12-18-wx5.png`（SHA-256 `D86312AA04234686C65E3729908544BEFC0D7B64C2B2F07140C49D435E58A1E6`）。
+- **回滚备份与边界**：发布前旧 bridge 备份在宿主 `/var/backups/g98-inputd-fast-20261218/uinput_bridge.pre.py`；恢复旧桥并逐台 `systemctl restart g98-wx-touchd@N` 即回旧 helper 输入方案，仓库 `build/inputd.jar` 回退到上一提交。本轮未在真实微信输入框验证；只在 wx5 的 Android 13/Redroid 设置搜索框验证，其他四台只读确认 worker/IME 状态，未分别注入文本。未清 `/data`，未创建新实例或执行破坏性 reset。`TextHelperClipboard` 的旧 token/窄 Binder 实现仍保留作历史与回退参考，不是当前活跃文本路径。
 
 ## 尚未验证的内核/容器边界
 

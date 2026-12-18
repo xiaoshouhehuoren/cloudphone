@@ -926,6 +926,215 @@ class TextHelperClipboardTests(unittest.TestCase):
         helper.close()
 
 
+class InputdClipboardTests(unittest.TestCase):
+    """The Sogou-preserving P/C path uses a reusable root inputd process."""
+
+    def fake_popen(self, replies=None, ready=True, exit_before_ready=False):
+        created = []
+        pending = iter(replies or [])
+
+        class Stdout:
+            def __init__(self):
+                self.lines = queue.Queue()
+
+            def readline(self):
+                line = self.lines.get()
+                return "" if line is None else line + "\n"
+
+        class Stdin:
+            def __init__(self, process):
+                self.process = process
+                self.closed = False
+
+            def write(self, text):
+                if self.closed or self.process.returncode is not None:
+                    raise BrokenPipeError("fake inputd stdin closed")
+                for line in text.splitlines():
+                    self.process.requests.append(line)
+                    try:
+                        response = next(pending)
+                    except StopIteration:
+                        response = "PASTE ok=true pkg=root len=1"
+                    if callable(response):
+                        response = response(line)
+                    if response is not None:
+                        self.process.stdout.lines.put(response)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                if self.closed:
+                    return
+                self.closed = True
+                if self.process.returncode is None:
+                    self.process.returncode = 0
+                self.process.stdout.lines.put(None)
+
+        class Process:
+            def __init__(self, command, kwargs):
+                self.command = command
+                self.kwargs = kwargs
+                self.returncode = None
+                self.requests = []
+                self.stdout = Stdout()
+                self.stdin = Stdin(self)
+                if exit_before_ready:
+                    self.returncode = 1
+                    self.stdout.lines.put(None)
+                elif ready:
+                    self.stdout.lines.put("READY")
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                if self.returncode is None:
+                    raise subprocess.TimeoutExpired(self.command, timeout)
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -15
+
+            def kill(self):
+                self.returncode = -9
+
+        def popen(command, **kwargs):
+            process = Process(command, kwargs)
+            created.append(process)
+            return process
+
+        return popen, created
+
+    def fake_runner(self, returncode=0):
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, returncode, "", "docker cp failed")
+
+        return runner, calls
+
+    def test_fast_clipboard_reuses_inputd_and_never_switches_ime(self):
+        popen, created = self.fake_popen()
+        runner, calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(3, runner=runner, popen=popen, timeout=1)
+        self.addCleanup(clipboard.close)
+        clipboard.start()
+        clipboard.start()
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0][0],
+            ["docker", "cp", ub.DEFAULT_INPUTD_JAR,
+             "wx3:/data/local/tmp/inputd.jar"],
+        )
+        process = created[0]
+        self.assertEqual(
+            process.command[:6],
+            ["docker", "exec", "-i", "wx3", "sh", "-c"],
+        )
+        self.assertEqual(process.command[6], ub.INPUTD_CLIENT_SCRIPT)
+        self.assertIn("ANDROID_[A-Z0-9_]+=", process.command[6])
+        self.assertIn("BOOTCLASSPATH=", process.command[6])
+        self.assertIn("app_process /data/local/tmp", process.command[6])
+        self.assertIn(ub.DEFAULT_INPUTD_JAR, calls[0][0][2])
+        text = "G98 中文输入✓"
+        self.assertIs(clipboard(text), True)
+        self.assertIs(clipboard("second"), True)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(process.requests), 2)
+        for request, expected in zip(process.requests, (text, "second")):
+            self.assertTrue(request.startswith("P "))
+            self.assertEqual(
+                base64.b64decode(request[2:]).decode("utf-8"), expected)
+        self.assertNotIn("ime", " ".join(calls[0][0]).lower())
+
+    def test_fast_clipboard_rejects_oversize_text_and_invalid_arguments(self):
+        popen, created = self.fake_popen()
+        runner, calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen)
+        self.assertIs(clipboard("x" * (ub.HELPER_MAX_TEXT_BYTES + 1)), False)
+        self.assertEqual(created, [])
+        self.assertEqual(calls, [])
+        for overrides in (
+            {"instance": 0}, {"instance": 100}, {"instance": 1, "jar_path": ""},
+            {"instance": 1, "timeout": 0},
+        ):
+            kwargs = {"instance": 1}
+            kwargs.update(overrides)
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    ub.InputdClipboard(**kwargs)
+
+    def test_fast_clipboard_install_failure_is_explicit(self):
+        popen, created = self.fake_popen()
+        runner, _calls = self.fake_runner(returncode=1)
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen)
+        with self.assertRaisesRegex(RuntimeError, "cannot install inputd clipboard client"):
+            clipboard.start()
+        self.assertEqual(created, [])
+
+        def failing_popen(command, **kwargs):
+            raise OSError("docker unavailable")
+
+        runner, _calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=failing_popen)
+        with self.assertRaisesRegex(RuntimeError, "worker failed to start"):
+            clipboard.start()
+
+    def test_fast_clipboard_exit_or_readiness_timeout_is_explicit(self):
+        popen, _created = self.fake_popen(exit_before_ready=True)
+        runner, _calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen, timeout=0.5)
+        with self.assertRaisesRegex(RuntimeError, "worker exited with status 1"):
+            clipboard.start()
+
+        popen, _created = self.fake_popen(ready=False)
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen, timeout=0.05)
+        with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+            clipboard.start()
+
+    def test_fast_clipboard_bad_ack_reports_failure_without_typing(self):
+        popen, created = self.fake_popen(replies=[
+            "PASTE ok=false pkg=root len=1",
+            "PASTE ok=true pkg=root len=1",
+        ])
+        runner, _calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen, timeout=0.5)
+        self.addCleanup(clipboard.close)
+        bridge = ub.InputBridge(
+            FakeDevice(), FakeDevice(), clipboard=clipboard,
+        )
+        response = bridge.handle_line("P " + base64.b64encode(b"bad").decode("ascii"))
+        self.assertFalse(response["ok"], response)
+        self.assertEqual(response["code"], "CLIPBOARD_FAILED")
+        self.assertEqual(bridge.keyboard.events, [])
+        self.assertIs(clipboard("good"), True)
+        self.assertEqual(len(created), 2)
+        self.assertEqual(created[0].requests,
+                         ["P " + base64.b64encode(b"bad").decode("ascii")])
+        self.assertEqual(created[1].requests,
+                         ["P " + base64.b64encode(b"good").decode("ascii")])
+
+    def test_fast_clipboard_timeout_stops_worker_and_next_call_restarts(self):
+        popen, created = self.fake_popen(replies=[None])
+        runner, _calls = self.fake_runner()
+        clipboard = ub.InputdClipboard(1, runner=runner, popen=popen, timeout=0.05)
+        self.addCleanup(clipboard.close)
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            clipboard("hang")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].returncode, 0)
+        self.assertIs(clipboard("ok"), True)
+        self.assertEqual(len(created), 2)
+        self.assertEqual(
+            created[1].requests,
+            ["P " + base64.b64encode(b"ok").decode("ascii")],
+        )
+
+
 class ShutdownSignalTests(unittest.TestCase):
     def setUp(self):
         ub._stop_signal_received = False

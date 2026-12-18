@@ -41,6 +41,18 @@ DEVICE_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{0,24}$")
 MAX_LINE_BYTES = 64 * 1024
 HELPER_CLIENT_DEX = "/data/local/tmp/g98-textclient.dex"
 HELPER_CLIENT_CLASS = "com.g98.textclient.G98TextClient"
+DEFAULT_INPUTD_JAR = "/srv/redroid/inputd.jar"
+INPUTD_CLIENT_SCRIPT = (
+    'ZPID=$(pidof zygote64); '
+    '[ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; '
+    'for KV in $(tr "\\000" "\\n" < /proc/$ZPID/environ | '
+    'grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|'
+    'STANDALONE_SYSTEMSERVER_JARS=)"); '
+    'do export "$KV"; done; '
+    'export CLASSPATH=/data/local/tmp/inputd.jar; '
+    'exec /system/bin/app_process /data/local/tmp '
+    '--nice-name=g98-inputd-clipboard inputd.InputDaemon'
+)
 HELPER_CLIENT_SCRIPT = (
     'ZPID=$(pidof zygote64); '
     '[ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; '
@@ -497,6 +509,203 @@ class TextHelperClipboard:
         else:
             line = self._run("submit", self._read_token(), text)
         return self._validate_submit(raw, line)
+
+
+class InputdClipboard:
+    """Fast P/C path using one persistent root InputDaemon per instance.
+
+    The daemon sets Android's clipboard and injects KEYCODE_PASTE with
+    InputManager. It is warmed once at bridge startup (about seven seconds),
+    then each paste is a single stdin line and usually returns in roughly
+    30 ms. Most importantly, it never changes the default input method, so
+    Sogou stays active instead of switching the IME around every character.
+
+    Only Base64 text is written to the root daemon's stdin. The host supplies
+    the trusted ``inputd.jar`` with ``docker cp`` before starting the worker.
+    """
+
+    def __init__(self, instance: int, jar_path: str = DEFAULT_INPUTD_JAR,
+                 timeout: float = HELPER_TIMEOUT_SECONDS,
+                 runner: Callable[..., object] = subprocess.run,
+                 popen: Callable[..., object] = subprocess.Popen):
+        if not 1 <= instance <= 99:
+            raise ValueError("instance must be 1..99")
+        if not jar_path:
+            raise ValueError("jar_path is required")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        self.instance = instance
+        self.container = "wx%d" % instance
+        self.jar_path = jar_path
+        self.timeout = timeout
+        self._runner = runner
+        self._popen = popen
+        self._worker_lock = threading.Lock()
+        self._process: Optional[object] = None
+        self._responses: Optional["queue.Queue[Optional[str]]"] = None
+        self._reader: Optional[threading.Thread] = None
+        self._ready = False
+
+    def command(self) -> List[str]:
+        return [
+            "docker", "exec", "-i", self.container,
+            "sh", "-c", INPUTD_CLIENT_SCRIPT,
+        ]
+
+    def _install_locked(self) -> None:
+        try:
+            completed = self._runner(
+                ["docker", "cp", self.jar_path,
+                 "%s:/data/local/tmp/inputd.jar" % self.container],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=min(self.timeout, 15.0),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "cannot install inputd clipboard client: %s" % exc) from exc
+        if completed.returncode != 0:
+            detail = ((completed.stderr or "") or (completed.stdout or "")).strip()
+            raise RuntimeError(
+                "cannot install inputd clipboard client: %s"
+                % (detail[-240:] if detail else "docker cp failed"))
+
+    def _worker_alive(self) -> bool:
+        process = self._process
+        return bool(
+            process is not None and process.poll() is None
+            and self._responses is not None
+        )
+
+    def _stop_worker_locked(self) -> None:
+        process = self._process
+        reader = self._reader
+        self._process = None
+        self._responses = None
+        self._reader = None
+        self._ready = False
+        if process is not None:
+            try:
+                if process.stdin is not None:
+                    process.stdin.close()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    process.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    try:
+                        process.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=0.2)
+
+    def _start_worker_locked(self) -> None:
+        self._stop_worker_locked()
+        self._install_locked()
+        try:
+            process = self._popen(
+                self.command(),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "inputd clipboard worker failed to start: %s" % exc) from exc
+        responses: "queue.Queue[Optional[str]]" = queue.Queue()
+
+        def pump() -> None:
+            stream = process.stdout
+            try:
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    responses.put(line.rstrip("\r\n"))
+            except Exception:
+                pass
+            finally:
+                responses.put(None)
+
+        reader = threading.Thread(
+            target=pump, name="g98-inputd-clipboard-reader", daemon=True)
+        self._process = process
+        self._responses = responses
+        self._reader = reader
+        reader.start()
+        deadline = time.monotonic() + self.timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._stop_worker_locked()
+                raise RuntimeError("inputd clipboard worker did not become ready")
+            try:
+                line = responses.get(timeout=remaining)
+            except queue.Empty:
+                self._stop_worker_locked()
+                raise RuntimeError("inputd clipboard worker did not become ready")
+            if line is None:
+                status = process.poll()
+                self._stop_worker_locked()
+                raise RuntimeError(
+                    "inputd clipboard worker exited%s"
+                    % ("" if status is None else " with status %s" % status))
+            if line.strip() == "READY":
+                self._ready = True
+                return
+
+    def start(self) -> None:
+        """Warm the reusable inputd clipboard worker before accepting input."""
+        with self._worker_lock:
+            if not self._worker_alive() or not self._ready:
+                self._start_worker_locked()
+
+    def close(self) -> None:
+        with self._worker_lock:
+            self._stop_worker_locked()
+
+    def _submit_locked(self, text: str) -> bool:
+        if not self._worker_alive() or not self._ready:
+            self._start_worker_locked()
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        process = self._process
+        responses = self._responses
+        try:
+            process.stdin.write("P " + payload + "\n")
+            process.stdin.flush()
+        except (OSError, ValueError) as exc:
+            self._stop_worker_locked()
+            raise RuntimeError(
+                "inputd clipboard write failed: %s" % exc) from exc
+        try:
+            line = responses.get(timeout=self.timeout)
+        except queue.Empty:
+            self._stop_worker_locked()
+            raise RuntimeError("inputd clipboard timed out")
+        if line is None:
+            status = process.poll()
+            self._stop_worker_locked()
+            raise RuntimeError(
+                "inputd clipboard worker exited%s"
+                % ("" if status is None else " with status %s" % status))
+        if line.startswith("PASTE ok=true"):
+            return True
+        self._stop_worker_locked()
+        if line.startswith("PASTE "):
+            raise RuntimeError("inputd clipboard failed: %s" % line)
+        raise RuntimeError(
+            "inputd clipboard did not acknowledge the paste: %s" % line)
+
+    def __call__(self, text: str) -> bool:
+        raw = text.encode("utf-8")
+        if len(raw) > HELPER_MAX_TEXT_BYTES:
+            return False
+        with self._worker_lock:
+            return self._submit_locked(text)
 
 
 class UinputError(Exception):
@@ -1195,10 +1404,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="suffix for host uinput device names (default -poc; use --device-suffix=-poc or --device-suffix= for values starting with '-')")
     parser.add_argument(
         "--clipboard-helper", action="store_true",
-        help="route P/C through the controlled G98 IME gateway on wxN")
+        help="enable the persistent inputd clipboard and PASTE path on wxN")
     parser.add_argument(
         "--clipboard-token-file", default="",
-        help="host-side per-instance text-helper auth token file (required with --clipboard-helper)")
+        help="host-side per-instance text-helper token file (required with --clipboard-helper; the fast inputd path does not need it)")
     parser.add_argument("--print-key-layout", action="store_true", help="print the Android .kl and exit without devices")
     parser.add_argument("--print-idc", action="store_true", help="print the Android .idc and exit without devices")
     return parser
@@ -1260,8 +1469,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         touch, keyboard = create_devices(
             args.n, args.width, args.height, suffix=args.device_suffix)
-        clipboard = (TextHelperClipboard(args.n, token_file=args.clipboard_token_file,
-                                         persistent=True)
+        clipboard = (InputdClipboard(args.n)
                      if args.clipboard_helper else None)
         bridge = InputBridge(
             touch, keyboard, args.width, args.height, clipboard=clipboard)
@@ -1277,12 +1485,13 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     _install_signal_handlers()
     if clipboard is not None:
         try:
-            # Warm app_process while the input server starts accepting requests.
-            # Failure is non-fatal here: the first P/C will retry and report an
-            # explicit CLIPBOARD_FAILED response if startup is still broken.
+            # Warm the persistent clipboard daemon while the input server starts
+            # accepting requests. Failure is non-fatal here: the first P/C will
+            # retry and report an explicit CLIPBOARD_FAILED if startup is broken.
             clipboard.start()
         except Exception as exc:
-            print("WARNING: text-helper warm-up failed: %s" % exc, file=sys.stderr, flush=True)
+            print("WARNING: inputd clipboard warm-up failed: %s" % exc,
+                  file=sys.stderr, flush=True)
     status = 0
     if args.stdio:
         try:

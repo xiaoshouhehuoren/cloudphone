@@ -1,0 +1,66 @@
+time=2026-12-18T23:23:42+08:00 host=bdy-g98
+=== host artifacts
+644 root:root 62361 /srv/redroid/uinput_bridge.py
+644 root:root 3819 /srv/redroid/inputd.jar
+4ba3f06b717bde94d7f8e7ebbb1d11610cbc677094d56d112ed2a5b5b63dedb2  /srv/redroid/uinput_bridge.py
+b5eb30ebe13cc680697e31d1fd512f1ce0501c0c79607fde78ccc7c4adbb216b  /srv/redroid/inputd.jar
+a05feac1b527ef5db4d47ad8d5bbc2765b17ee4e483e317173b72b0d2f02c39e  /srv/redroid/wx-touchd.py
+=== wx1
+MainPID=318806 NRestarts=0 ExecMainStartTimestamp=Fri 2026-12-18 23:22:07 CST ActiveState=active SubState=running
+container_running=true
+container_id=8e8a0b469d42
+default_ime=com.sohu.inputmethod.sogou/.SogouIME
+worker_count=1
+64294     0       01:35 g98-inputd-clipboard
+journal_problem_lines=0
+=== wx2
+MainPID=324529 NRestarts=0 ExecMainStartTimestamp=Fri 2026-12-18 23:22:16 CST ActiveState=active SubState=running
+container_running=true
+container_id=5105571db77b
+default_ime=com.sohu.inputmethod.sogou/.SogouIME
+worker_count=1
+19879     0       01:27 g98-inputd-clipboard
+journal_problem_lines=0
+=== wx3
+MainPID=330461 NRestarts=0 ExecMainStartTimestamp=Fri 2026-12-18 23:22:25 CST ActiveState=active SubState=running
+container_running=true
+container_id=554341f3dc77
+default_ime=com.sohu.inputmethod.sogou/.SogouIME
+worker_count=1
+ 5724     0       01:18 g98-inputd-clipboard
+journal_problem_lines=0
+=== wx4
+MainPID=337606 NRestarts=0 ExecMainStartTimestamp=Fri 2026-12-18 23:22:34 CST ActiveState=active SubState=running
+container_running=true
+container_id=55aa6a4c5dc5
+default_ime=com.sohu.inputmethod.sogou/.SogouIME
+worker_count=1
+ 2502     0       01:10 g98-inputd-clipboard
+journal_problem_lines=0
+=== wx5
+MainPID=4174544 NRestarts=0 ExecMainStartTimestamp=Fri 2026-12-18 23:11:17 CST ActiveState=active SubState=running
+container_running=true
+container_id=40c9f9202b6c
+default_ime=com.sohu.inputmethod.sogou/.SogouIME
+worker_count=1
+63165     0       12:27 g98-inputd-clipboard
+journal_problem_lines=0
+=== inputd host processes (expect 5 workers)
+319525 docker exec -i wx1 sh -c ZPID=$(pidof zygote64); [ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; for KV in $(tr "\000" "\n" < /proc/$ZPID/environ | grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|STANDALONE_SYSTEMSERVER_JARS=)"); do export "$KV"; done; export CLASSPATH=/data/local/tmp/inputd.jar; exec /system/bin/app_process /data/local/tmp --nice-name=g98-inputd-clipboard inputd.InputDaemon
+319582 g98-inputd-clipboard
+325098 docker exec -i wx2 sh -c ZPID=$(pidof zygote64); [ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; for KV in $(tr "\000" "\n" < /proc/$ZPID/environ | grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|STANDALONE_SYSTEMSERVER_JARS=)"); do export "$KV"; done; export CLASSPATH=/data/local/tmp/inputd.jar; exec /system/bin/app_process /data/local/tmp --nice-name=g98-inputd-clipboard inputd.InputDaemon
+325191 g98-inputd-clipboard
+331108 docker exec -i wx3 sh -c ZPID=$(pidof zygote64); [ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; for KV in $(tr "\000" "\n" < /proc/$ZPID/environ | grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|STANDALONE_SYSTEMSERVER_JARS=)"); do export "$KV"; done; export CLASSPATH=/data/local/tmp/inputd.jar; exec /system/bin/app_process /data/local/tmp --nice-name=g98-inputd-clipboard inputd.InputDaemon
+331213 g98-inputd-clipboard
+338015 docker exec -i wx4 sh -c ZPID=$(pidof zygote64); [ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; for KV in $(tr "\000" "\n" < /proc/$ZPID/environ | grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|STANDALONE_SYSTEMSERVER_JARS=)"); do export "$KV"; done; export CLASSPATH=/data/local/tmp/inputd.jar; exec /system/bin/app_process /data/local/tmp --nice-name=g98-inputd-clipboard inputd.InputDaemon
+338076 g98-inputd-clipboard
+4174735 docker exec -i wx5 sh -c ZPID=$(pidof zygote64); [ -n "$ZPID" ] || { echo ERR:Zygote; exit 1; }; for KV in $(tr "\000" "\n" < /proc/$ZPID/environ | grep -E "^(ANDROID_[A-Z0-9_]+=|BOOTCLASSPATH=|SYSTEMSERVERCLASSPATH=|STANDALONE_SYSTEMSERVER_JARS=)"); do export "$KV"; done; export CLASSPATH=/data/local/tmp/inputd.jar; exec /system/bin/app_process /data/local/tmp --nice-name=g98-inputd-clipboard inputd.InputDaemon
+4174789 g98-inputd-clipboard
+=== units
+active
+active
+active
+active
+active
+active
+VERIFY_DONE 2026-12-18T23:23:45+08:00
