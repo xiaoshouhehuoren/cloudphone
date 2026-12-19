@@ -1,0 +1,59 @@
+wx2 深度重置与前后比对（2026-12-19 +08:00）
+
+[范围]
+- 用户要求：深度重置 wx2，并比对前后变化。
+- 只对 wx2 执行了 /api/reset deep；wx1/wx3/wx4/wx5 未执行 reset。重置后复核五台容器均 running，g98-wx@1..5 与 g98-wx-touchd@1..5 均 active；wx1/wx3/wx4/wx5 仍保持原容器 ID，wx2 换为新容器。
+- 同批确认 wx1..wx5 均不存在 personas、旧板上无 .persona-secret / persona-registry.json。11:46:36 通过 production persona.board_secret() 公开初始化入口首次生成 0600 root:root 44B 的 /srv/vmdata/.persona-secret（未读取/打印其内容）；11:51:22 首次生成 wx2 的 persona/registry。该变化为板端共享状态，不仅属于 wx2。
+- 重置触发 API：POST /api/reset（深度清理，HTTP 202，11:51:22 +08:00）；完成于约 11:54:30，11:55:18 回读 done。未手工操作微信登录、未代替输入姓名/证件号或授权。
+
+[前后对照，host 时间 11:07 vs 11:55:59，补充核查 11:58:57]
+项                        重置前                              重置后
+容器 ID                   5105571db77b...cea2f                a2691bb9623096290dcd7dd5854be879a248f964152fe81893770e50b8a5e078
+容器短 ID                 5105571db77b                         a2691bb96230
+created/started (UTC)     12-18 12:58:52 / 12:58:53           12-19 03:51:59 / 03:52:00
+运行状态                  running, Up 14h                    running, Up 3min（11:58:57复核仍在）
+镜像                      g98/redroid-panthor-rt:13-fuxi-v14   同左；内存 1.875GiB→1.647GiB/4GiB
+Android 顶层活动          com.tencent.mm/LoginPasswordUI      com.android.launcher3/QuickstepLauncher
+微信                      not logged; login UI; auth prefs存在   logged_out; no login UI; auth_info_key_prefs.xml不存在
+Agent                      not_enrolled; device_id wpdev_5b094...; credential_id/api_base null, enrolled false   not_enrolled; device_id=null; credential_id/api_base null, enrolled false; workphone_device_identity.xml不存在
+应用包                    WeChat/Agent/Probe/Sogou/helper + com.mtk.audit    WeChat/Agent/Probe/Sogou/helper；com.mtk.audit 不再出现（med0.79等版本一致）
+微信安装时间             12-16 15:04:11                       12-19 11:53:37
+Agent 安装时间            12-16 15:04:27                       12-19 11:54:14
+安装 APK SHA-256          WeChat f2a725...；Agent cfa2...；Probe db5d...  安装包 SHA-256 与宿主制品一致；Sogou 9340...；helper 216c...
+Probe 宿主副本            /srv/vmdata/wx2/local/g98/probe.apk     resized 168468B 644；SHA-256 db5d1b2d...930703 与安装包一致
+data 树                   /srv/vmdata/wx2 2.1G, find 11478, 顶层目录 49，无 persona.json   1.3G, find 4871, 顶层目录 50（多 persona.json），无旧登录/风险件
+文件系统                  /dev/mapper/wx2data ext4 UUID f7108f8a-...18b04, 7.8G/2.1G用  同 UUID、同 dm-crypt 卷、同挂载；/srv/redroid/wx2 是同卷另一别名
+persona                   persona.json 不存在, registry 不存在, secret 不存在   persona.json 1947B 0600 (generation=1), registry 498B 0600, secret 44B 0600
+宿主身份配置              wx2 serial 旧值（48位字符，比对新值）   wx2 serial CP8A3A73F0D6B52E（长度294B；同一文件；其他槽未动）
+Android serial            wx2 serial 旧值（已由宿主轮换）        CP8A3A73F0D6B52E
+Android ID                3d80bb6eb2621947                       55a8414b232f9bd4
+虚拟 ICCID                89860093594315077967                   89860830646364549185
+虚拟 IMSI                 460079325992440                        460083979675133
+虚拟 IMEI                 861234570658172                        866789457513605
+MCC/MNC + operator        46007 / CHINA MOBILE                  46008 / CHINA MOBILE
+WiFi brand/SSID          ChinaNet / ChinaNet-6bd2              ChinaMobile / ChinaMobile-3228
+WiFi 认证参数             psk/bssid 旧值                        均已轮换（不在此留凭据值）
+WiFi band/channel/width  g / 6 / 0                              g / 6 / 0（不变）
+WiFi txpower/rssi        10 / -40                               11 / -49
+WiFi neighbors            4,8,16,32                              4,8,16
+modem.prop 元数据         207B 644, 2026-12-16T15:04:05 header   212B 644, persona gen1 2026-12-19T11:51:22; 哈希 140ef418...（前 80867b...）
+g98-wifi.prop 元数据       206B 644, 旧 header                    165B 644, 新 gen1 header; 哈希 92071342...（前 7cc681...）
+locale/timezone/geo       zh-CN / Asia/Shanghai / 旧档案无          同 locale/timezone；新 geo CN Zhejiang Hangzhou lat30.249732 lon120.132461, egress CN mobile, fp 50cd02e16d1c4425
+model/brand/device/fp     22041211AC/Redmi/rubens/Redmi/rubens/rubens:13/...   相同（MIUI V140/code14 保留）
+display                   1080x2400 / 440 dpi                   相同
+锁定/显示设                lock_notifications1, auto_time1, etc.  同左；font_scale 旧 null→1.0，brightness102、screen_off1800000、animation1.0等不变
+默认/当前输入法          Sogou/Sogou（helper+LatinIME也 enabled） Sogou/Sogou（helper+LatinIME也 enabled）；仅当前 IME client uid/pid 随重建变化；mHaveConnection,mBoundToMethod,mActive true
+phone-setup               occupied，缺人格档案，delivery空             occupied，登记表一致，delivery=ready（待分配）
+重置完成状态              reset之前曾failed（原因缺失共享secret）     state=done, code=a2691bb96230, ts1797652470.6377487
+
+[主机服务和文件]
+- 最终 /root/console3.py SHA-256 75a2aa320c9dc311e3839cd29128772ecf71cdb64bb645f505011fd4c20efbaa，458207B，8981行；与重新提交的 cloudphone/host/console3.board.py 同哈希。console3 的源码变更：mounted_data_volume、copy_tree_preserve、swap_mounted_data、reset_transaction volume 分支、restore_reset_touch_input 校验 Sogou。备份与旧 console 留存在宿主机，便于回滚。
+- wx2 的分区挂载/解绑后卷 UUID 未变。g98-wx@2 active exited(Result=success,NRestarts=0)；g98-wx-touchd@2 active running, ExecMainStartTimestamp 11:54:19, ActiveEnterTimestamp 11:54:25, MainPID 2125353, NRestarts=0（重置后重新启动）；重置之后 recent warnings/errors 无条目。
+- wx2 重置后截图（2026-12-19 11:58，急救桌面，无微信登录页）SHA-256 8f1f45191559ffb311bbb09cca799ee69907577912710886d1b5b719f80fd914。
+- 清理后遗留只含公开测试身份的宿主 tmp 记录；不记录 psk、真实用户敏感值。重置前存在微信 auth_info_key_prefs.xml 与 Agent workphone_device_identity.xml，重置后均不存在；settings_secure.xml 仍存在。微信与Agent进程会随安装再次启动/驻留，但未登录/未enrolled。
+
+[修复与验证]
+- 原 reset 目标校验不允许数据目录是挂载点，而生产已把每实例迁到 /dev/mapper/wxNdata（/srv/vmdata/wxN 与 /srv/redroid/wxN 是同挂载别名）；旧代码会在 reset_target 拒绝，且跨 FS 的 renameat2 不可用。现仅接受 /proc/self/mountinfo 中根为挂载点、fstype ext4、source=/dev/mapper/wxNdata 的预期卷，拒绝未知来源或更深层嵌套挂载。卷内以 incoming/outgoing 子目录交换并支持失败回滚；普通目录布局沿用原 exchange_data。
+- 重置后 uinput 重 provision 已改为校验“稳态默认是 Sogou”，不再要求 G98 helper 为默认；helper 只保持 enabled，受控文本仍由 bridge 临时切换/inputd 优先。
+- 2026-12-19 12:01 最终 code 状态：首次 console_reset_test 单跑误在 cloudphone 目录触发测试内相对路径 Node 找不到（1 error，非代码缺陷）；从 g98 父目录重跑全量 OK。最终 tests/console_reset_test.py 40项通过；tests/test_miui14_props.py -> MIUI14_PROPS_REGRESSION_OK；仓库 `python3 -m unittest discover -s cloudphone/tests` 111项通过；bridge unittest 64项通过；locked_boot_test.py -> LOCKED_BOOT_REGRESSION_OK。
+- 证据原始采集：tmp/_g98_wx2_before_snapshot.txt、tmp/_g98_wx2_before_identity.txt、tmp/_g98_wx2_after_snapshot.txt、tmp/_g98_wx2_after_verify.out；截图 docs/evidence/wx2-deep-reset-2026-12-19.png。

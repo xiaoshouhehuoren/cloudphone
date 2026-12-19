@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, mock_open
 
 host = Path(__file__).resolve().parents[1] / 'host'
 WECHAT = 'com.tencent.mm'
@@ -92,7 +92,7 @@ class ProbeResetTests(unittest.TestCase):
         self.probe_apk.write_bytes(b'probe-bytes')
         self.wechat_apk = self.root / 'wechat879.apk'
         self.wechat_apk.write_bytes(b'wechat-bytes')
-        self.default_ime = 'com.g98.texthelper/.G98InputMethodService'
+        self.default_ime = 'com.sohu.inputmethod.sogou/.SogouIME'
         self.installed = set()
         self.calls = []
 
@@ -172,7 +172,7 @@ class ProbeResetTests(unittest.TestCase):
         self.assertNotIn(PROBE, self.installed)
         self.assertFalse((self.root / 'wx2/local/g98/probe.apk').exists())
 
-    def test_uinput_reset_reprovisions_touch_and_helper_ime(self):
+    def test_uinput_reset_reprovisions_touch_and_sogou_default(self):
         self.seed_wechat()
         with patch.object(console, 'touch_backend_for', return_value='uinput'):
             self.run_init()
@@ -188,6 +188,13 @@ class ProbeResetTests(unittest.TestCase):
         self.default_ime = 'com.android.inputmethod.latin/.LatinIME'
         with patch.object(console, 'touch_backend_for', return_value='uinput'):
             with self.assertRaisesRegex(RuntimeError, '默认输入法未恢复'):
+                self.run_init()
+
+    def test_uinput_reset_rejects_helper_as_default(self):
+        self.seed_wechat()
+        self.default_ime = 'com.g98.texthelper/.G98InputMethodService'
+        with patch.object(console, 'touch_backend_for', return_value='uinput'):
+            with self.assertRaisesRegex(RuntimeError, '默认输入法未恢复搜狗'):
                 self.run_init()
 
 
@@ -309,6 +316,67 @@ class ResetTests(unittest.TestCase):
         self.assertRegex(self.conf.read_text(), r'^wx1 OTHER mac1 p1 a1\nwx2 CP[0-9A-F]{14} mac2 p2 a2$')
         console.verify_clean_phone.assert_called_once_with('wx2', True, True)
         self.assertEqual(json.loads((self.data / 'persona.json').read_text())['generation'], 2)
+
+    def test_volume_deep_swaps_inside_mounted_data(self):
+        """dm-crypt 每实例卷必须在挂载根内换入，不能 exchange_data(data,...)。"""
+        (self.data / 'pivot-init').chmod(0o750)
+        inode = self.data.stat().st_ino
+        swap = console.exchange_data
+
+        def no_volume_root_swap(first, second):
+            if first == self.data:
+                raise AssertionError('不得对挂载根 renameat2')
+            return swap(first, second)
+
+        with patch.object(console, 'mounted_data_volume', return_value=True), \
+                patch.object(console, 'exchange_data', side_effect=no_volume_root_swap):
+            self.assertEqual(self.reset('deep'), 'def')
+        self.assertEqual(self.data.stat().st_ino, inode)
+        self.assertEqual(set(p.name for p in self.data.iterdir()),
+                         {'local', 'pivot-init', 'vendor', 'persona.json'})
+        self.assertEqual((self.data / 'pivot-init').stat().st_mode & 0o777, 0o750)
+        self.assertFalse((self.data / 'private').exists())
+        self.assertFalse((self.root / '.reset-wx2').exists())
+        self.assertTrue((self.root / 'wx2.image_locked').exists())
+
+    def test_mounted_volume_requires_instance_dm_ext4(self):
+        line = ('149 32 254:1 / %s rw,noatime shared:224 - ext4 '
+                '/dev/mapper/wx2data rw,noatime\n' % self.data)
+        with patch.object(console.Path, 'is_mount', return_value=True), \
+                patch('builtins.open', mock_open(read_data=line)):
+            self.assertTrue(console.mounted_data_volume('wx2', self.root))
+        bad = line.replace('/dev/mapper/wx2data', '/dev/sda2')
+        with patch.object(console.Path, 'is_mount', return_value=True), \
+                patch('builtins.open', mock_open(read_data=bad)):
+            self.assertFalse(console.mounted_data_volume('wx2', self.root))
+        with patch.object(console.Path, 'is_mount', return_value=False):
+            self.assertFalse(console.mounted_data_volume('wx2', self.root))
+
+    def test_volume_swap_rolls_back_partial_failure(self):
+        incoming = self.data / '.g98-reset-incoming'
+        outgoing = self.data / '.g98-reset-outgoing'
+        incoming.mkdir()
+        (incoming / 'new-a').write_text('new-a')
+        (incoming / 'new-b').write_text('new-b')
+        before = {p.name for p in self.data.iterdir()}
+        rename = console.os.rename
+        failed = [False]
+
+        def flaky(src, dst):
+            if Path(src) == incoming / 'new-a' and not failed[0]:
+                failed[0] = True
+                raise OSError('disk full')
+            return rename(src, dst)
+
+        with patch.object(console.os, 'rename', side_effect=flaky):
+            with self.assertRaises(OSError):
+                console.swap_mounted_data(self.data, incoming, outgoing)
+        self.assertTrue(failed[0])
+        self.assertFalse(outgoing.exists())
+        self.assertTrue((self.data / 'private').exists())
+        self.assertEqual({p.name for p in self.data.iterdir()}, before)
+        self.assertTrue((incoming / 'new-a').exists())
+        self.assertTrue((incoming / 'new-b').exists())
 
     def test_identity_rollback(self):
         original = self.conf.read_bytes(), self.radio.read_bytes()

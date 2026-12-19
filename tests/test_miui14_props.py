@@ -126,15 +126,16 @@ reset_source = (ROOT / 'host/console3.board.py').read_text()
 reset_block = reset_source[reset_source.index('def reset_transaction('):reset_source.index('def start_reset(')]
 assert "reset_command(['docker', 'start', cid]" not in reset_block
 assert "initialize_reset_phone(name, apk, values, root / 'apk/g98-probe.apk')" in reset_block
-# A reset also has to re-run uinput provisioning: after wx-start sets LatinIME
-# and after /data is replaced, the touch unit must reinstall helper/IME/token.
+# A reset also has to re-run uinput provisioning: wx-start starts with
+# LatinIME and /data is replaced, so the touch unit reinstalls helper/IME/token
+# and uinput_provision sets the steady-state Sogou default.
 restore_start = reset_source.index('def restore_reset_touch_input(name):')
 restore_end = reset_source.index('\ndef initialize_reset_phone(', restore_start)
 restore_block = reset_source[restore_start:restore_end]
 assert "if touch_backend_for(name) != 'uinput':" in restore_block
 assert "reset_command(['systemctl', 'restart', unit], timeout=180)" in restore_block
 assert "settings', 'get', 'secure', 'default_input_method'" in restore_block
-assert "com.g98.texthelper/.G98InputMethodService" in restore_block
+assert "com.sohu.inputmethod.sogou/.SogouIME" in restore_block
 init_block = reset_source[restore_end:reset_source.index('\ndef setup_blocker(', restore_end)]
 assert "reset_command(cmd + ['input', 'keyevent', '224'])" in init_block
 assert init_block.rindex('    restore_reset_touch_input(name)\n') > init_block.index("reset_command(cmd + ['input', 'keyevent', '224'])")

@@ -8179,15 +8179,45 @@ def reset_command(args, timeout=30):
     return out.strip()
 
 
+def mounted_data_volume(name, root):
+    """只接受宿主为实例独立解锁挂载的 dm-crypt ext4 数据卷。
+
+    历史布局里 /srv/vmdata/wxN 是普通目录；现已逐台迁成 dm-crypt 卷并由
+    systemd mount 单元挂在 /srv/vmdata/wxN（/srv/redroid/wxN 是同一挂载）。
+    深度重置必须知道这是预期的整卷根挂载，而不是目录里多出的嵌套挂载。
+    """
+    data = root / name
+    if not data.is_mount():
+        return False
+    expected_source = '/dev/mapper/%sdata' % name
+    try:
+        with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                left, sep, right = line.partition(' - ')
+                if not sep:
+                    continue
+                fields = left.split()
+                tail = right.split()
+                if (len(fields) >= 5 and fields[4] == str(data)
+                        and fields[3] == '/' and len(tail) >= 2
+                        and tail[0] == 'ext4' and tail[1] == expected_source):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def reset_target(name, root):
     if name not in LIFECYCLE_LOCKS:
         raise ValueError("只支持 wx1 至 wx5")
     info = json.loads(reset_command(["docker", "container", "inspect", name]))[0]
     data = root / name
     mounts = {m['Destination']: m for m in info['Mounts']}
+    mounted_volume = mounted_data_volume(name, root)
     if (info['Name'] != '/' + name or 'redroid' not in info['Config']['Image']
             or info['State']['Status'] not in ('running', 'exited')
-            or data.resolve(strict=True) != data or data.is_mount()
+            or data.resolve(strict=True) != data
+            or (data.is_mount() and not mounted_volume)
             or set(mounts) - {'/data', '/root.img', '/data/local/tmp/.cam_ts'}
             or mounts.get('/data', {}).get('Type') != 'bind'
             or mounts['/data']['Source'] != str(data)
@@ -8199,6 +8229,10 @@ def reset_target(name, root):
         for line in mounts_file:
             path = line.split()[4]
             for base in (str(data), '/srv/redroid/' + name):
+                # 预期的整卷根就是数据目录，允许其两条别名挂载记录；任何
+                # 更深层挂载仍会在递归清理时跨卷，必须继续拒绝。
+                if (path == base and mounted_volume):
+                    continue
                 if path == base or path.startswith(base + '/'):
                     raise ValueError('数据目录中存在额外挂载，已拒绝重置')
     return info['Id'], info['State']['Running']
@@ -8217,6 +8251,73 @@ def rename_new(source, target):
     rename = ctypes.CDLL(None, use_errno=True).renameat2
     if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
         raise OSError(ctypes.get_errno(), '槽位已变化，禁止覆盖')
+
+
+class VolumeRollbackError(RuntimeError):
+    """数据卷切换的回滚也未完成时抛出，此时必须保留现场禁止自动清理。"""
+
+
+def copy_tree_preserve(source, target):
+    """把干净数据树复制到数据卷内，保留每个节点的所有者、模式与 xattr。"""
+    import shutil
+
+    def copy_entry(src, dst):
+        shutil.copy2(src, dst)
+        owner = os.stat(src)
+        os.chown(dst, owner.st_uid, owner.st_gid)
+        # chown 可能清掉 setuid/setgid，最后再恢复一次完整元数据。
+        shutil.copystat(src, dst)
+        return dst
+
+    shutil.copytree(source, target, copy_function=copy_entry)
+    for base, _, _ in os.walk(source):
+        rel = os.path.relpath(base, source)
+        dst = target if rel == '.' else target / rel
+        owner = os.stat(base)
+        os.chown(dst, owner.st_uid, owner.st_gid)
+        shutil.copystat(base, dst)
+
+
+def swap_mounted_data(data, incoming, outgoing):
+    """在同一个已挂载数据卷内换入新树，失败时把旧树放回原处。
+
+    跨文件系统的 renameat2 交换会直接 EXDEV，Linux 也不允许重命名挂载点。
+    因此先把旧内容移入卷内 outgoing，再把 incoming 的子项搬到卷根；提交
+    删除 outgoing 之前都还能回滚。调用方负责随后删除旧树。
+    """
+    os.mkdir(outgoing, 0o700)
+    olds, news = [], []
+    try:
+        for entry in sorted(os.scandir(data), key=lambda item: item.name):
+            if entry.name in (incoming.name, outgoing.name):
+                continue
+            os.rename(entry.path, outgoing / entry.name)
+            olds.append(entry.name)
+        for entry in sorted(os.scandir(incoming), key=lambda item: item.name):
+            os.rename(entry.path, data / entry.name)
+            news.append(entry.name)
+        incoming.rmdir()
+    except Exception as exc:
+        errors = []
+        for name in reversed(news):
+            try:
+                os.rename(data / name, incoming / name)
+            except OSError as rollback_exc:  # noqa: PERF203
+                errors.append(str(rollback_exc))
+        for name in reversed(olds):
+            try:
+                os.rename(outgoing / name, data / name)
+            except OSError as rollback_exc:
+                errors.append(str(rollback_exc))
+        if not errors:
+            try:
+                outgoing.rmdir()
+            except OSError as rollback_exc:
+                errors.append(str(rollback_exc))
+        if errors:
+            raise VolumeRollbackError(
+                '数据卷切换回滚失败，请保留现场并人工检查') from exc
+        raise
 
 
 def virtual_imei(path):
@@ -8371,11 +8472,12 @@ def stage_probe_copy(name, inside, apk):
 
 
 def restore_reset_touch_input(name):
-    """重置后重新登记 uinput 设备并恢复受控 IME。
+    """重置后重新登记 uinput 设备并核对搜狗默认输入法。
 
     wx-start 只负责容器和 Android；uinput 的节点、配置、helper、令牌由
     g98-wx-touchd@N 的 ExecStartPost 幂等 provision。重置清过 /data 并重启容器，
-    若不复跑这个单元，默认输入法会停回 LatinIME 且文本网关无令牌。
+    若不复跑这个单元，默认输入法会停回 LatinIME，文本网关也无令牌。
+    provision 会把稳态默认设回搜狗；G98 helper 只保持 enabled。
     """
     if touch_backend_for(name) != 'uinput':
         return
@@ -8385,8 +8487,8 @@ def restore_reset_touch_input(name):
         raise RuntimeError('重置后触摸桥未恢复 ' + unit)
     ime = reset_command(
         ['docker', 'exec', name, 'settings', 'get', 'secure', 'default_input_method'])
-    if ime != 'com.g98.texthelper/.G98InputMethodService':
-        raise RuntimeError('重置后默认输入法未恢复受控 G98 helper ' + ime[:80])
+    if ime != 'com.sohu.inputmethod.sogou/.SogouIME':
+        raise RuntimeError('重置后默认输入法未恢复搜狗 ' + ime[:80])
 
 
 def initialize_reset_phone(name, apk, values=None, probe_apk=None):
@@ -8630,6 +8732,8 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
     clean = stage / name
     deep = mode != 'simple'
     creating = mode == 'create'
+    volume = mounted_data_volume(name, root)
+    incoming = outgoing = None
     values = phone_setup.validated(values or {})
     try:
         clean.mkdir()
@@ -8654,6 +8758,12 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
             require_empty(root, name)
         elif reset_target(name, root) != (cid, False):
             raise RuntimeError('目标容器已变化')
+        if volume:
+            incoming = data / '.g98-reset-incoming'
+            outgoing = data / '.g98-reset-outgoing'
+            if os.path.lexists(incoming) or os.path.lexists(outgoing):
+                raise ValueError('数据卷暂存目录未清理，请先人工检查')
+            copy_tree_preserve(clean, incoming)
         if deep:
             conf = root / 'wx-identities.conf'
             if conf.read_bytes() != original:
@@ -8670,6 +8780,8 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
             try:
                 if creating:
                     rename_new(clean, data)
+                elif volume:
+                    swap_mounted_data(data, incoming, outgoing)
                 else:
                     exchange_data(data, clean)
             except Exception:
@@ -8682,13 +8794,22 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
             if deep:
                 exchange_data(conf, stage / conf.name)
             raise
-    except Exception:
+    except Exception as exc:
+        if (volume and incoming is not None and
+                not isinstance(exc, VolumeRollbackError) and
+                os.path.lexists(incoming)):
+            try:
+                shutil.rmtree(incoming)
+            except OSError:
+                pass
         shutil.rmtree(stage)
         raise
     # Once exchanged, never reconnect the outgoing employee's data, even on
     # failed initialization. A failed reset must not be handed off as ready.
     progress('正在清除原员工数据')
     try:
+        if volume:
+            shutil.rmtree(outgoing)
         shutil.rmtree(stage)
     except OSError as exc:
         raise RuntimeError('旧数据未清理完毕，禁止交付，请人工检查') from exc
