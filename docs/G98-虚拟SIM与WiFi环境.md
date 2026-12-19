@@ -139,7 +139,9 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 1. `ls /sys/class/ieee80211/` 与 `ip -o link show | grep -E 'wlan|hwsim|g98park'` —— 宿主还剩几颗 phy，有没有 parked 口。
 2. `nsenter -t $(docker inspect -f '{{.State.Pid}}' wxN) -n iw dev` —— 容器里有几个无线口，各自 wiphy 序号。
 3. 容器里有多个无线口 → 说明历史串号，把多余那颗 `g98-netns phy <idx> 1` 还回宿主。
-4. `docker exec wxN cmd wifi list-scan-results | wc -l` —— 应为 7。
+4. `docker exec wxN iw dev wlan0 scan | sed -n 's/^[[:space:]]*SSID: //p' | sort -u`
+   —— 2026-12-19 实测接入个人热点名与附加邻居后：wx1 10 个、wx3 16 个、wx4 16 个、wx5 14 个；
+   `wx2` 当前 Wi-Fi 关闭时不输出。旧版 `cmd wifi list-scan-results` 的 7 条基准已过时。
 5. `docker exec wxN cmd wifi status | grep RSSI` —— 连接态应在 -35 ~ -45 附近并随时间小幅抖动。
 
 ### 2.6 踩坑记录
@@ -203,6 +205,26 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
 3. **邻居集合差异化**：6 个邻居 AP 各占一个 hwsim group 位（2/4/8/16/32/64），
    容器 phy 的 group = `自己家宽位 | 随机 3~5 个邻居位`（`g98-wifi-visible.sh` 写入）。
 
+### 3.3.1 生活化家宽名与附加邻居 BSS（2026-12-19）
+
+- 家宽 SSID 新增生活化命名池：`persona.py` 的 `PERSONAL_WIFI_SSIDS` 共 50 个，
+  按 wx1..wx5 分成五组各 10 个，组间不相交；`g98-wifi-identity.sh` 保留同序回退池。
+  派生时 CN/HK/TW/MO 以 55% 概率优先选本机组的名字，未命中仍用运营商/型号默认名；
+  原 RNG 的后缀消费顺序保留，因此不会扰动其它身份字段。已有 persona 换代时在组内轮转，
+  连续两代不重名；无 persona 的脚本回退是随机选名，重复时由 registry/后续校验兜底。
+- 只改家宽 SSID：`python3 persona.py restyle-wifi wx1 --dry-run`（也支持 `--all`、`--json`）。
+  不带 `--ssid` 时挑第一个本机未被占用的生活化名；也可 `--ssid '...'` 指定（UTF-8 ≤32B，
+  不含控制字符或 `|`，不得与其它机器重名）。真正执行会同时更新 persona、registry 和
+  `g98-wifi.prop` 并只重建该台家宽 BSS；默认不重启容器，`--no-apply` 只落盘，
+  `--force` 允许显式同值重写。冲突会拒绝写入并返回非零，不会碰邻居或 SIM 身份。
+- `g98-wifi-ap.sh` 在每颗邻居 phy（`wlan7`..`wlan12`）原有主锚点上再加两路 BSS，
+  合计 6 个主邻居 + 12 个附加邻居 = 18 个邻居 BSS。名字混合生活化中文名与运营商/型号风格名；
+  附加 BSS 与父锚点同频段/信道，BSSID 由父锚点尾字节 +1/+2 派生，txpower 显式设置。
+  主锚点表 `neighbors.table` / drift 逻辑不变，附加项只记在 `neighbor-extras.table`。
+- **同一 phy 的附加 vif 必须先全部创建并保持 down，再逐个启动 hostapd。** 边建边启会让
+  后创建的 vif 重置前一个 AP 的状态，日志仍显示前一个 `AP-ENABLED`/进程活着，但 `iw` 已是
+  managed、手机扫描不到；`tests/test_wifi_personalization.py` 已锁定这个两阶段顺序。
+
 ### 3.4 网络：br0 取代"共享 AP 网口"
 
 所有家宽 BSS 都 `bridge=br0`（10.88.0.1/24），dnsmasq 绑 br0 发 10.88.0.101-199。
@@ -228,7 +250,8 @@ for c in wx1 wx2 wx3 wx4 wx5; do
   docker exec $c getprop persist.vendor.radio.iccid         # 五台五个值
   docker exec $c getprop gsm.sim.operator.numeric           # 46000/46002/46007/46008
   docker exec $c cmd wifi status | grep -m1 "WifiInfo: SSID" # 五个不同 SSID + 不同 RSSI
-  docker exec $c cmd wifi list-scan-results | tail -n +2 | wc -l  # 4~6 且集合不同
+  docker exec $c iw dev wlan0 scan | sed -n 's/^[[:space:]]*SSID: //p' | sort -u
+  # 2026-12-19 实测 wx1=10 / wx3=16 / wx4=16 / wx5=14 条，集合各不相同；wx2 当前 Wi-Fi 关闭
 done
 ```
 
@@ -394,4 +417,3 @@ persona.py registry / verify --all [--with-riskcheck]
 3. **容器重启后如果 Android 已在无线口注入前启动，`wificond` 会缓存“没有 wiphy”，随后 Wi-Fi 卡在 disabled。** 现在 `g98-wifi-attach.sh` 只在“本次确实新注入 phy”时 `setprop ctl.restart wificond` 并等 `init.svc.wificond=running`，然后再 `svc wifi enable` 和连接；已有 wlan0 的后续 attach 不重启 wificond。boot 未完成时仍可能只搬射频就返回（`ip=none`），需稍后重试。批量脚本不能把 attach 早期的 `validated=NO` 当作最终结论：2026-12-18 冷启动实测约 1–2 分钟后关联/DHCP 自行完成，之后应以 `cmd wifi status`、`ip -4 addr show wlan0` 和 ping 复验。
 4. `g98-wifi-attach.sh` 的孤儿射频兜底已允许认领 `wlan1`（`wlan0` 仍保留给主口），因为 `docker rm -f` 重建容器后旧 `g98ct<N>` 会随 netns 消失，只剩 wlan1 这类空余口。
 5. **冷启动时 `mac80211_hwsim` 未必已加载。** `g98-wifi-ap.sh` 在 `set -o pipefail` 下对空 glob 执行 `ls | wc -l` 会以 status 2 退出，根本走不到 modprobe；脚本现在把无匹配按 0 射频处理。2026-12-18 已实测修复后的 AP 服务随重启自动起来。
-

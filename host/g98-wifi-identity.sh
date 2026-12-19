@@ -26,6 +26,20 @@ RANDOM=$(( ($$ * 1103515245 + $(date +%N 2>/dev/null || echo 12345) / 1000) & 32
 
 HEXD=(0 1 2 3 4 5 6 7 8 9 a b c d e f)
 CHARD=(a b c d e f g h j k m n p q r s t u v w x y z 2 3 4 5 6 7 8 9)
+# 生活化家宽名（与 host/persona.py 的 PERSONAL_WIFI_SSIDS 同序）：每 10 个给一个 wx 序号，
+# 五台机器不共用候选组，避免随机到同一个名字。全部 UTF-8 ≤32 字节且不含竖线/换行。
+PERSONAL_SSIDS=(
+  "一屋两人三餐四季" "小橘子的窝" "咖啡续命中" "清晨六点半" "榴莲披萨"
+  "月亮不营业" "今天也要加油" "四季平安" "面包会有的" "奶油小方"
+  "404_NOT_FOUND" "楼上别蹭网" "今晚吃火锅" "摸鱼办事处" "橘猫先生"
+  "正在缓冲99%" "打工人基地" "周末不加班" "晚风和你" "懒人沙发"
+  "不要连我WiFi" "咸鱼翻身中" "凌晨三点的猫" "来瓶冰可乐" "佛系青年"
+  "一只小可爱" "奶茶续命" "早睡不可能" "追剧小分队" "干饭第一名"
+  "清风徐来" "西瓜味夏天" "快乐老家" "山海藏深意" "人间烟火气"
+  "多吃蔬菜" "猫狗双全" "楼下水果店" "慢热型选手" "向阳而生"
+  "保持热爱" "发财暴富" "秋名山车神" "幸福一家人" "星星坠入梦乡"
+  "生活明朗万物可爱" "明天也要开心呀" "小王的小窝" "有只猫叫年糕" "今天不想上班"
+)
 
 rand_hex() { # $1 = 位数
   local i
@@ -53,6 +67,10 @@ if [ ! -s "$PROP" ]; then
     3) BRAND="HUAWEI"; OUI="48:8e:ef"; SSID="HUAWEI-$(rand_hex 4)"; BAND="g"; CH=11; WIDTH=0 ;;
     4) BRAND="MERCURY"; OUI="1c:60:de"; SSID="MERCURY_5G_$(rand_hex 4)"; BAND="a"; CH=161; WIDTH=0 ;;
   esac
+  # 默认名之外，超过一半的家庭会自己改 Wi-Fi 名；只覆盖 SSID，品牌/OUI/其他字段保持原逻辑。
+  if [ $((RANDOM % 100)) -lt 55 ]; then
+    SSID="${PERSONAL_SSIDS[$(( ((N - 1) % 5) * 10 + (RANDOM % 10) ))]}"
+  fi
   BSSID="$OUI:$(rand_hex 2):$(rand_hex 2):$(rand_hex 2)"
   PSK="$(rand_lower 10)"
   # 目标 RSSI：-35 ~ -58 dBm（真实家居环境里自家路由器的常见区间）

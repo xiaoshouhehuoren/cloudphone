@@ -103,6 +103,28 @@ GENERIC_BRANDS = [
     ("Tenda", "c8:3a:35", "Tenda_{h4}"),
 ]
 
+# 家宽 SSID 的生活化命名池：按 wx 序号分五组，1~5 号机各自只用其中一组，
+# 从源头避免五台机器抽到同名热点。现实家庭常把路由器改成有辨识度的名字，
+# 与上面的运营商/型号默认名形成混合。约束：UTF-8 不超过 32 字节，不含竖线或换行。
+PERSONAL_WIFI_SSIDS = (
+    # wx1
+    "一屋两人三餐四季", "小橘子的窝", "咖啡续命中", "清晨六点半", "榴莲披萨",
+    "月亮不营业", "今天也要加油", "四季平安", "面包会有的", "奶油小方",
+    # wx2
+    "404_NOT_FOUND", "楼上别蹭网", "今晚吃火锅", "摸鱼办事处", "橘猫先生",
+    "正在缓冲99%", "打工人基地", "周末不加班", "晚风和你", "懒人沙发",
+    # wx3
+    "不要连我WiFi", "咸鱼翻身中", "凌晨三点的猫", "来瓶冰可乐", "佛系青年",
+    "一只小可爱", "奶茶续命", "早睡不可能", "追剧小分队", "干饭第一名",
+    # wx4
+    "清风徐来", "西瓜味夏天", "快乐老家", "山海藏深意", "人间烟火气",
+    "多吃蔬菜", "猫狗双全", "楼下水果店", "慢热型选手", "向阳而生",
+    # wx5
+    "保持热爱", "发财暴富", "秋名山车神", "幸福一家人", "星星坠入梦乡",
+    "生活明朗万物可爱", "明天也要开心呀", "小王的小窝", "有只猫叫年糕", "今天不想上班",
+)
+PERSONAL_SSID_PERMILLE = 550
+
 CITIES = {
     "Hangzhou": (30.2741, 120.1551, "Zhejiang", "Asia/Shanghai"),
     "Ningbo": (29.8683, 121.5440, "Zhejiang", "Asia/Shanghai"),
@@ -565,6 +587,14 @@ def rand_word(rng, n):
     return "".join(CHARD[rng.randrange(len(CHARD))] for _ in range(n))
 
 
+def valid_wifi_ssid(ssid):
+    if not isinstance(ssid, str) or not ssid or ssid.strip() != ssid:
+        return False
+    if len(ssid.encode("utf-8")) > 32:
+        return False
+    return not any(ord(ch) < 32 or ord(ch) == 127 or ch == "|" for ch in ssid)
+
+
 def derive(container, geo, generation, secret, pin=None, index=1):
     rng = seeded_rng(secret, [container, egress_fp(geo), generation])
     op_key = operator_for(geo, (pin or {}).get("isp"))
@@ -588,7 +618,19 @@ def derive(container, geo, generation, secret, pin=None, index=1):
     if rng.randrange(4) == 0:
         brands = GENERIC_BRANDS
     brand = brands[rng.randrange(len(brands))]
-    ssid = brand[2].replace("{h4}", rand_hex(rng, 4))
+    # 固定消耗原来的随机后缀，保证不换 SSID 风格时其余字段的派生序列和旧版一致。
+    ssid_suffix = rand_hex(rng, 4)
+    # 这个 RNG 的输入故意不含 generation：同一份 geo/secret 下是否使用生活化名、
+    # 以及候选起点固定，换代只负责在组内前移一格 -> 连续两次不会撞到同一个名字。
+    label_rng = seeded_rng(secret, ["wifi-label", container, egress_fp(geo)])
+    if ((geo.get("cc") or "CN").upper() in ("CN", "HK", "TW", "MO")
+            and label_rng.randrange(1000) < PERSONAL_SSID_PERMILLE):
+        # 五台机器各取互不相交的 10 个候选；换代时在组内轮转，避免连续两次同名。
+        group = ((index - 1) % 5) * 10
+        slot = (label_rng.randrange(10) + generation - 1) % 10
+        ssid = PERSONAL_WIFI_SSIDS[group + slot]
+    else:
+        ssid = brand[2].replace("{h4}", ssid_suffix)
     bssid = brand[1] + ":" + rand_hex(rng, 2) + ":" + rand_hex(rng, 2) + ":" + rand_hex(rng, 2)
     psk = rand_word(rng, 10)
     band = WIFI_BANDS[rng.randrange(len(WIFI_BANDS))]
@@ -898,6 +940,8 @@ def consistency_checks(persona, geo=None):
     brand_ok = any(b[0] == wifi["brand"] for b in (op["brands"] + GENERIC_BRANDS))
     if not brand_ok:
         warnings.append("wifi brand " + wifi["brand"] + " not in known table")
+    if not valid_wifi_ssid(wifi.get("ssid")):
+        problems.append("wifi ssid invalid or longer than 32 UTF-8 bytes")
     if wifi["band"] not in ("a", "g"):
         problems.append("bad band " + str(wifi["band"]))
     if wifi["band"] == "a" and wifi["channel"] not in (149, 157, 161):
@@ -1176,6 +1220,74 @@ def cmd_apply(args):
     return rc_all
 
 
+def next_personal_ssid(reg, c):
+    """选一个当前未被占用的生活化 SSID；同序号机器优先从自己的 10 个候选里挑。"""
+    # 自己当前的名字也算已占用：这是“改一个没被用过的名字”，不是“保持原名”。
+    used = {e.get("ssid") for e in reg["personas"].values()}
+    index = int(c[2:]) if c.startswith("wx") and c[2:].isdigit() else 1
+    start = ((index - 1) % 5) * 10
+    order = [(start + i) % len(PERSONAL_WIFI_SSIDS) for i in range(10)]
+    order += [i for i in range(len(PERSONAL_WIFI_SSIDS)) if i not in order]
+    for i in order:
+        if PERSONAL_WIFI_SSIDS[i] not in used:
+            return PERSONAL_WIFI_SSIDS[i]
+    return None
+
+
+def cmd_restyle_wifi(args):
+    names = containers(args.containers, getattr(args, "all", False))
+    lock = lock_acquire()
+    reg = load_registry()
+    rc_all = EXIT_OK
+    planned = set()
+    try:
+        for c in names:
+            persona = load_persona(c)
+            if not persona:
+                log(c + ": no persona (run adopt first)")
+                rc_all = EXIT_CONSISTENCY
+                continue
+            old = persona["wifi"].get("ssid")
+            new = args.ssid or next_personal_ssid(reg, c)
+            if not new or not valid_wifi_ssid(new):
+                log(c + ": invalid or exhausted SSID choice")
+                rc_all = EXIT_CONSISTENCY
+                continue
+            if new == old and not args.force:
+                log(c + ": SSID already " + old + " (no change)")
+                continue
+            if (new in {e.get("ssid") for other, e in reg["personas"].items() if other != c}
+                    or new in planned):
+                log(c + ": CONFLICT: SSID already used by another container: " + new)
+                rc_all = EXIT_CONSISTENCY
+                continue
+            planned.add(new)
+            log(c + ": wifi ssid: " + old + " -> " + new)
+            if args.dry_run:
+                if args.json:
+                    print(json.dumps({"container": c, "from": old, "to": new},
+                                     ensure_ascii=False))
+                continue
+            updated = json.loads(json.dumps(persona, ensure_ascii=False))
+            updated["wifi"]["ssid"] = new
+            updated["updated_at"] = now_iso()
+            save_persona(c, updated)
+            reg = registry_upsert(reg, c, updated)
+            save_registry(reg)
+            if not args.no_apply:
+                steps = apply_persona(c, updated, "wifi", restart_container=False,
+                                      no_restart=getattr(args, "no_restart", False))
+                for step in steps:
+                    log("  " + step)
+            if args.json:
+                print(json.dumps({"container": c, "from": old, "to": new},
+                                 ensure_ascii=False))
+    finally:
+        if lock:
+            lock.close()
+    return rc_all
+
+
 def cmd_rotate(args):
     names = containers(args.containers, getattr(args, "all", False))
     rc_all = EXIT_OK
@@ -1451,6 +1563,13 @@ def main(argv):
     add_common(p)
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("restyle-wifi",
+                       help="rename only a home Wi-Fi SSID (neighbors and SIM stay untouched)")
+    add_common(p)
+    p.add_argument("--ssid", help="explicit SSID (must be unique and <= 32 UTF-8 bytes)")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_restyle_wifi)
 
     p = sub.add_parser("rotate", help="re-derive a brand-new identity (new proxy / new persona)")
     add_common(p)
