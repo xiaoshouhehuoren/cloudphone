@@ -158,7 +158,11 @@ function syncKeyboardInset(){
   if(!vv) return;
   const ih = window.innerHeight;
   if(ih > baseViewportH) baseViewportH = ih;
-  const kb = Math.max(0, Math.round(ih - vv.height - vv.offsetTop));
+  // 仅用初始/最大视口高度减当前可视高度计算宿主键盘占位。
+  // vv.offsetTop 是聚焦输入框后的视口平移量，不是键盘高度；把它扣掉会让
+  // 键盘弹出/视口滚动的瞬间反复改变 --kb，导致整块云手机画面跳变。
+  // innerHeight 在部分浏览器也会随键盘缩小，所以基准高度不能取实时 ih。
+  const kb = Math.max(0, Math.round(baseViewportH - vv.height));
   document.documentElement.style.setProperty('--kb', kb + 'px');
   if(kb > 80){
     imePill.classList.remove('show');

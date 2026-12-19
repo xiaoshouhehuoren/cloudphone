@@ -1,0 +1,29 @@
+公网移动门户宿主键盘占位修复（2026-12-20 00:49–00:53 +08:00）
+
+背景
+- 先前操作输入出现“屏幕跳变”反馈。公网网关日志自 2026-12-19 22:45 以后只记录到本地测试（127.0.0.1 / HeadlessChrome / g98-gateway-e2e），没有用户远程访问记录；内网控制台桌面页未找到自动 focus/scroll/缩放相关处理，因此同时检查了移动门户的键盘视口适配逻辑。
+- 在 390×844 移动视口用 headless Edge 模拟 `visualViewport.height` / `offsetTop` 变化，复现了 `#wrap` 和屏幕媒体区域的明显跳动：
+
+旧实现 `kb = innerHeight - visualViewport.height - visualViewport.offsetTop`
+- 基线：`--kb=0px`，`#wrap` 高度 756，屏幕 340×756。
+- keyboard height 模拟到 500（offsetTop=0）：`--kb=344px`，`#wrap` 高度 412，屏幕 186×412。
+- 随后仅把 `offsetTop` 改为 120：`--kb=224px`，`#wrap` 高度回到 532，屏幕 240×532。视口平移不应被当作键盘高度，否则会再度放大画面。
+- 读 `deploy/portal.html` 还发现代码缓存了 `baseViewportH`（窗口初始高度）但计算时使用的是实时 `innerHeight`；部分浏览器在键盘弹出时两者同时缩小，会令键盘占位突然消失。
+
+修复
+- `deploy/portal.html` 的 `syncKeyboardInset()` 改为只按 `baseViewportH - visualViewport.height` 计算宿主键盘占位：忽略代表视口平移的 `visualViewport.offsetTop`；`baseViewportH` 只在窗口高度变得更大（例如旋转）时更新，不再把键盘导致的实时 `innerHeight` 缩小当作新的基准。
+- 未改动媒体流尺寸算法、手势指针路径和云手机输入法自动焦点逻辑。
+- `tests/portal_ime_focus_test.js` 新增第 5 项测试：键盘高度稳定、offsetTop 平移不改变 `--kb`、innerHeight 随键盘缩小时仍使用基准高度、旋转到更高视口时基准更新。
+
+验证与部署
+- 本地 `node tests/portal_ime_focus_test.js`：5/5 通过；WSL cloudphone unittest：142 项通过；`git diff --check` 通过。
+- 本地 portal SHA-256 `be17515e52345d0eed608c700ca3716e524bbb1c977b03ed1e2caa7b46999bfa`，47623 bytes。
+- `sales-ck1` 上旧门户 SHA-256 `e8b6b9c7…` 备份到 `/root/backup-g98-20261220-portal-keyboard-inset/portal.before.html`；原子安装新文件到 `/opt/workphone-ota/portal.html`，回读同 SHA-256；`g98-ota-server`、`g98-board-tunnel`、`nginx` 均 active，`http://127.0.0.1:3001/health` 200。
+- 公网 E2E：mint 200 → consume 302 + cookie → `/p` 200（焦点防抢标记通过）→ sensors 200 → `/ws/input` 101 → revoke `revoked=True`，E2E_OK。
+- 限制：以上为 headless Chromium 模拟与单测，未在真实 iOS Safari/Android 硬件键盘上做逐帧录屏验证；用户描述的内网桌面控制台输入跳屏尚未复现，需按其实际输入步骤继续定位。
+
+同轮生产运行时旧域名清理（2026-12-20 00:54–00:59 +08:00）
+- 板端 `/root/console3.py`、`/root/g98-release.sh`、`/root/g98-deploy.sh` 仍含旧域名默认值。先备份旧文件到 `/root/backup-g98-20261220-domain-cleanup/`（SHA-256 分别 `75a2aa32…`、`149f6825…`、`cf7da823…`），再部署 cloudphone 工作树中已清理的版本并回读校验：`5d791e63…`、`c8c142b3…`、`26aaaf6c…`。`python3 -m py_compile` 和 `bash -n` 通过；`systemctl restart g98-dashboard` 后服务 active，监听 8099/8443，约 3 秒后本机 `curl http://127.0.0.1:8099/` 返回 200。重启后第一次 2 秒探活过早报 connection refused，服务实际正常启动，随后复测成功。
+- 网关 `/opt/workphone-ota/server.py` 仍含 `Host` 回退旧域名。旧 SHA-256 `f9e11dce…` 备份到 `/root/backup-g98-20261220-domain-cleanup/server.before.py`，部署 `ota_server.py` 的清理版本 `2be4e524…`（26927 bytes）并 `systemctl restart g98-ota-server`；g98-ota-server、g98-board-tunnel、nginx 均 active，本地 `/health` 返回 200（3 bytes）。
+- 更新后对板端活动脚本和网关活动文件执行旧域名 `sales-ck`（排除 `sales-ck1`）grep，均无命中；公网 E2E 在网关重启后再次通过（MINT 200、CONSUME 302、PAGE 200 47620、焦点防抢标记 True、SENSORS 200、WS_INPUT 101、REVOKE 200，E2E_OK）。
+- 范围说明：旧 IP `192.168.6.251:32409`、旧发布密钥名及历史发布/deprecated 文档中的旧地址未在本次域名替换中迁移；当前活动发布脚本仍可能因这些旧连接参数不可用，后续迁移发布链路时一并处理。

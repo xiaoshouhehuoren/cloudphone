@@ -62,7 +62,8 @@ function makePortal() {
   const imePill = {classList: classListMock(), onclick: null};
   const window = {innerHeight: 800, visualViewport: {height: 800, offsetTop: 0, addEventListener() {}}};
   const navigator = {virtualKeyboard: {show() { events.show++; }}};
-  const document = {body, documentElement: {style: {setProperty() {}}}, activeElement: null};
+  const rootStyle = new Map();
+  const document = {body, documentElement: {style: {setProperty(name, value) { rootStyle.set(name, value); }}}, activeElement: null};
   const build = new Function('document', 'window', 'navigator', 'imePill', 'kbar', 'kinp', 'clearTimeout', 'setTimeout', 'requestAnimationFrame', 'clampCamPos', `
     let isFull = false;
     let baseViewportH = 800;
@@ -73,7 +74,7 @@ function makePortal() {
     return {focusRealKeyboard, handleCloudIme, inputModeFromAndroid, syncKeyboardInset};
   `);
   const api = build(document, window, navigator, imePill, kbar, kinp, () => {}, () => 0, fn => fn(), () => {});
-  return {api, events, body, kbar, kinp, imePill, document};
+  return {api, events, body, kbar, kinp, imePill, document, window, rootStyle};
 }
 
 test('portal script parses', () => assert.doesNotThrow(() => new Function(script)));
@@ -108,4 +109,31 @@ test('IME status CSS does not imply focus: only kinp:focus colors the field', ()
   assert.match(source, /#kinp:focus\{border-color:#2a9d5c\}/);
   assert.ok(!/#kinp:focus,#kbar\.ime-active #kinp/.test(source));
   assert.ok(/<button id="imePill" type="button">⌨ 需要本机输入法？点此唤起<\/button>/.test(source));
+});
+
+test('keyboard inset follows viewport height without jumping on pan offset', () => {
+  const p = makePortal();
+  p.window.innerHeight = 800;
+  p.window.visualViewport.height = 500;
+  p.window.visualViewport.offsetTop = 0;
+  p.api.syncKeyboardInset();
+  assert.equal(p.rootStyle.get('--kb'), '300px');
+
+  // Safari may pan the visual viewport when focusing the host input; this is
+  // not extra keyboard height and must not change the stage size.
+  p.window.visualViewport.offsetTop = 120;
+  p.api.syncKeyboardInset();
+  assert.equal(p.rootStyle.get('--kb'), '300px');
+
+  // Some browsers shrink innerHeight together with vv.height. The pre-keyboard
+  // baseline must still control the inset instead of collapsing --kb.
+  p.window.innerHeight = 600;
+  p.api.syncKeyboardInset();
+  assert.equal(p.rootStyle.get('--kb'), '300px');
+
+  // A real rotation to a taller viewport updates the baseline.
+  p.window.innerHeight = 900;
+  p.window.visualViewport.height = 900;
+  p.api.syncKeyboardInset();
+  assert.equal(p.rootStyle.get('--kb'), '0px');
 });
