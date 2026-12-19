@@ -22,7 +22,7 @@ button:active{opacity:.7}
 #kbar{position:fixed;left:0;right:0;bottom:var(--kb);height:calc(48px + var(--sb));padding:0 8px var(--sb);background:rgba(16,18,24,.97);border-top:1px solid #232733;display:flex;align-items:center;gap:6px;z-index:22;transition:border-color .18s}
 #kbar.ime-active{border-top-color:#2a9d5c}
 #kinp{flex:1;min-width:0;height:34px;padding:0 10px;border-radius:6px;border:1px solid #353c4f;background:#11141c;color:#fff;font-size:14px;outline:none;user-select:text;-webkit-user-select:text}
-#kinp:focus,#kbar.ime-active #kinp{border-color:#2a9d5c}
+#kinp:focus{border-color:#2a9d5c}
 #kdel,#kent{height:34px;padding:0 9px;font-size:13px}
 #imePill{position:fixed;left:50%;bottom:calc(56px + var(--sb) + var(--kb));transform:translateX(-50%);background:#1d6f42;color:#fff;border:1px solid #34d399;border-radius:18px;padding:7px 14px;font-size:13px;font-weight:500;z-index:35;display:none;box-shadow:0 4px 16px rgba(0,0,0,.65);cursor:pointer}
 #imePill.show{display:block}
@@ -82,7 +82,7 @@ body.fs #toast{top:10px}
   <button id="kdel" title="退格">⌫</button>
   <button id="kent" title="回车">↵</button>
 </div>
-<button id="imePill" type="button">⌨ 检测到输入框，点此唤起键盘</button>
+<button id="imePill" type="button">⌨ 需要本机输入法？点此唤起</button>
 <div id="fsDock">
   <button id="fsToggle" title="展开/收起浮条">☰</button>
   <button id="fsExit" class="fs-item" title="退出全屏">退出</button>
@@ -363,9 +363,9 @@ function startWssScreen(){
   });
 }
 
-/* ==================== 2. 触控低延迟通道 + 云手机输入框自动唤起真机键盘 ==================== */
+/* ==================== 2. 触控低延迟通道 + 宿主输入框（用户显式唤起） ==================== */
 let inpWs = null, inpReady = false;
-let cloudEditing = false, cloudInputType = 0, imeCheckT = 0;
+let cloudInputType = 0;
 
 function inputModeFromAndroid(itype){
   const cls = itype & 0x0f;
@@ -376,58 +376,27 @@ function inputModeFromAndroid(itype){
   if(cls === 1 && vari === 0x10) return 'url';
   return 'text';
 }
-function isMobileBrowser(){
-  return /Android|iPhone|iPad|iPod|Mobile|MicroMessenger/i.test(navigator.userAgent || '');
-}
-function focusRealKeyboard(fromGesture){
+function focusRealKeyboard(){
   if(isFull) document.body.classList.add('fs-kb');
   kinp.inputMode = inputModeFromAndroid(cloudInputType);
   try{ kinp.focus({preventScroll: true}); }catch(_){ try{ kinp.focus(); }catch(__){} }
   if(navigator.virtualKeyboard && typeof navigator.virtualKeyboard.show === 'function'){
     try{ navigator.virtualKeyboard.show(); }catch(_){}
   }
-  if(fromGesture){
-    imePill.classList.remove('show');
-    return;
-  }
-  clearTimeout(imeCheckT);
-  imeCheckT = setTimeout(() => {
-    if(!cloudEditing) return;
-    const vv = window.visualViewport;
-    const kbOpen = vv ? ((window.innerHeight - vv.height - vv.offsetTop) > 80) : (document.activeElement === kinp);
-    if(isMobileBrowser() && !kbOpen){
-      imePill.classList.add('show');
-    }else{
-      imePill.classList.remove('show');
-    }
-  }, 240);
+  imePill.classList.remove('show');
 }
 function handleCloudIme(m){
   const editing = !!m.editing;
-  const prev = cloudEditing;
-  cloudEditing = editing;
   cloudInputType = Number(m.input_type || 0);
   kbar.classList.toggle('ime-active', editing);
-  if(editing){
-    kinp.placeholder = '云手机输入框已聚焦，直接打字…';
-    if(!prev || document.activeElement !== kinp){
-      focusRealKeyboard(false);
-    }
-  }else{
-    kinp.placeholder = '直接打字即时输入（中英文/退格/回车）…';
-    imePill.classList.remove('show');
-    if(prev){
-      if(document.activeElement === kinp) kinp.blur();
-      if(isFull) document.body.classList.remove('fs-kb');
-    }
-  }
+  kinp.placeholder = editing ? '云手机输入框已聚焦，直接打字…' : '直接打字即时输入（中英文/退格/回车）…';
 }
-imePill.onclick = () => focusRealKeyboard(true);
+imePill.onclick = () => focusRealKeyboard();
 fsKb.onclick = () => {
   if(!isFull) return;
   const show = !document.body.classList.contains('fs-kb');
   document.body.classList.toggle('fs-kb', show);
-  if(show) focusRealKeyboard(true);
+  if(show) focusRealKeyboard();
   else kinp.blur();
 };
 
@@ -507,10 +476,6 @@ function bindTouch(el){
     const isTap = Math.hypot(p.fx - d.x, p.fy - d.y) < 0.025 && !d.lp;
     if(d.ws){
       sendInput({a:'u', fx:p.fx, fy:p.fy});
-      // 若云手机当前已在输入状态且用户再次点按，在同步用户手势内直接唤起真机软键盘（绕过 iOS/微信异步 focus 限制）
-      if(isTap && cloudEditing && document.activeElement !== kinp){
-        focusRealKeyboard(true);
-      }
       return;
     }
     if(d.lp) return;

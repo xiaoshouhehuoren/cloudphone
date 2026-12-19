@@ -1,0 +1,28 @@
+G98 公网门户输入法焦点防抢修复（2026-12-19，本地离线验证）
+
+范围
+- cloudphone/deploy/portal.html
+- cloudphone/tests/portal_ime_focus_test.js（新增）
+- 不改 console3.board.py 的触控/IME 状态采集，不改搜狗默认输入法，不改 inputd 文本通道。
+
+问题与修复
+- 旧逻辑在云手机进入编辑态（editing=true）时自动 focus #kinp 并调用 navigator.virtualKeyboard.show()，移动端点按云手机画面时也会主动唤起宿主键盘，可能抢走外部焦点。
+- 新逻辑：handleCloudIme 仅记录 Android inputType、切换 #kbar.ime-active 与占位提示，不再调用 focus/blur/navigator.virtualKeyboard.show()。
+- 触摸通道不再因 editing/tap 自动调用 focusRealKeyboard；只有用户显式点击 #imePill、全屏浮条键盘按钮或底部输入区控件时才聚焦 #kinp。
+- 删除 cloudEditing、isMobileBrowser、imeCheckT 与定时自动判定；#kbar.ime-active 只表示云手机输入状态，绿色边框仅由 #kinp:focus 触发。imePill 文案改为“需要本机输入法？点此唤起”。
+- 桌面 PAGE、移动 MPAGE 与 CAMPAGE/MSENSOR 客户端均没有 IME 自动聚焦处理器；后端 _ws_input 的 {"type":"ime",...} 通知目前不驱动客户端焦点。
+
+本地验证（Windows Node v24.18.0）
+- node tests/touch_normalization_test.js → 7 passed
+- node tests/phone_setup_test.js → 12 passed
+- node tests/portal_ime_focus_test.js → 4 passed
+  * portal script parses
+  * cloud IME notifications never focus, blur or raise the host keyboard
+  * an explicit host keyboard button still maps input mode and focuses
+  * IME status CSS does not imply focus: only kinp:focus colors the field
+- WSL: python3 -m unittest discover -s tests -q → Ran 142 tests, OK
+- WSL: git diff --check → 通过
+
+生产部署状态（未部署）
+- 2026-12-19 22:28–22:30 只读检查 sales-ck1：g98-ota-server、g98-board-tunnel 均 inactive，/opt/workphone-ota 已不存在，无 g98-ota-server.service unit；journal 显示 19:03:07 Stopping/Stopped G98 OTA & Remote Access Server 并随后移除。
+- 因此本轮未部署、未改生产文件，也未恢复已下线的 unit；当前实际可用的板端 192.168.5.111:8099 console3.py 不受影响。恢复公网门户需由所有者确认后再进行。

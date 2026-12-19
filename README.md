@@ -91,6 +91,8 @@
 
 - 2026-12-19 16:05–17:24 +08:00：把虚拟 Wi-Fi 邻居名改为按地理位置分区的 SSID 池并上线。`host/wifi_world.py` 以 0.01° 地理格稳定生成 4096 条唯一候选：24 个品牌族/模板 1024 条、中文企业 1536 条、中文个人热点 1280 条、极客 256 条；中文 2816 条（68.75%），TP-LINK/HUAWEI/ChinaNet/CMCC/ChinaMobile/Xiaomi 等单品牌前缀均低于池的 3%。同格活跃邻居槽位分桶，每槽位每 6 小时按错峰相位换一个候选；`host/g98-wifi-drift.sh` 调用新增的 `host/g98-wifi-rotate.sh` 只重启需要换名的邻居 hostapd、回读并失败回滚，`wifi_world.py rotation/pool-stats/ssids` 提供核对。首轮 22 次中文目标回滚是 `iw dev` 对非 ASCII SSID 输出 `\xNN` 转义造成的比较假阴性，补 `ssid_display`/`ssid_matches` 与回归测试后重装；最终 hostapd=170、drift 常驻运行，累计换名 166 次（failed=22 为修复前历史值）。`pool-stats`：cell `3024,12013`（wx1/wx2/wx3/wx5）活跃 132、未见 3964，cell `3025,12013`（wx4）活跃 33、未见 4063；两格并集 7730，较当前 165 个活跃邻居名还有 7565 条未见候选，其中活跃邻居名中文 104 条（63.0%）。实测去重扫描 wx1=94/wx2=91/wx3=79/wx4=82/wx5=76（各含自家家宽名），原始 `iw scan` 非字典序，此前整齐列表来自展示层 `sort -u`。离线 unittest 142 项通过；未清 `/data`、五台仍连接原家宽。细节与验收见 `docs/G98-虚拟SIM与WiFi环境.md` 3.3.1/3.5 与 `docs/G98-架构与验证.md` 地理 SSID 池小节。
 
+- 2026-12-19 22:10–22:33 +08:00：修复公网移动门户输入法抢外部焦点。`deploy/portal.html` 删除收到云手机 IME 编辑通知后自动 `focus()`/`virtualKeyboard.show()`、tap 云手机画面自动唤起宿主键盘及自动 blur 的逻辑；现在只有用户显式点击 `#imePill` 或全屏键盘按钮才聚焦 `#kinp`，状态条 `.ime-active` 不再伪装成输入框聚焦，绿色边框仅由 `#kinp:focus` 触发。新增 `tests/portal_ime_focus_test.js` 4 项；Windows Node 实测 7+12+4 项全过，WSL unittest 142 项通过，`git diff --check` 通过。证据见 `docs/evidence/portal-ime-focus-guard-2026-12-19.txt`。生产未部署：22:28–22:30 只读检查发现 `sales-ck1` 的 `g98-ota-server`/`g98-board-tunnel` 已停止，`/opt/workphone-ota` 不存在（journal 显示 19:03 停止并移除），未擅自恢复已下线服务；板端 192.168.5.111:8099 的 `console3.py` 未改、不受影响。
+
 ## 许可
 
 内部工程记录，按现状提供。
