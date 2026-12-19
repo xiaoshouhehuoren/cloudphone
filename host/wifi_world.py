@@ -31,6 +31,8 @@ import math
 import os
 import sys
 import tempfile
+import time
+from functools import lru_cache
 
 CONTAINERS = ("wx1", "wx2", "wx3", "wx4", "wx5")
 SITES_PER_PHONE = 11
@@ -231,6 +233,303 @@ def _build_personal_ssid_pool():
 
 PERSONAL_WIFI_SSIDS = _build_personal_ssid_pool()
 
+# 地理 SSID 池：同一片街区共享一套几千个候选，坐标网格格子即种子。
+# 邻居 BSS 的当前名字从池中轮换取得；家宽池保持原 350 个不变。
+GEO_SSID_POOL_SIZE = 4096
+GEO_CELL_DEGREES = 0.01
+NEIGHBOR_ROTATE_SECONDS = 6 * 60 * 60
+_GEO_BRAND_COUNT = 1024
+_GEO_BUSINESS_COUNT = 1536
+_GEO_PERSONAL_COUNT = 1280
+_GEO_GEEK_COUNT = 256
+
+# 家庭路由/运营商模板池。权重刻意压低旧清单里最扎眼的三类，同时给
+# 中小品牌和移动/联通/电信以外的宽带运营商留出明显份额。
+# 每项: (种子标签, 权重, 模板 tuple)。模板里的 h4/d4 由哈希瞬时生成。
+_GEO_BRAND_FAMILIES = (
+    ("ChinaNet", 14, (
+        "ChinaNet-{h4}", "ChinaNet_{h4}", "ChinaNet-5G-{h4}")),
+    ("ChinaMobile", 22, (
+        "CMCC-{h4}", "CMCC-5G-{h4}", "CMCC_{h4}", "ChinaMobile-{h4}",
+        "ChinaMobile_5G_{h4}")),
+    ("ChinaUnicom", 12, (
+        "CU_{h4}", "CU-5G_{h4}", "ChinaUnicom_{h4}", "ChinaUnicom-{h4}")),
+    ("ChinaTelecom", 12, (
+        "CT_{h4}", "CT-{h4}", "CT-5G_{h4}", "ChinaTelecom_{h4}")),
+    ("ChinaBroadnet", 5, (
+        "CBN-{h4}", "CBN_{h4}")),
+    ("TP-LINK", 16, (
+        "TP-LINK_{h4}", "TP-LINK_5G_{h4}", "TP-LINK_2.4G_{h4}",
+        "TP-LINK_XDR{d4}_{h4}", "TP-LINK_WR{d4}_{h4}",
+        "TP-LINK_AX{d4}_{h4}")),
+    ("HUAWEI", 15, (
+        "HUAWEI-{h4}", "HUAWEI-5G_{h4}", "HUAWEI_{h4}",
+        "HUAWEI-AX{d4}_{h4}")),
+    ("Xiaomi", 13, (
+        "Xiaomi_{h4}", "Xiaomi_AX3000_{h4}", "Xiaomi_AX6000_{h4}",
+        "Xiaomi_R{d4}_{h4}", "Xiaomi_5G_{h4}")),
+    ("Redmi", 7, (
+        "Redmi_{h4}", "Redmi_5G_{h4}", "Redmi-AX{d4}_{h4}")),
+    ("MERCURY", 8, (
+        "MERCURY_5G_{h4}", "MERCURY_{h4}", "MERCURY_2.4G_{h4}")),
+    ("Tenda", 8, (
+        "Tenda_{h4}", "Tenda_5G_{h4}", "Tenda_AX{d4}_{h4}")),
+    ("H3C", 6, (
+        "H3C_{h4}", "H3C_5G_{h4}", "H3C-{h4}")),
+    ("ZTE", 7, (
+        "ZTE_{h4}", "ZTE-{h4}", "ZTE_5G_{h4}")),
+    ("HONOR", 5, (
+        "HONOR_{h4}", "HONOR-{h4}")),
+    ("ASUS", 6, (
+        "ASUS_{h4}", "ASUS_5G_{h4}", "ASUS_RT-{h4}")),
+    ("Ruijie", 5, (
+        "Ruijie_{h4}", "RG-{h4}", "Ruijie_5G_{h4}")),
+    ("Netcore", 4, (
+        "Netcore_{h4}", "NETCORE_{h4}")),
+    ("NETGEAR", 3, (
+        "NETGEAR_{h4}", "NETGEAR-5G_{h4}")),
+    ("D-Link", 3, (
+        "D-Link_{h4}", "DIR-{h4}")),
+    ("GL.iNet", 2, (
+        "GL.iNet_{h4}", "GL-{h4}")),
+    ("OpenWrt", 5, (
+        "OpenWrt_{h4}", "OpenWrt_5G_{h4}")),
+    ("Ubiquiti", 2, (
+        "Ubiquiti_{h4}", "UniFi_{h4}")),
+    ("Nokia", 1, (
+        "Nokia_{h4}",)),
+    ("Motorola", 1, (
+        "Motorola_{h4}",)),
+)
+
+_GEO_BUSINESS_NAMES = (
+    "青禾", "云栖", "巷里", "初见", "和风", "安禾", "星野", "晨光", "暮色",
+    "山海", "拾光", "知味", "寻味", "有间", "小满", "清欢", "南风", "北岸",
+    "一诺", "万家", "家和", "邻里", "巷口", "街角", "桥头", "湖畔", "山间",
+    "云上", "星河", "明月", "清风", "向阳", "木棉", "梧桐", "白桦", "松果",
+    "青柠", "橙子", "柚子", "麦田", "稻香", "溪谷", "云溪", "竹影", "兰亭",
+    "墨香", "书香", "听雨", "观澜", "望江", "云帆", "远航", "启明", "晨星",
+    "旭日", "华灯", "暖光", "小城", "老巷", "东里", "西里", "南里", "北里",
+    "新禾", "禾木", "简一", "素年", "素心", "原点", "方寸", "万象", "合众",
+    "众诚", "诚达", "信达", "德顺", "恒通", "恒达", "兴盛", "盛达", "宏远",
+    "宏图", "远达", "腾飞", "捷达", "顺达", "通达", "安达", "康宁", "康美",
+    "美家", "佳家", "优家", "优品", "尚品", "臻品", "雅居", "雅舍", "美好",
+    "金穗", "金桥", "银湖", "蓝湾", "翠庭", "芳华", "拾贝", "启航", "创想",
+    "智汇", "智远", "云智", "数智", "领航", "卓越", "名匠", "匠心", "精工",
+    "巧手", "天成", "天润", "润禾", "丰采", "丰年", "春华", "秋实", "春晖",
+    "夏禾", "冬阳", "四季", "八方", "三江", "两湖", "一方", "乐享", "悦己",
+    "悦家", "悦生活", "好日子",
+)
+_GEO_BUSINESS_TRADES = (
+    "科技", "网络", "信息", "软件", "数码", "电脑", "通讯", "智能", "电子",
+    "设计", "文化", "传媒", "广告", "策划", "会展", "餐饮", "咖啡", "茶饮",
+    "烘焙", "甜品", "花艺", "家政", "教育", "培训", "托管", "口腔", "诊所",
+    "中医", "药房", "健身", "瑜伽", "舞蹈", "琴行", "摄影", "影像", "美业",
+    "美发", "美容", "装饰", "建材", "五金", "门窗", "家具", "家纺", "服饰",
+    "服装", "纺织", "鞋业", "箱包", "包装", "印刷", "食品", "生鲜", "水果",
+    "蔬菜", "宠物", "母婴", "玩具", "文具", "图书", "眼镜", "汽修", "汽车",
+    "洗车", "物流", "货运", "快递", "仓储", "贸易", "商贸", "电商", "供应链",
+    "机电", "安防", "照明", "水电", "工程", "安装", "维修", "租赁", "房产",
+    "物业", "民宿", "酒店", "旅游", "财务", "会计", "税务", "法律", "律师",
+    "人力", "咨询", "管理", "企划", "营销", "环保", "新能源", "生物", "农业",
+    "园艺", "茶业", "酒业", "百货", "超市", "便利", "洗衣", "干洗", "钟表",
+    "珠宝", "礼品", "办公", "快印", "人才", "研究院",
+)
+_GEO_BUSINESS_FORMS = (
+    "工作室", "有限公司", "商行", "经营部", "事务所", "商贸部", "服务中心",
+)
+_GEO_LOCAL_AREAS = (
+    "东门口", "南门口", "西门口", "北门口", "老街", "新街", "桥头", "桥南",
+    "桥北", "湖滨", "河畔", "江边", "山脚", "巷口", "弄堂", "市场口",
+    "社区旁", "公园旁", "学校旁", "医院旁", "车站旁", "地铁口", "广场边",
+    "步行街", "美食街", "夜市", "小区门口", "菜场旁", "大院", "新村", "东区",
+    "西区", "南区", "北区", "一楼", "二楼", "三楼", "临街", "转角", "对面",
+    "楼下", "路口", "街尾", "巷尾", "牌坊口", "码头", "渡口", "塔下", "庙前",
+    "祠堂边", "古树下", "花园里", "商业街", "中心街", "环城路", "人民路",
+    "建设路", "解放路", "中山路", "文化路", "学院路", "科技路",
+)
+_GEO_LOCAL_SHOPS = (
+    "便利店", "水果店", "早餐铺", "小面馆", "面馆", "小馆", "咖啡馆", "烘焙坊",
+    "奶茶店", "花店", "药房", "诊所", "理发店", "洗衣店", "干洗店", "汽修店",
+    "洗车行", "宠物店", "文具店", "打印店", "照相馆", "眼镜店", "茶行",
+    "小超市", "麻辣烫", "烧烤店", "饺子馆", "馄饨铺", "火锅店", "川菜馆",
+    "湘菜馆", "面点铺", "粮油店", "五金店", "水果捞", "甜品店", "手工坊",
+    "裁缝铺", "修鞋铺", "钟表铺", "手机店", "数码店", "文具社", "书吧",
+    "茶社", "瑜伽馆", "舞蹈室", "琴行", "画廊", "鲜花店",
+)
+_GEO_OFFICE_ENDPOINTS = (
+    "办公", "办公网", "访客", "访客网", "前台", "会议室", "员工", "仓库",
+    "门店", "售后", "接待处", "5G", "2.4G",
+)
+# 个人热点统一用“昵称 + 的 + 事物”组合：昵称与事物两个集合各自语法完整，
+# 避免此前形容词/动作与任意名词随机拼接产生“喝茶的耳机”这类生硬句子。
+_GEO_PERSONAL_OWNERS = (
+    "小满", "小安", "小鹿", "小禾", "小橘", "小柚", "小柒", "小北",
+    "小南", "小西", "小橙", "小葵", "小九", "阿橘", "阿木", "阿七",
+    "阿宁", "阿澈", "阿远", "阿哲", "阿言", "团团", "糯米", "年糕",
+    "汤圆", "可乐", "雪碧", "七七", "一一", "六六", "奶酪", "泡芙",
+    "布丁", "栗子", "松果", "糖糖", "果果", "咖啡", "豆包", "小豆",
+    "小七", "小五", "小四", "小十", "小鱼", "小猫", "小熊", "小兔",
+    "小莓", "小丸子", "小樱桃", "小星星", "小月亮", "小太阳", "小云朵", "小叶子",
+    "阿宝", "阿布", "阿丁", "阿飞", "阿海", "阿杰", "阿乐", "阿龙",
+    "阿毛", "阿明", "阿米", "阿青", "阿然", "阿森", "阿文", "阿夏",
+    "阿星", "阿阳", "阿宇", "阿泽", "阿川", "阿辰", "阿东", "阿峰",
+)
+_GEO_PERSONAL_NOUNS = (
+    "的猫", "的狗", "的橘猫", "的柯基", "的WiFi", "的无线网", "的5G",
+    "的小窝", "的家", "的厨房", "的书房", "的车库", "的阳台", "的小院",
+    "的露台", "的周末", "的假期", "的咖啡", "的奶茶", "的面包", "的蛋糕",
+    "的晚餐", "的火锅", "的烤串", "的西瓜", "的橘子", "的柠檬", "的绿植",
+    "的花园", "的旧书", "的书桌", "的耳机", "的吉他", "的相机", "的电脑",
+    "的路由", "的晚风", "的月亮", "的星星", "的日落", "的清晨", "的黄昏",
+    "的小确幸", "的慢生活", "的梦", "的好运", "的发财梦", "的快乐",
+)
+_GEO_GEEK_TEMPLATES = (
+    "HOME_{h4}", "HomeNet_{h4}", "Home-5G-{h4}", "Guest_{h4}",
+    "Guest-5G-{h4}", "GuestWiFi_{h4}", "Office_{h4}", "Office-5G-{h4}",
+    "Office_Guest_{h4}", "MeetingRoom_{h4}", "Staff_{h4}", "Visitor_{h4}",
+    "IoT_{h4}", "SmartHome_{h4}", "SmartHome_5G_{h4}", "Printer_{h4}",
+    "NAS_{h4}", "Lab_{h4}", "Studio_{h4}", "Studio_Guest_{h4}",
+    "CoffeeShop_{h4}", "Cafe_{h4}", "FreeWiFi_{h4}", "NoSignal_{h4}",
+    "LostInWifi_{h4}", "404_NOT_FOUND_{h4}", "WiFi_{h4}", "WiFi-5G_{h4}",
+    "MyWiFi_{h4}", "Router_{h4}", "LAN_{h4}", "AP_{h4}", "GuestNetwork_{h4}",
+    "HomeWiFi_{h4}",
+)
+
+
+def _allocate_counts(total, weights):
+    """按权重把固定名额分给各命名家族，余数从余数最大者开始补齐。"""
+    denom = float(sum(weights))
+    raw = [total * float(w) / denom for w in weights]
+    counts = [int(x) for x in raw]
+    left = total - sum(counts)
+    for i in sorted(range(len(raw)), key=lambda i: (-(raw[i] - counts[i]), i))[:left]:
+        counts[i] += 1
+    return counts
+
+
+def _geo_index(d, slot, n):
+    if slot == 3:
+        return d[24] % n
+    start = slot * 8
+    return int.from_bytes(d[start:start + 8], "big") % n
+
+
+def _geo_values(d):
+    hx = d.hex().upper()
+    return {"h4": hx[:4], "h6": hx[:6],
+            "d4": "%04d" % (int(hx[4:8], 16) % 10000)}
+
+
+def _geo_brand_names(cell, count, seen):
+    weights = [item[1] for item in _GEO_BRAND_FAMILIES]
+    counts = _allocate_counts(count, weights)
+    out = []
+    for (tag, _weight, templates), need in zip(_GEO_BRAND_FAMILIES, counts):
+        have = 0
+        attempt = 0
+        while have < need and attempt < need * 40:
+            d = _digest("g98-geo-ssid:v2", cell[0], cell[1], "brand", tag, attempt)
+            name = templates[attempt % len(templates)].format(**_geo_values(d))
+            attempt += 1
+            if valid_ssid(name) and name not in seen:
+                seen.add(name)
+                out.append(name)
+                have += 1
+        if have != need:
+            raise RuntimeError("geo SSID brand pool too small: %s" % tag)
+    return out
+
+
+def _draw_geo_names(cell, category, count, maker, seen):
+    out = []
+    attempt = 0
+    limit = max(5000, count * 60)
+    while len(out) < count and attempt < limit:
+        d = _digest("g98-geo-ssid:v2", cell[0], cell[1], category, attempt)
+        attempt += 1
+        name = maker(d)
+        if name and valid_ssid(name) and name not in seen:
+            seen.add(name)
+            out.append(name)
+    if len(out) != count:
+        raise RuntimeError("geo SSID %s pool too small" % category)
+    return out
+
+
+def _geo_short_business(d):
+    brand = _GEO_BUSINESS_NAMES[_geo_index(d, 0, len(_GEO_BUSINESS_NAMES))]
+    trade = _GEO_BUSINESS_TRADES[_geo_index(d, 1, len(_GEO_BUSINESS_TRADES))]
+    return brand + trade
+
+
+def _geo_formal_business(d):
+    form = _GEO_BUSINESS_FORMS[_geo_index(d, 2, len(_GEO_BUSINESS_FORMS))]
+    return _geo_short_business(d) + form
+
+
+def _geo_premises_business(d):
+    area = _GEO_LOCAL_AREAS[_geo_index(d, 0, len(_GEO_LOCAL_AREAS))]
+    shop = _GEO_LOCAL_SHOPS[_geo_index(d, 1, len(_GEO_LOCAL_SHOPS))]
+    brand = ""
+    if d[24] % 2:
+        brand = _GEO_BUSINESS_NAMES[_geo_index(d, 2, len(_GEO_BUSINESS_NAMES))]
+    return area + brand + shop
+
+
+def _geo_office_business(d):
+    endpoint = _GEO_OFFICE_ENDPOINTS[_geo_index(d, 2, len(_GEO_OFFICE_ENDPOINTS))]
+    sep = "_" if d[24] % 2 else "-"
+    return _geo_short_business(d) + sep + endpoint
+
+
+def _geo_personal_name(d):
+    owner = _GEO_PERSONAL_OWNERS[_geo_index(d, 0, len(_GEO_PERSONAL_OWNERS))]
+    noun = _GEO_PERSONAL_NOUNS[_geo_index(d, 1, len(_GEO_PERSONAL_NOUNS))]
+    return owner + noun
+
+
+def _geo_geek_name(d):
+    template = _GEO_GEEK_TEMPLATES[d[24] % len(_GEO_GEEK_TEMPLATES)]
+    return template.format(**_geo_values(d))
+
+
+@lru_cache(maxsize=64)
+def _geo_ssid_pool(cell):
+    """同一 0.01° 网格内的 4096 个候选名；不同格子有不同抽样和排序。"""
+    cell = (int(cell[0]), int(cell[1]))
+    # 与家宽 350 个名字和旧邻居名单完全错开，避免把别人 IPTV 盒的名字
+    # 误当成本机热点，也避免用户已经嫌弃的旧模板重新大量出现。
+    seen = set(PERSONAL_WIFI_SSIDS) | set(NEIGHBOR_SSID_CATALOG)
+    names = []
+    names.extend(_geo_brand_names(cell, _GEO_BRAND_COUNT, seen))
+    business = []
+    business.extend(_draw_geo_names(
+        cell, "business-short", 560, _geo_short_business, seen))
+    business.extend(_draw_geo_names(
+        cell, "business-formal", 400, _geo_formal_business, seen))
+    business.extend(_draw_geo_names(
+        cell, "business-premises", 400, _geo_premises_business, seen))
+    business.extend(_draw_geo_names(
+        cell, "business-office", 176, _geo_office_business, seen))
+    names.extend(business)
+    names.extend(_draw_geo_names(
+        cell, "personal", _GEO_PERSONAL_COUNT, _geo_personal_name, seen))
+    names.extend(_draw_geo_names(
+        cell, "geek", _GEO_GEEK_COUNT, _geo_geek_name, seen))
+    if len(names) != GEO_SSID_POOL_SIZE:
+        raise RuntimeError("geo SSID pool has %d names, expected %d" %
+                           (len(names), GEO_SSID_POOL_SIZE))
+    # 用哈希排序而非字典序打乱；活跃扫描看到的顺序也就不会过于整齐。
+    names.sort(key=lambda n: _digest(
+        "g98-geo-ssid:rank:v2", cell[0], cell[1], n))
+    return tuple(names)
+
+
+def geo_ssid_pool(cell):
+    """Public deterministic view of a geographic cell's SSID pool."""
+    return _geo_ssid_pool((int(cell[0]), int(cell[1])))
+
 
 def _build_bssids():
     bases = []
@@ -266,15 +565,14 @@ _BSSIDS = _build_bssids()
 
 
 class NeighborSite(object):
-    __slots__ = ("index", "owner", "local_index", "ssid", "band", "channel",
+    __slots__ = ("index", "owner", "local_index", "band", "channel",
                  "bssid", "extras", "group", "hwsim")
 
-    def __init__(self, index, owner, local_index, ssid, band, channel, bssid,
+    def __init__(self, index, owner, local_index, band, channel, bssid,
                  extras, group, hwsim):
         self.index = index
         self.owner = owner
         self.local_index = local_index
-        self.ssid = ssid
         self.band = band
         self.channel = channel
         self.bssid = bssid
@@ -286,24 +584,13 @@ class NeighborSite(object):
     def extra_interfaces(self):
         return ("g98h%02da" % self.hwsim, "g98h%02db" % self.hwsim)
 
-    @property
-    def backend(self):
-        """(ifname, ssid, band, channel, bssid, txpower) for the two extras."""
-        return (
-            (self.extra_interfaces[0], ASSIGNED_NEIGHBOR_NAMES[(self.index * 3) + 1],
-             self.band, self.channel, self.extras[0], EXTRA_TX_DBM[0]),
-            (self.extra_interfaces[1], ASSIGNED_NEIGHBOR_NAMES[(self.index * 3) + 2],
-             self.band, self.channel, self.extras[1], EXTRA_TX_DBM[1]),
-        )
-
 
 def _build_sites():
     sites = []
     for i in range(NEIGHBOR_SITE_COUNT):
-        names = ASSIGNED_NEIGHBOR_NAMES[i * 3:i * 3 + 3]
         band, channel = NEIGHBOR_CHANNELS[i % len(NEIGHBOR_CHANNELS)]
         sites.append(NeighborSite(i, CONTAINERS[i // SITES_PER_PHONE],
-                                  i % SITES_PER_PHONE, names[0], band, channel,
+                                  i % SITES_PER_PHONE, band, channel,
                                   _BSSIDS[i][0], _BSSIDS[i][1:], 1 << i,
                                   NEIGHBOR_HWSIM_BASE + i))
     return tuple(sites)
@@ -345,6 +632,71 @@ def anchor_position(c, serve_root=None):
     radius = FALLBACK_ANCHOR_RADIUS_M * math.sqrt(_unit("g98-wifi-anchor:r:v1", c))
     angle = _two_pi() * _unit("g98-wifi-anchor:a:v1", c)
     return radius * math.cos(angle), radius * math.sin(angle)
+
+
+def anchor_cell(c, serve_root=None):
+    """把一台手机的锚点落到 0.01° 经纬度网格，作为本地 SSID 池的种子。"""
+    geo = _persona_geo(serve_root, c) if serve_root else None
+    if geo is None:
+        ax, ay = anchor_position(c, None)
+        lat = CENTER_LAT + ay / METERS_PER_DEG_LAT
+        lon = CENTER_LON + ax / METERS_PER_DEG_LON
+    else:
+        lat, lon = geo
+    return (int(math.floor(lat / GEO_CELL_DEGREES)),
+            int(math.floor(lon / GEO_CELL_DEGREES)))
+
+
+def site_ssids(serve_root, now=None):
+    """Return {site index: (primary, extra0, extra1)} for the current period.
+
+    一个地理格子的 4096 个候选全部分给该格子内活跃的 BSS 槽位；任一时刻
+    每个桶只取一个名字，因此同格 BSS 不会重名。每个槽位每 6 小时前进
+    一个候选，相位和起点由哈希错开；跨格偶然撞名时沿本桶顺延。
+    """
+    if now is None:
+        now = int(time.time())
+    else:
+        now = int(now)
+    by_cell = {}
+    for site in SITES:
+        cell = anchor_cell(site.owner, serve_root)
+        by_cell.setdefault(cell, []).append(site.index)
+    chosen = {}
+    used = set()
+    for cell in sorted(by_cell):
+        indexes = sorted(by_cell[cell])
+        slots = [site_index * BSS_PER_SITE + bss_index
+                 for site_index in indexes
+                 for bss_index in range(BSS_PER_SITE)]
+        pool = geo_ssid_pool(cell)
+        base, remainder = divmod(len(pool), len(slots))
+        cursor = 0
+        for order, slot in enumerate(slots):
+            size = base + (1 if order < remainder else 0)
+            bucket = pool[cursor:cursor + size]
+            cursor += size
+            seed_parts = (cell[0], cell[1], slot)
+            phase = int.from_bytes(
+                _digest("g98-geo-ssid:phase:v2", *seed_parts)[:4],
+                "big") % NEIGHBOR_ROTATE_SECONDS
+            start = int.from_bytes(
+                _digest("g98-geo-ssid:start:v2", *seed_parts)[:8],
+                "big") % size
+            ticks = (now + NEIGHBOR_ROTATE_SECONDS - 1 - phase) // NEIGHBOR_ROTATE_SECONDS
+            pos = (start + ticks) % size
+            name = bucket[pos]
+            while name in used:
+                pos = (pos + 1) % size
+                name = bucket[pos]
+            used.add(name)
+            chosen[slot] = name
+    result = {}
+    for site in SITES:
+        result[site.index] = tuple(
+            chosen[site.index * BSS_PER_SITE + bss_index]
+            for bss_index in range(BSS_PER_SITE))
+    return result
 
 
 def phone_position(c, now, serve_root=None):
@@ -429,14 +781,20 @@ def neighbor_primary_rssi(site, serve_root=None, now=None):
 
 
 def plan_rows(serve_root, now=None):
+    names_by_site = site_ssids(serve_root, now)
     neighbor_rows = []
     extra_rows = []
     for site in SITES:
+        names = names_by_site[site.index]
         rssi = neighbor_primary_rssi(site, serve_root, now)
-        neighbor_rows.append((site.hwsim, site.ssid, site.band, site.channel,
+        neighbor_rows.append((site.hwsim, names[0], site.band, site.channel,
                               site.bssid, site.group, rssi, PRIMARY_TX_DBM))
-        for ifname, ssid, band, channel, bssid, txp in site.backend:
-            extra_rows.append((ifname, site.hwsim, ssid, band, channel, bssid, txp))
+        for extra_index in range(2):
+            extra_rows.append((
+                site.extra_interfaces[extra_index], site.hwsim, names[extra_index + 1],
+                site.band, site.channel, site.extras[extra_index],
+                EXTRA_TX_DBM[extra_index],
+            ))
     return neighbor_rows, extra_rows
 
 
@@ -514,6 +872,40 @@ def target_rows(serve_root, run_dir, now):
     return rows
 
 
+def rotation_rows(serve_root, run_dir, now):
+    """Return (iface, site, bss, desired_ssid) for live neighbour BSS only.
+
+    主 BSS 的实际接口名来自启动时生成的 neighbors.table（可能被重命名），
+    附加 BSS 使用 wifi_world.py 固定分配的 g98hNNx 名。只输出 run_dir 中
+    确有 hostapd 配置的邻居接口，绝不包含五台家宽 AP。
+    """
+    names_by_site = site_ssids(serve_root, now)
+    primary = {}
+    try:
+        with open(os.path.join(run_dir, "neighbors.table"), "r",
+                  encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.rstrip("\r\n").split("|")
+                if len(parts) >= 9 and parts[0] and parts[8].isdigit():
+                    primary[int(parts[8])] = parts[0]
+    except OSError:
+        pass
+
+    def has_config(iface):
+        return os.path.exists(os.path.join(run_dir, "nb_%s.conf" % iface))
+
+    rows = []
+    for site in SITES:
+        names = names_by_site[site.index]
+        iface = primary.get(site.hwsim)
+        if iface and has_config(iface):
+            rows.append((iface, site.index, 0, names[0]))
+        for extra_index, iface in enumerate(site.extra_interfaces, 1):
+            if has_config(iface):
+                rows.append((iface, site.index, extra_index, names[extra_index]))
+    return rows
+
+
 def _cmd_plan(args):
     write_plans(args.serve_root, args.run_dir, args.now)
     neighbor_rows, extra_rows = plan_rows(args.serve_root, args.now)
@@ -525,6 +917,45 @@ def _cmd_plan(args):
 def _cmd_masks(args):
     for c, mask, count in mask_rows(args.serve_root, args.run_dir, args.now, args.only):
         print("%s|%d|%d" % (c, mask, count))
+    return 0
+
+
+def _cmd_ssids(args):
+    """Print the current per-BSS names for offline checks and diagnostics."""
+    names_by_site = site_ssids(args.serve_root, args.now)
+    for site_index in sorted(names_by_site):
+        for bss_index, name in enumerate(names_by_site[site_index]):
+            print("%d|%d|%s" % (site_index, bss_index, name))
+    return 0
+
+
+def _cmd_rotation(args):
+    """Print the desired SSID for each currently configured neighbour BSS."""
+    for iface, site, bss, name in rotation_rows(args.serve_root, args.run_dir,
+                                                args.now):
+        print("%s|%d|%d|%s" % (iface, site, bss, name))
+    return 0
+
+
+def _cmd_pool_stats(args):
+    """Show current geographic cells, live slots and unused candidate counts."""
+    names_by_site = site_ssids(args.serve_root, args.now)
+    cells = {}
+    for site in SITES:
+        cell = anchor_cell(site.owner, args.serve_root)
+        entry = cells.setdefault(cell, {"owners": set(), "sites": []})
+        entry["owners"].add(site.owner)
+        entry["sites"].append(site.index)
+    print("cell|phones|pool|active_bss|currently_unseen|rotate_seconds")
+    for cell in sorted(cells):
+        entry = cells[cell]
+        active = set()
+        for site_index in entry["sites"]:
+            active.update(names_by_site[site_index])
+        pool = geo_ssid_pool(cell)
+        print("%d,%d|%s|%d|%d|%d|%d" % (
+            cell[0], cell[1], ",".join(sorted(entry["owners"])), len(pool),
+            len(active), len(pool) - len(active), NEIGHBOR_ROTATE_SECONDS))
     return 0
 
 
@@ -577,7 +1008,8 @@ def _cmd_simulate(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="G98 Wi-Fi world planner and visibility model")
     sub = parser.add_subparsers(dest="cmd")
-    for name in ("plan", "masks", "targets", "simulate"):
+    for name in ("plan", "masks", "targets", "simulate", "ssids", "pool-stats",
+                 "rotation"):
         p = sub.add_parser(name)
         p.add_argument("--serve-root", default="/srv/vmdata")
         p.add_argument("--run-dir", default="/run/g98-wifi")
@@ -602,6 +1034,12 @@ def main(argv=None):
         return _cmd_targets(args)
     if args.cmd == "simulate":
         return _cmd_simulate(args)
+    if args.cmd == "ssids":
+        return _cmd_ssids(args)
+    if args.cmd == "rotation":
+        return _cmd_rotation(args)
+    if args.cmd == "pool-stats":
+        return _cmd_pool_stats(args)
     parser.print_help()
     return 2
 

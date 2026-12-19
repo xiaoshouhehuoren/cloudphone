@@ -11,6 +11,9 @@
 # 由 group 位掩码决定。g98-wifi-visible.sh 每轮刷新掩码，让走过的手机看到
 # 一批邻居进出；自己的家宽位始终保留。抖动仍打在 rx_rssi 上，因为
 # iw set txpower fixed 会被 wpa_supplicant 几秒内覆盖。
+#
+# 同一个循环还调用 g98-wifi-rotate.sh，把 6 小时错峰轮换后的邻居 SSID
+# 热应用到对应 hostapd；RSSI、可见性和 SSID 的 NOW 保持一致。
 set -u
 RUN_DIR=${RUN_DIR:-/run/g98-wifi}
 HOMES="$RUN_DIR/homes.table"
@@ -18,6 +21,8 @@ TABLE="$RUN_DIR/neighbors.table"
 SERVE_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
 WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}
 PYTHON3=${G98_WIFI_PYTHON:-python3}
+ROTATE_ENABLE=${G98_WIFI_ROTATE:-1}
+ROTATE_SCRIPT=${G98_WIFI_ROTATE_SCRIPT:-/root/g98-wifi-rotate.sh}
 
 jitter() { echo $(( (RANDOM % (2*$1+1)) - $1 )); }
 
@@ -89,6 +94,9 @@ while :; do
 
   if [ -x /root/g98-wifi-visible.sh ]; then
     /root/g98-wifi-visible.sh >/dev/null 2>&1 || true
+  fi
+  if [ "$ROTATE_ENABLE" = "1" ] && [ -x "$ROTATE_SCRIPT" ]; then
+    "$ROTATE_SCRIPT" "$NOW" >/dev/null 2>&1 || true
   fi
   sleep 10
 done

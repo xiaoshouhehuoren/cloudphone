@@ -89,6 +89,8 @@
 
 - 2026-12-19 13:43–15:16 +08:00：虚拟 Wi-Fi 世界第二版落地并完成 wx1–wx5 生产验收。新增 `host/wifi_world.py` 统一生成 55 个邻居位置 × 3 路同信道 BSS 与家宽生活化 SSID 池；`persona.py`、`g98-wifi-ap.sh`、可见性/漂移/重建/身份脚本和 `deploy/hwsim/install-hwsim.sh` 已切到 67 射频、170 路 hostapd；生产重建后五台各自连接不同家宽（RSSI -43/-48/-53/-55/-50 dBm），单机扫描去重 SSID 为 85/82/88/73/85 条，实际 hwsim group 与 `wifi_world.visibility_mask` 五台全部一致，连续 6 轮每 12 秒观测掩码均发生走动变化且五台保持在线。离线 unittest 136 项通过（新增/扩充 `tests/test_wifi_personalization.py`）；本轮未清 `/data`、未重登微信、未改输入/相机链路。实现、验收数据与限制见 `docs/G98-虚拟SIM与WiFi环境.md` 的 3.3.1/3.5 节。
 
+- 2026-12-19 16:05–17:24 +08:00：把虚拟 Wi-Fi 邻居名改为按地理位置分区的 SSID 池并上线。`host/wifi_world.py` 以 0.01° 地理格稳定生成 4096 条唯一候选：24 个品牌族/模板 1024 条、中文企业 1536 条、中文个人热点 1280 条、极客 256 条；中文 2816 条（68.75%），TP-LINK/HUAWEI/ChinaNet/CMCC/ChinaMobile/Xiaomi 等单品牌前缀均低于池的 3%。同格活跃邻居槽位分桶，每槽位每 6 小时按错峰相位换一个候选；`host/g98-wifi-drift.sh` 调用新增的 `host/g98-wifi-rotate.sh` 只重启需要换名的邻居 hostapd、回读并失败回滚，`wifi_world.py rotation/pool-stats/ssids` 提供核对。首轮 22 次中文目标回滚是 `iw dev` 对非 ASCII SSID 输出 `\xNN` 转义造成的比较假阴性，补 `ssid_display`/`ssid_matches` 与回归测试后重装；最终 hostapd=170、drift 常驻运行，累计换名 166 次（failed=22 为修复前历史值）。`pool-stats`：cell `3024,12013`（wx1/wx2/wx3/wx5）活跃 132、未见 3964，cell `3025,12013`（wx4）活跃 33、未见 4063；两格并集 7730，较当前 165 个活跃邻居名还有 7565 条未见候选，其中活跃邻居名中文 104 条（63.0%）。实测去重扫描 wx1=94/wx2=91/wx3=79/wx4=82/wx5=76（各含自家家宽名），原始 `iw scan` 非字典序，此前整齐列表来自展示层 `sort -u`。离线 unittest 142 项通过；未清 `/data`、五台仍连接原家宽。细节与验收见 `docs/G98-虚拟SIM与WiFi环境.md` 3.3.1/3.5 与 `docs/G98-架构与验证.md` 地理 SSID 池小节。
+
 ## 许可
 
 内部工程记录，按现状提供。

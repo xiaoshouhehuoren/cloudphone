@@ -99,14 +99,19 @@ docker exec wx3 dumpsys telephony.registry | grep mVoiceRegState
 
 每台手机有各自家宽 SSID/PSK/BSSID/频段/信道/RSSI（`g98-wifi.prop`），家宽名来自
 `wifi_world.py` 的五组各 70 个生活化名称池，组间不相交、换代按 generation 轮转。
-邻居 SSID 从互不重名的 420 个广播池分配给 55 个位置；位置围绕其所属手机锚点分布。
+邻居 SSID 不再是固定 420 池轮发。`wifi_world.py` 按手机锚点所在 `0.01°` 地理格派生
+4096 条互不重名的候选池；同一格的邻居槽位共享该池，初始按哈希取样保证 165 路活跃 BSS
+不撞名，此后每槽位每 6 小时错峰前进到桶内下一个候选，后续扫描会逐步刷出池中尚未广播的
+名字。命名构成：品牌 1024（25%，24 个品牌族/模板，单一家族占比均低于 3%）、
+中文企业 1536（37.5%）、中文个人热点 1280（31.25%）、极客 256（6.25%）；
+中文合计 2816（68.75%）。位置围绕其所属手机锚点分布。
 手机以三组椭圆运动缓慢走动，距离经 `-32 - 25*log10(米)` 得到目标 RSSI，
 阈值 `-83 dBm`（约 110m）；`g98-wifi-visible.sh` 每轮把当前能看到的邻居位并入该机 group。
 因此五台既有共享邻域，也有各机独有的可见集合，且自己的家宽位始终保留。
 无 persona geo 的机器使用稳定的 105m 半径回退锚点，中心 `30.249732,120.132461`；
 有 persona geo 的机器以真实坐标作为锚点。
 
-> 设计细节与命令：`wifi_world.py plan|masks|targets|simulate|home-ssids`。默认心跳 10s，
+> 设计细节与命令：`wifi_world.py plan|masks|targets|simulate|home-ssids|ssids|pool-stats|rotation`。默认心跳 10s，
 > 场景模型下五台约看到 22–33 个邻居位置、每小时有十余次进出变化；所有参数改动先用
 > `simulate` 与 `tests/test_wifi_personalization.py` 做离线验证。
 
@@ -140,6 +145,9 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 | `g98-wifi-attach.sh <wxN>` | 容器 boot 后（wx-start / netup-all / provision 都会调） | 认领自己的 phy、改名 wlan0、设 MAC、连主 AP |
 | `g98-wifi-detach.sh <wxN>` | **docker restart 之前**（wx-start 的 ensure_sensors 已挂钩） | 把容器自己的 phy 改名 g98park<N> 并搬回宿主 netns |
 | `g98-wifi-rebuild.sh [radios]` | 仅当射频已经随旧 netns 销毁、宿主没得可分配时 | 重载 `mac80211_hwsim radios=67` + 重建 5 颗家宽与 55 颗邻居 phy + 重新 attach 全部容器 |
+| `g98-wifi-visible.sh` | 定期 / 手工验收 | 由 `wifi_world.visibility_mask` 写各机 hwsim group，保留自己的家宽位 |
+| `g98-wifi-drift.sh` | 常驻宿主进程 | 每 10s 用同一 `NOW` 更新邻居 AP 的 RSSI/可见性，并调用轮换脚本 |
+| `g98-wifi-rotate.sh [NOW]` | 由 `g98-wifi-drift.sh` 调用，也可手工执行 | 读取 `wifi_world.py rotation`，只重启 SSID 需要换名的邻居 BSS；备份、回读 live SSID，失败恢复旧配置与旧 hostapd |
 
 **detach 不能省**：容器重启会销毁旧 netns，里面的 phy 跟着没；hwsim 射频总数是 modprobe 时定死的，
 用光了补不回来，只能整模块重载（会踢掉所有容器的 wlan0，代价 2~4 分钟）。
@@ -151,6 +159,7 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 3. 容器里有多个无线口 → 说明历史串号，把多余那颗 `g98-netns phy <idx> 1` 还回宿主。
 4. `docker exec wxN iw dev wlan0 scan | sed -n 's/^[[:space:]]*SSID: //p' | sort -u`
    —— 第二版部署后用实际扫描结果验收；旧版 2026-12-19 上午的 10/16/16/14 条是 18 射频第一版基线。
+   `sort` 只用于去重计数，会改变原始顺序；`iw scan` 的原始输出不是 SSID 字典序，不要拿排序后的列表判断扫描顺序。
 5. `docker exec wxN cmd wifi status | grep RSSI` —— 连接态应在 -35 ~ -45 附近并随时间小幅抖动。
 
 ### 2.6 踩坑记录
@@ -215,12 +224,13 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
    `g98-wifi-visible.sh` 只负责把 `家宽位 | 邻居位` 的 60 位掩码写进容器 phy group；
    同一邻居 AP 的 RSSI 是 AP 侧物理值，手机距离只决定它在不在该机的可见集合内。
 
-### 3.3.1 生活化家宽名与共享邻居世界（2026-12-19 第二版）
+### 3.3.1 生活化家宽名、地理 SSID 池与共享邻居世界（2026-12-19 第二版+地理池）
 
 - `wifi_world.py` 是**唯一**的虚拟 Wi-Fi 世界模型与计划入口（宿主 `/root/wifi_world.py`，
   仅标准库）。`g98-wifi-ap.sh` 调 `plan` 生成 `world.neighbors.plan`（每行一颗邻居主 phy）
   与 `world.extras.plan`（每颗 phy 的两路附加 BSS）；`g98-wifi-visible.sh` 调 `masks`；
-  `g98-wifi-drift.sh` 调 `targets` 更新 AP 侧 RSSI。只要 `/root/wifi_world.py` 缺失，
+  `g98-wifi-drift.sh` 调 `targets` 更新 AP 侧 RSSI，并调用 `g98-wifi-rotate.sh` 按
+  `rotation` 错峰换邻居 SSID。只要 `/root/wifi_world.py` 缺失，
   脚本会降级到旧固定行为并告警，不能把降级当成正常部署。
 - 家宽 SSID：`wifi_world.PERSONAL_WIFI_SSIDS` 五组各 70 个（350 个，组间不相交；
   扩充生成名避开邻居池已用名）。`persona.py` 在 CN/HK/TW/MO 以 55% 概率选本机组，
@@ -229,15 +239,29 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
   旧 50 项仅作 helper 缺失时的兜底。已有 persona/prop 的 SSID 不因升级改变，只在换代或
   `persona.py restyle-wifi` 显式改名时变动。
 - 邻居世界：55 个位置（每台 11 个）围绕各机锚点（persona.geo 优先；无 persona 用
-  稳定 105m 回退锚点）；每颗 phy 三路同信道 BSS，沿用旧 18 个主邻居名在前以避免完全陌生；
-  其余来自 17 种品牌模板 + 生活化命名池（总量 420），按稳定哈希分配且全不重名。
+  稳定 105m 回退锚点）；每颗 phy 三路同信道 BSS，共 165 路活跃邻居 BSS。
   2.4G 用 ch1/6/11、5G 用 ch149/153/157/161，均 20MHz；BSSID 三地址由稳定哈希派生且
   避开冲突。165 路邻居 BSS 全程可见性受 group 位 0..54 控制，家宽位为 55..59。
+- 地理 SSID 池：`geo_ssid_pool(cell)` 由 0.01° 网格坐标（`anchor_cell` 取 persona.geo，
+  回退锚点用固定中心）稳定生成 4096 条唯一候选，单测验证不同格不相同、相邻/远处格交集
+  低于 800，不撞家宽 350 名和旧 420 名录。池内按哈希打乱排序，候选构成为 24 个品牌族/
+  模板共 1024 条、中文企业 1536 条（“商贸/工作室/有限公司/餐饮店/事务所”等后缀及
+  “前台/会议室/访客网”等办公场景）、中文个人热点 1280 条（80 个昵称的各色
+  “昵称的猫/咖啡/周末”等）、极客 256 条；常见单品牌前缀（含 TP-LINK、HUAWEI、
+  ChinaNet、CMCC、ChinaMobile、Xiaomi 等）均低于池的 3%，35% 非中文名也分散在
+  24 个品牌族/模板中，避免整片同款前缀。`site_ssids(serve_root, now)` 把同格所有活跃
+  槽位（同格 132 个或单机 33 个等）分片到 4096 池上，每槽位初始相位按哈希错开、
+  每 6 小时前进一个候选；同格共享池并跨格做命名冲突顺延，因此后续会逐步刷出此前
+  尚未广播的名字，而不是把 4096 条同时广播。`iw dev` 对中文 SSID 回读为 `\xNN`
+  转义，轮换脚本用 `ssid_display`/`ssid_matches` 同时匹配原名和该展示形式。
+  实际扫描结果的原生顺序由内核/信道扫描决定；文档与终端展示里的 `sort -u`
+  仅做去重统计，不代表真实顺序。
 - 走动与 RSSI：每台位置是锚点上的三组周期椭圆（10–24m 主圈 + 4–12m 副圈），
   `site_view` 以路径损耗 `-32-25*log10(d)` 和阈值 `-83` 判可见；`visible_sites` /
   `visibility_mask` 只输出物理上可被该机收到的邻居位。邻居 AP 的 RSSI 由所属手机当前
   距离计算（同一 AP 对共享它的接收者不伪造不同 RSSI），全体的 `targets` 每 10s 重算，
-  再叠加抖动；自己的家宽位始终保留。默认参数离线模拟五台约 22–33 个邻居位置、
+  再叠加抖动；自己的家宽位始终保留。可见性与轮换由同一 `now` 计算，换名只重启发生
+  变化的邻居 hostapd 单路，不动家宽、容器或已连接会话。默认参数离线模拟五台约 22–33 个邻居位置、
   每小时十余次进出变化，且共享集合不完全相同。
 - 家宽改名仍用 `python3 persona.py restyle-wifi wx1 --dry-run`（支持 `--all`、`--json`、
   `--ssid`、`--no-apply`、`--force`）。新 `neighbor-extras.table` 仍记录附加项；
@@ -259,7 +283,10 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
 # 只重算当前掩码 / 查看世界（不重建 AP）
 python3 /root/wifi_world.py simulate --serve-root /srv/vmdata
 python3 /root/wifi_world.py masks --serve-root /srv/vmdata --run-dir /run/g98-wifi
+python3 /root/wifi_world.py pool-stats --serve-root /srv/vmdata --run-dir /run/g98-wifi --now "$(date +%s)"
+python3 /root/wifi_world.py rotation --serve-root /srv/vmdata --run-dir /run/g98-wifi --now "$(date +%s)" | head
 /root/g98-wifi-visible.sh
+/root/g98-wifi-rotate.sh "$(date +%s)"   # 手工触发一轮错峰换名（通常由 drift 每 10s 调用）
 
 # 日常：生成/复用身份并铺到容器（都幂等）
 /root/sim-identity.sh  wx1
@@ -306,6 +333,23 @@ cat /run/g98-wifi/world.groups.tsv
 - 15:12:54–15:13:56 每 12s 采样一次实际 group 共 6 轮：五台掩码均出现变化，
   此间 170 路 hostapd 与 `/root/g98-wifi-drift.sh` 进程保持正常，结束后五台仍关联各自 SSID/IP，
   家宽连接未被走动可见性更新中断。验证仅为只读查询/扫描，未清 `/data`、未重登微信。
+
+**地理 SSID 池生产验收（2026-12-19 17:08–17:24 +08:00，wx1–wx5）**：
+
+- 首次轮换有 22 次中文目标被判定失败并回滚，但 hostapd 日志为 `AP-ENABLED`；按
+  `iw dev` 的 `\xNN` 展示形式补 `ssid_display`/`ssid_matches` 后重装。17:18 全量到期槽位
+  完成，累计换名 166 次；日志的 failed=22 是修复前历史计数，回滚均恢复旧名。复核
+  hostapd=170、`nb_conf=171`、`g98-wifi-drift.sh` pid 493262 运行；17:19:32 的两次换名
+  属错峰周期正常到期。
+- 17:23 `pool-stats`：`3024,12013`（wx1/wx2/wx3/wx5）4096 候选、活跃 132、未见 3964；
+  `3025,12013`（wx4）4096、活跃 33、未见 4063。两格候选并集 7730（交集 462），相对
+  当前 165 个活跃邻居 BSS 还有 7565 条未见候选。当前 165 个活跃邻居名里中文 104 条
+  （63.0%）；单品牌前缀计数 TP-LINK=8、HUAWEI=7、CMCC=5、ChinaNet=5、Xiaomi=5。
+- 实测 `iw dev wlan0 scan` 去重 SSID：wx1=94、wx2=91、wx3=79、wx4=82、wx5=76（各含
+  1 个自家家宽名）；除自家家宽名外的扫描名全部来自 165 个活跃邻居名，中文邻居实际
+  可见。原始 `iw scan` 顺序非字典序，整齐列表是 `sort -u` 的展示效果；此轮只换邻居
+  SSID，五台仍连接原家宽，未清 `/data`、未重登微信、未改输入/相机链路。原始观测摘要
+  见 `docs/evidence/wifi-geo-ssid-pool-2026-12-19.txt`。
 
 ### 3.6 归属命名（改一处要同步三处）
 

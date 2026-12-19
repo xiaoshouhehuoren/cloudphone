@@ -1,0 +1,32 @@
+G98 地理 SSID 池与错峰轮换生产验收（摘要）
+时间：2026-12-19 17:08–17:24 +08:00；范围：wx1–wx5（只读扫描，不重置数据）
+
+生产文件 SHA-256（17:23:19 复核与仓库一致）：
+  wifi_world.py        8948f9dfc92fdf80515620b994d71d5bdc24bb588a23470ed2802eaa92252c33
+  g98-wifi-rotate.sh   7fb49ca3b5ed21a2eb3cf6df0ae969f1e89a1850519212dac3693009dd9a0cad
+  g98-wifi-drift.sh    57e026715e86315dee375d8e4201bcfc9be0ef7575c6791b3d32f559e5766927
+
+17:08 首次部署后，中文目标轮换被脚本判定失败并回滚，共 failed_count=22；hostapd 日志
+显示对应 AP 实际 AP-ENABLED。根因是 iw dev 将非 ASCII SSID 回读为 \xNN 转义，而脚本
+按原始中文比较。补 ssid_display/ssid_matches 后本机及服务端均验证通过，重新启动轮换。
+17:18 全量到期槽位完成，累计 rotated_total=164；恢复 drift 后 17:19:32 按周期再换 2 个，
+17:20:43–47 与 17:23:19 均为 hostapd=170、nb_conf=171、drift pid=493262、
+rotated_count=166、failed_count=22（历史值）。17:23 证据采集时 hostapd 与 drift 进程正常。
+
+pool-stats（serve-root=/srv/vmdata，run-dir=/run/g98-wifi）：
+  cell=(3024,12013) 手机=wx1,wx2,wx3,wx5  pool=4096  活跃邻居BSS=132  未见=3964 周期=21600s
+  cell=(3025,12013) 手机=wx4                 pool=4096  活跃邻居BSS=33   未见=4063 周期=21600s
+两个候选池并集 7730（交集 462），相对当前 165 个活跃邻居名还有 7565 条未见候选。
+两个池均为 2816 条中文名（68.75%）；活跃 165 个邻居名中 104 条中文（63.0%），
+TP-LINK=8、HUAWEI=7、CMCC=5、ChinaNet=5、Xiaomi=5、CT=4、MERCURY=4、CBN=3。
+
+`iw dev wlan0 scan`（17:22 前后采集，本地解析非空 SSID 行）：
+  wx1 IP 10.88.0.178  家宽 TP-LINK_5G_4b1b       RSSI -44 dBm  去重 94（邻居 93 + 家宽 1）
+  wx2 IP 10.88.0.197  家宽 ChinaMobile-3228     RSSI -49 dBm  去重 91（邻居 90 + 家宽 1）
+  wx3 IP 10.88.0.162  家宽 Xiaomi_AX3000_b113   RSSI -54 dBm  去重 79（邻居 78 + 家宽 1）
+  wx4 IP 10.88.0.116  家宽 HUAWEI-01b6         RSSI -56 dBm  去重 82（邻居 81 + 家宽 1）
+  wx5 IP 10.88.0.117  家宽 MERCURY_5G_b1c8     RSSI -51 dBm  去重 76（邻居 75 + 家宽 1）
+五台扫描并集 155 个名字，其中 150 个为活跃邻居名、5 个为五台各自家宽名；所有邻居名
+均命中当前 165 个活跃目标。wx1 原始 iw 顺序前段为 TP-LINK_5G_4b1b（已连接）、
+Xiaomi_AX6000_E83D、Ruijie_BC6C、咖啡的奶茶、悦生活策划有限公司……，并非字典序；
+文档/此前展示中的整齐列表来自 sort -u 的去重展示，不是设备扫描顺序。

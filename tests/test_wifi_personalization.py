@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -230,10 +231,11 @@ class WorldModelTests(unittest.TestCase):
         self.assertEqual(wifi_world.TOTAL_HWSIM_RADIOS, 67)
         self.assertEqual(len(wifi_world.SITES), 55)
         self.assertEqual([s.hwsim for s in wifi_world.SITES], list(range(7, 62)))
+        names_by_site = wifi_world.site_ssids("/nonexistent", 1797660000)
         all_ssids = []
         all_bssids = []
         for site in wifi_world.SITES:
-            names = (site.ssid,) + tuple(x[1] for x in site.backend)
+            names = names_by_site[site.index]
             bssids = (site.bssid,) + site.extras
             self.assertEqual(len(names), 3)
             self.assertEqual(len(set(names)), 3)
@@ -338,6 +340,153 @@ class WorldModelTests(unittest.TestCase):
             self.assertEqual(got, wifi_world.PERSONAL_WIFI_SSIDS[group * 70])
 
 
+class GeoSsidPoolTests(unittest.TestCase):
+    CELL_A = (3024, 12013)
+    CELL_B = (3025, 12013)
+
+    @staticmethod
+    def write_geo(root, container, lat, lon):
+        folder = Path(root) / container
+        folder.mkdir(exist_ok=True)
+        (folder / "persona.json").write_text(
+            json.dumps({"geo": {"lat": lat, "lon": lon}}), encoding="utf-8")
+
+    def test_pool_has_4096_safe_unique_names_and_natural_mix(self):
+        pool = wifi_world.geo_ssid_pool(self.CELL_A)
+        self.assertEqual(len(pool), wifi_world.GEO_SSID_POOL_SIZE)
+        self.assertEqual(len(pool), 4096)
+        self.assertEqual(len(set(pool)), 4096)
+        self.assertTrue(all(persona.valid_wifi_ssid(n) for n in pool))
+        self.assertFalse(set(pool) & set(persona.PERSONAL_WIFI_SSIDS))
+        self.assertFalse(set(pool) & set(wifi_world.NEIGHBOR_SSID_CATALOG))
+        chinese = [n for n in pool if any(ord(ch) > 127 for ch in n)]
+        self.assertGreaterEqual(len(chinese), 2800)
+        self.assertTrue(any(n.endswith("有限公司") for n in chinese))
+        self.assertTrue(any("工作室" in n for n in chinese))
+        self.assertTrue(any("的猫" in n or "的咖啡" in n for n in chinese))
+        for prefix in ("TP-LINK", "HUAWEI", "ChinaNet", "CMCC", "Xiaomi", "Tenda"):
+            share = sum(1 for n in pool if n.startswith(prefix)) / float(len(pool))
+            self.assertLess(share, 0.03, prefix)
+        # 别名池不再用字典序当扫描顺序。
+        self.assertNotEqual(list(pool), sorted(pool))
+
+    def test_pool_is_location_seeded_and_cached(self):
+        first = wifi_world.geo_ssid_pool(self.CELL_A)
+        self.assertIs(first, wifi_world.geo_ssid_pool(self.CELL_A))
+        other = wifi_world.geo_ssid_pool(self.CELL_B)
+        self.assertNotEqual(first, other)
+        self.assertNotEqual(set(first), set(other))
+        self.assertLess(len(set(first) & set(other)), 800)
+        self.assertGreater(len(set(first) - set(other)), 3000)
+
+    def test_active_bss_rotate_on_a_staggered_six_hour_schedule(self):
+        now = 1797660000
+        period = wifi_world.NEIGHBOR_ROTATE_SECONDS
+        self.assertEqual(period, 21600)
+        a = wifi_world.site_ssids("/nonexistent", now)
+        self.assertEqual(a, wifi_world.site_ssids("/nonexistent", now))
+        names = [name for site_index in sorted(a) for name in a[site_index]]
+        self.assertEqual(len(names), 165)
+        self.assertEqual(len(set(names)), 165)
+        for site_names in a.values():
+            self.assertEqual(len(site_names), 3)
+            self.assertEqual(len(set(site_names)), 3)
+            self.assertTrue(all(persona.valid_wifi_ssid(n) for n in site_names))
+        b = wifi_world.site_ssids("/nonexistent", now + period)
+        changed = sum(a[i][j] != b[i][j] for i in a for j in range(3))
+        self.assertEqual(changed, 165)
+        half = wifi_world.site_ssids("/nonexistent", now + period // 2)
+        half_changed = sum(a[i][j] != half[i][j] for i in a for j in range(3))
+        self.assertGreater(half_changed, 0)
+        self.assertLess(half_changed, 165)
+        self.assertEqual(wifi_world.site_ssids("/nonexistent", now + 1), a)
+
+    def test_geographic_cells_avoid_cross_cell_collisions_and_drive_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            geos = {
+                "wx1": (30.241, 120.131), "wx2": (30.251, 120.131),
+                "wx3": (30.241, 120.141), "wx4": (30.251, 120.141),
+                "wx5": (30.261, 120.161),
+            }
+            for c, (lat, lon) in geos.items():
+                self.write_geo(td, c, lat, lon)
+            cells = {wifi_world.anchor_cell(c, td) for c in wifi_world.CONTAINERS}
+            self.assertEqual(len(cells), 5)
+            now = 1797660000
+            active = wifi_world.site_ssids(td, now)
+            all_names = [name for names in active.values() for name in names]
+            self.assertEqual(len(all_names), 165)
+            self.assertEqual(len(set(all_names)), 165)
+            # 同一 0.01° 格子里移动不换池，越界才换邻域。
+            self.write_geo(td, "wx1", 30.245, 120.135)
+            self.assertEqual(wifi_world.site_ssids(td, now), active)
+
+            def run_cli(command):
+                return subprocess.run(
+                    [sys.executable, str(HOST / "wifi_world.py"), command,
+                     "--serve-root", td, "--now", str(now)],
+                    capture_output=True, text=True, check=True).stdout
+
+            stats = run_cli("pool-stats").splitlines()
+            self.assertEqual(stats[0], "cell|phones|pool|active_bss|currently_unseen|rotate_seconds")
+            self.assertEqual(len(stats), 6)
+            for line in stats[1:]:
+                cell, phones, pool, active_count, unseen, rotate = line.split("|")
+                self.assertEqual(pool, "4096")
+                self.assertEqual(active_count, "33")
+                self.assertEqual(unseen, "4063")
+                self.assertEqual(rotate, "21600")
+            listed = run_cli("ssids").splitlines()
+            self.assertEqual(len(listed), 165)
+            self.assertEqual(len({line.split("|", 2)[2] for line in listed}), 165)
+            self.assertEqual({line.split("|", 2)[2] for line in listed}, set(all_names))
+
+            # 越过网格边界后，wx1 所在格子的 33 个活跃名字应该换掉大部分。
+            self.write_geo(td, "wx1", 30.261, 120.131)
+            moved = wifi_world.site_ssids(td, now)
+            changed = sum(active[i][j] != moved[i][j]
+                          for i in range(11) for j in range(3))
+            self.assertGreater(changed, 25)
+
+    def test_rotation_cli_maps_configured_neighbor_bss_to_current_names(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td)
+            (run_dir / "neighbors.table").write_text(
+                "wlan7|old|g|1|-80|aa|wpa2|1|7|12\n"
+                "wlan8|old|g|6|-78|bb|wpa2|2|8|12\n", encoding="utf-8")
+            # wlan8 的 neighbors.table 行存在但配置缺失；g98h08b 配置也缺失。
+            (run_dir / "home_g98h1.conf").write_text(
+                "interface=g98h1\nssid=home-old\nwpa_passphrase=test\n",
+                encoding="utf-8")
+            (run_dir / "nb_wlan7.conf").write_text(
+                "interface=wlan7\nssid=old\nwpa_passphrase=test\n",
+                encoding="utf-8")
+            for iface in ("g98h07a", "g98h07b", "g98h08a"):
+                (run_dir / ("nb_%s.conf" % iface)).write_text(
+                    "interface=%s\nssid=old\nwpa_passphrase=test\n" % iface,
+                    encoding="utf-8")
+            now = 1797660000
+            names = wifi_world.site_ssids("/nonexistent", now)
+            expected = {
+                ("wlan7", 0, 0, names[0][0]),
+                ("g98h07a", 0, 1, names[0][1]),
+                ("g98h07b", 0, 2, names[0][2]),
+                ("g98h08a", 1, 1, names[1][1]),
+            }
+            got = set(wifi_world.rotation_rows("/nonexistent", td, now))
+            self.assertEqual(got, expected)
+            out = subprocess.run(
+                [sys.executable, str(HOST / "wifi_world.py"), "rotation",
+                 "--serve-root", "/nonexistent", "--run-dir", td,
+                 "--now", str(now)],
+                capture_output=True, text=True, check=True).stdout.splitlines()
+            self.assertEqual(
+                {tuple(line.split("|", 3)[:3]) + (line.split("|", 3)[3],)
+                 for line in out}, {(i, str(s), str(b), n)
+                                    for i, s, b, n in expected})
+            self.assertFalse(any(line.startswith("home_") for line in out))
+
+
 class ShellWifiAssetTests(unittest.TestCase):
     def test_fallback_pool_is_the_legacy_50_and_helper_supplies_350(self):
         src = read("g98-wifi-identity.sh")
@@ -390,13 +539,22 @@ class ShellWifiAssetTests(unittest.TestCase):
         self.assertIn('WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}', drift)
         self.assertIn('"$PYTHON3" "$WORLD_HELPER" targets', drift)
         self.assertIn('/root/g98-wifi-visible.sh', drift)
+        self.assertIn('/root/g98-wifi-rotate.sh', drift)
+        self.assertIn('ROTATE_SCRIPT=${G98_WIFI_ROTATE_SCRIPT:-/root/g98-wifi-rotate.sh}', drift)
+        rotation = read("g98-wifi-rotate.sh")
+        self.assertIn('nb_${IF}.conf', rotation)
+        self.assertIn('hostapd -B', rotation)
+        self.assertIn('iw dev "$1" info', rotation)
+        self.assertIn("g98-wifi-rotate.sh",
+                      (ROOT / "repro/export-golden.sh").read_text(encoding="utf-8"))
         self.assertIn("g98-wifi-rebuild.sh",
                       (ROOT / "deploy/hwsim/install-hwsim.sh").read_text(encoding="utf-8"))
         self.assertIn("wifi_world.py",
                       (ROOT / "repro/export-golden.sh").read_text(encoding="utf-8"))
 
     def test_bash_syntax_and_bump_mac_wrap(self):
-        for name in ("g98-wifi-ap.sh", "g98-wifi-identity.sh"):
+        for name in ("g98-wifi-ap.sh", "g98-wifi-identity.sh",
+                     "g98-wifi-drift.sh", "g98-wifi-rotate.sh"):
             rc = subprocess.run(["bash", "-n", str(HOST / name)], capture_output=True)
             self.assertEqual(rc.returncode, 0, rc.stderr.decode("utf-8", "replace"))
         src = read("g98-wifi-ap.sh")
@@ -406,6 +564,23 @@ class ShellWifiAssetTests(unittest.TestCase):
         rc = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
         self.assertEqual(rc.returncode, 0, rc.stderr)
         self.assertEqual(rc.stdout.strip(), "02:fe:11:22:33:57")
+
+    def test_rotate_matches_iw_hex_escaped_chinese_ssid(self):
+        rotation = read("g98-wifi-rotate.sh")
+        self.assertIn("ssid_matches", rotation)
+        match = re.search(r"^ssid_display\(\) \{.*?^\}", rotation, re.M | re.S)
+        self.assertIsNotNone(match)
+        function = match.group(0)
+        for name in ("小樱桃的狗", "Home-5G"):
+            expected = "".join(
+                chr(b) if 0x20 <= b <= 0x7e and b != 0x5c else "\\x%02x" % b
+                for b in name.encode("utf-8")
+            )
+            rc = subprocess.run(
+                ["bash", "-c", "PYTHON3=python3\n" + function + '\nssid_display "$1"', "_", name],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(rc.stdout, expected)
 
 
 if __name__ == "__main__":
