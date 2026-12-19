@@ -103,7 +103,7 @@ if [ "$RELOAD" = "1" ]; then
   fi
   say "hot reload: detach / rebuild / attach 五台容器"
   for n in 1 2 3 4 5; do /root/g98-wifi-detach.sh "wx$n" >/dev/null 2>&1 || true; done
-  /root/g98-wifi-rebuild.sh 18 || true
+  /root/g98-wifi-rebuild.sh || true
   for n in 1 2 3 4 5; do /root/g98-wifi-attach.sh "wx$n" >/dev/null 2>&1 || true; done
   say "reload done：容器 wlan0 需要重新扫描/关联一次（或等 g98-netup-all 兜底）"
 fi

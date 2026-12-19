@@ -1,19 +1,23 @@
 #!/bin/bash
-# g98-wifi-drift.sh -- 让每台机器看到的 RSSI 稳定落在自己的基线附近，并随时间小幅漂移
+# g98-wifi-drift.sh -- 刷新每台手机的邻居可见集合，并让 RSSI 随距离缓慢变化
 #
 # 为什么需要：hwsim 的 RSSI 不是「设定值」，而是算出来的：
 #     容器看到的 RSSI ≈ rx_rssi(AP 的 phy) + txpower(该 BSS 的 vif)
 # 而 txpower 由 mac80211 的速率自适应动态调整（实测会在 0/7/8/12 之间跳），
-# 所以只写一次 rx_rssi 是**追不上**的 —— 这正是「设了 -57 结果容器看到 -50」的原因。
+# 所以只写一次 rx_rssi 是追不上的。每 10s 重读实际 txpower、反解 rx_rssi 写回。
 #
-# 本脚本每 10s 重新读一次实际 txpower，反解出 rx_rssi 再写回去，让观测值收敛到目标 ±1dB；
-# 慢档（40~90s）再给目标叠一个 ±1~2dB 的抖动，模拟人走动/门开关导致的自然波动。
-#
-# 抖动必须打在 rx_rssi 上而不是 txpower 上：iw set txpower fixed 会被 wpa_supplicant 几秒内覆盖。
+# 新版邻居 RSSI 的目标由 wifi_world.py 根据各 AP 到其所属手机的当前位置、按
+# 路径损耗算出；同一个邻居 AP 是同一颗 phy，所以同一时刻它能被哪些手机扫到
+# 由 group 位掩码决定。g98-wifi-visible.sh 每轮刷新掩码，让走过的手机看到
+# 一批邻居进出；自己的家宽位始终保留。抖动仍打在 rx_rssi 上，因为
+# iw set txpower fixed 会被 wpa_supplicant 几秒内覆盖。
 set -u
 RUN_DIR=${RUN_DIR:-/run/g98-wifi}
 HOMES="$RUN_DIR/homes.table"
 TABLE="$RUN_DIR/neighbors.table"
+SERVE_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
+WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}
+PYTHON3=${G98_WIFI_PYTHON:-python3}
 
 jitter() { echo $(( (RANDOM % (2*$1+1)) - $1 )); }
 
@@ -56,15 +60,35 @@ while :; do
   fi
 
   if [ -s "$TABLE" ]; then
-    while IFS='|' read -r IF SSID BAND CH RSSI BSSID SEC GROUP; do
-      [ -n "${IF:-}" ] || continue
-      [ -n "${RSSI:-}" ] || continue
-      PHY=$(basename "$(readlink -f "/sys/class/net/$IF/phy80211" 2>/dev/null </dev/null)" 2>/dev/null)
-      [ -n "${PHY:-}" ] || continue
-      # 邻居 AP 抖得大一点（±2），扫出来的列表才不会像被钉死
-      J=$(( TICK + $(jitter 2) ))
-      set_rx "$PHY" $(( RSSI + J - $(txpower_of "$IF") ))
-    done < "$TABLE"
+    TARGETS=""
+    if [ -r "$WORLD_HELPER" ]; then
+      TARGETS=$("$PYTHON3" "$WORLD_HELPER" targets --serve-root "$SERVE_ROOT" --run-dir "$RUN_DIR" --now "$NOW" 2>/dev/null || true)
+    fi
+    if [ -n "${TARGETS:-}" ]; then
+      while IFS='|' read -r IF TRSSI TXP VIEWERS; do
+        [ -n "${IF:-}" ] || continue
+        [ -n "${TRSSI:-}" ] || continue
+        PHY=$(basename "$(readlink -f "/sys/class/net/$IF/phy80211" 2>/dev/null </dev/null)" 2>/dev/null)
+        [ -n "${PHY:-}" ] || continue
+        # 路径损耗目标已随距离变化；再叠 ±2dB 快抖和 ±1 慢漂，扫描列表才不会钉死。
+        J=$(( TICK + $(jitter 2) ))
+        set_rx "$PHY" $(( TRSSI + J - $(txpower_of "$IF") ))
+      done <<< "$TARGETS"
+    else
+      # 兼容兜底：wifi_world.py 不可用时仍按表里的固定基线刷新（不会更新可见集合）。
+      while IFS='|' read -r IF SSID BAND CH RSSI BSSID SEC GROUP _HW _TX; do
+        [ -n "${IF:-}" ] || continue
+        [ -n "${RSSI:-}" ] || continue
+        PHY=$(basename "$(readlink -f "/sys/class/net/$IF/phy80211" 2>/dev/null </dev/null)" 2>/dev/null)
+        [ -n "${PHY:-}" ] || continue
+        J=$(( TICK + $(jitter 2) ))
+        set_rx "$PHY" $(( RSSI + J - $(txpower_of "$IF") ))
+      done < "$TABLE"
+    fi
+  fi
+
+  if [ -x /root/g98-wifi-visible.sh ]; then
+    /root/g98-wifi-visible.sh >/dev/null 2>&1 || true
   fi
   sleep 10
 done

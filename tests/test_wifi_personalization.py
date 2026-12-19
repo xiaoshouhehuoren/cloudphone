@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "host"
 sys.path.insert(0, str(HOST))
 import persona  # noqa: E402
+import wifi_world  # noqa: E402
 
 
 def read(name):
@@ -30,16 +31,21 @@ GEO_US = {"cc": "US", "region": "California", "city": "Los Angeles", "isp": "T-M
 
 
 class PersonalSsidTests(unittest.TestCase):
-    def test_pool_is_50_safe_unique_names_with_five_disjoint_groups(self):
+    def test_pool_is_350_safe_unique_names_with_five_disjoint_groups(self):
         names = list(persona.PERSONAL_WIFI_SSIDS)
-        self.assertEqual(len(names), 50)
-        self.assertEqual(len(set(names)), 50)
+        self.assertEqual(len(names), 350)
+        self.assertEqual(len(set(names)), 350)
         self.assertTrue(all(persona.valid_wifi_ssid(x) for x in names))
-        groups = [set(names[i:i + 10]) for i in range(0, 50, 10)]
-        self.assertTrue(all(len(g) == 10 for g in groups))
+        groups = [set(names[i:i + 70]) for i in range(0, 350, 70)]
+        self.assertTrue(all(len(g) == 70 for g in groups))
         for i in range(len(groups)):
             for j in range(i + 1, len(groups)):
                 self.assertFalse(groups[i] & groups[j])
+        # 旧 50 个名字保留在前，新扩的 300 个不与邻居广播撞名。
+        self.assertEqual(tuple(names[:50]), wifi_world._BASE_PERSONAL_WIFI_SSIDS)
+        generated = set(names[50:])
+        self.assertTrue(generated)
+        self.assertFalse(generated & set(wifi_world.ASSIGNED_NEIGHBOR_NAMES))
 
     def test_valid_ssid_rejects_separator_or_oversize(self):
         self.assertTrue(persona.valid_wifi_ssid("A" * 32))
@@ -74,7 +80,7 @@ class PersonalSsidTests(unittest.TestCase):
             b = persona.derive("wx1", GEO_CN, 2, secret, index=1)["wifi"]["ssid"]
             if a in persona.PERSONAL_WIFI_SSIDS and b in persona.PERSONAL_WIFI_SSIDS:
                 self.assertNotEqual(a, b)
-                self.assertTrue(set((a, b)) <= set(persona.PERSONAL_WIFI_SSIDS[:10]))
+                self.assertTrue(set((a, b)) <= set(persona.PERSONAL_WIFI_SSIDS[:70]))
                 personal_generations.add((a, b))
         self.assertTrue(personal_generations)
 
@@ -100,8 +106,8 @@ class PersonalSsidTests(unittest.TestCase):
             self.assertNotIn(got["wifi"]["ssid"], persona.PERSONAL_WIFI_SSIDS)
 
     def test_next_personal_ssid_stays_in_own_group_and_skips_used(self):
-        wx1 = list(persona.PERSONAL_WIFI_SSIDS[:10])
-        wx2 = list(persona.PERSONAL_WIFI_SSIDS[10:20])
+        wx1 = list(persona.PERSONAL_WIFI_SSIDS[:70])
+        wx2 = list(persona.PERSONAL_WIFI_SSIDS[70:140])
         reg = {"personas": {"wx2": {"ssid": wx1[0]}}}
         self.assertEqual(persona.next_personal_ssid(reg, "wx1"), wx1[1])
         reg = {"personas": {"wx2": {"ssid": wx2[0]}}}
@@ -218,59 +224,151 @@ class RestyleWifiCommandTests(unittest.TestCase):
         apply.assert_not_called()
 
 
+class WorldModelTests(unittest.TestCase):
+    def test_sites_plan_55_radios_and_165_unique_bssids(self):
+        self.assertEqual(wifi_world.NEIGHBOR_SITE_COUNT, 55)
+        self.assertEqual(wifi_world.TOTAL_HWSIM_RADIOS, 67)
+        self.assertEqual(len(wifi_world.SITES), 55)
+        self.assertEqual([s.hwsim for s in wifi_world.SITES], list(range(7, 62)))
+        all_ssids = []
+        all_bssids = []
+        for site in wifi_world.SITES:
+            names = (site.ssid,) + tuple(x[1] for x in site.backend)
+            bssids = (site.bssid,) + site.extras
+            self.assertEqual(len(names), 3)
+            self.assertEqual(len(set(names)), 3)
+            self.assertEqual(len(set(bssids)), 3)
+            self.assertTrue(all(persona.valid_wifi_ssid(n) for n in names))
+            self.assertEqual(len(site.extra_interfaces), 2)
+            all_ssids.extend(names)
+            all_bssids.extend(bssids)
+        self.assertEqual(len(all_ssids), 165)
+        self.assertEqual(len(set(all_ssids)), 165)
+        self.assertEqual(len(set(all_bssids)), 165)
+        self.assertEqual(wifi_world.NEIGHBOR_SSID_CATALOG, tuple(wifi_world.NEIGHBOR_SSID_CATALOG))
+        self.assertEqual(len(wifi_world.NEIGHBOR_SSID_CATALOG), 420)
+
+    def test_home_bits_are_55_to_59_and_neighbor_bits_are_0_to_54(self):
+        self.assertEqual(wifi_world.HOME_GROUP["wx1"], 1 << 55)
+        self.assertEqual(wifi_world.HOME_GROUP["wx5"], 1 << 59)
+        for site in wifi_world.SITES:
+            self.assertEqual(site.group, 1 << site.index)
+        union = 0
+        for site in wifi_world.SITES:
+            union |= site.group
+        self.assertEqual(union, (1 << 55) - 1)
+
+    def test_visibility_changes_over_a_walk_and_keeps_home_bits(self):
+        start = 1797660000
+        for c in wifi_world.CONTAINERS:
+            masks = set()
+            counts = []
+            for i in range(48):
+                now = start + i * 300
+                visible = wifi_world.visible_sites(c, now, "/nonexistent")
+                mask = wifi_world.visibility_mask(c, now, "/nonexistent")
+                self.assertTrue(mask & wifi_world.HOME_GROUP[c])
+                self.assertEqual(mask & ((1 << 55) - 1),
+                                 sum(s.group for s in visible))
+                masks.add(mask)
+                counts.append(len(visible))
+            self.assertGreater(len(masks), 1, c)
+            self.assertGreaterEqual(min(counts), 5, c)
+            self.assertLessEqual(max(counts), 45, c)
+            self.assertLessEqual(max(counts) - min(counts), 25, c)
+
+    def test_distance_driven_rssi_changes_and_owner_visibility_agrees(self):
+        site = wifi_world.SITES[0]
+        samples = [wifi_world.neighbor_primary_rssi(site, "/nonexistent", 1797660000 + i * 20)
+                   for i in range(90)]
+        self.assertGreater(len(set(samples)), 3)
+        for now in (1797660000, 1797663600):
+            for c in wifi_world.CONTAINERS:
+                seen = {s.index for s in wifi_world.visible_sites(c, now, "/nonexistent")}
+                for s in wifi_world.SITES:
+                    visible, _rssi = wifi_world.site_view(c, s, now, "/nonexistent")
+                    self.assertEqual(visible, s.index in seen)
+
+    def test_real_persona_geo_moves_anchor_but_fallback_is_deterministic(self):
+        a1 = wifi_world.anchor_position("wx1", "/nonexistent")
+        a1b = wifi_world.anchor_position("wx1", "/nonexistent")
+        self.assertEqual(a1, a1b)
+        self.assertLessEqual(wifi_world.distance_m(a1, (0, 0)),
+                             wifi_world.FALLBACK_ANCHOR_RADIUS_M + 1e-6)
+        with __import__("tempfile").TemporaryDirectory() as td:
+            os_dir = Path(td) / "wx1"
+            os_dir.mkdir()
+            (os_dir / "persona.json").write_text(
+                json.dumps({"geo": {"lat": 30.291668, "lon": 120.172156}}), encoding="utf-8")
+            got = wifi_world.anchor_position("wx1", td)
+        self.assertNotEqual(a1, got)
+        self.assertAlmostEqual(got[0], (120.172156 - wifi_world.CENTER_LON)
+                               * wifi_world.METERS_PER_DEG_LON, places=5)
+        self.assertAlmostEqual(got[1], (30.291668 - wifi_world.CENTER_LAT)
+                               * wifi_world.METERS_PER_DEG_LAT, places=5)
+
+    def test_cli_masks_and_targets_read_the_runtime_tables(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            run = Path(td)
+            (run / "homes.table").write_text("wx1|g98h1|phy1|1|SSID|psk|bssid|g|1|\n", encoding="utf-8")
+            neighbors, extras = wifi_world.plan_rows(td, 1797660000)
+            rows = []
+            for hw, ssid, band, ch, bssid, group, rssi, tx in neighbors:
+                ifname = "wlan7" if hw == 7 else "missing"
+                rows.append("|".join(map(str, (ifname, ssid, band, ch, rssi, bssid,
+                                                "wpa2", group, hw, tx))))
+            (run / "neighbors.table").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            masks = subprocess.run([sys.executable, str(HOST / "wifi_world.py"), "masks",
+                                    "--serve-root", "/nonexistent", "--run-dir", td,
+                                    "--now", "1797660000"],
+                                   capture_output=True, text=True, check=True).stdout
+            self.assertEqual([ln.split("|")[0] for ln in masks.splitlines()], ["wx1"])
+            targets = subprocess.run([sys.executable, str(HOST / "wifi_world.py"), "targets",
+                                      "--serve-root", "/nonexistent", "--run-dir", td,
+                                      "--now", "1797660000"],
+                                     capture_output=True, text=True, check=True).stdout
+            self.assertEqual(targets.strip().split("|")[0], "wlan7")
+
+    def test_home_ssid_cli_uses_70_name_groups(self):
+        for group in range(5):
+            got = subprocess.run([sys.executable, str(HOST / "wifi_world.py"), "home-ssids",
+                                  "--group", str(group), "--pick", "0"],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(got, wifi_world.PERSONAL_WIFI_SSIDS[group * 70])
+
+
 class ShellWifiAssetTests(unittest.TestCase):
-    def test_fallback_pool_matches_python_pool(self):
+    def test_fallback_pool_is_the_legacy_50_and_helper_supplies_350(self):
         src = read("g98-wifi-identity.sh")
         match = re.search(r"^PERSONAL_SSIDS=\(\n(.*?)^\)", src, re.M | re.S)
         self.assertIsNotNone(match)
         names = re.findall(r'"([^"]+)"', match.group(1))
-        self.assertEqual(names, list(persona.PERSONAL_WIFI_SSIDS))
+        self.assertEqual(names, list(wifi_world._BASE_PERSONAL_WIFI_SSIDS))
+        self.assertIn("home-ssids", src)
+        self.assertIn("--pick", src)
 
-    def test_ap_has_two_extra_bss_per_neighbor_phy(self):
+    def test_ap_uses_dynamic_world_plan_not_embedded_names(self):
         src = read("g98-wifi-ap.sh")
-        primaries = {}
-        match = re.search(r"^read -r -d '' NEIGHBORS <<'EOF' \|\| true\n(.*?)^EOF", src,
-                          re.M | re.S)
-        self.assertIsNotNone(match)
-        for row in match.group(1).strip().splitlines():
-            iface, ssid, band, ch, rssi, bssid, sec, group = row.split("|")
-            self.assertEqual(len(bssid.split(":")), 6, row)
-            primaries[iface] = (ssid, band, ch)
-
-        match = re.search(r"^read -r -d '' NEIGHBOR_EXTRAS <<'EOF' \|\| true\n(.*?)^EOF",
-                          src, re.M | re.S)
-        self.assertIsNotNone(match)
-        extras = []
-        for row in match.group(1).strip().splitlines():
-            parent, iface, ssid, band, ch, sec, tx, off = row.split("|")
-            self.assertIn(parent, primaries)
-            self.assertEqual((band, ch), primaries[parent][1:])
-            self.assertIn(iface, ("g98h7a", "g98h7b", "g98h8a", "g98h8b", "g98h9a",
-                                  "g98h9b", "g98h10a", "g98h10b", "g98h11a", "g98h11b",
-                                  "g98h12a", "g98h12b"))
-            self.assertEqual(off, "1" if iface.endswith("a") else "2")
-            self.assertTrue(persona.valid_wifi_ssid(ssid))
-            self.assertEqual(sec, "wpa2")
-            self.assertTrue(0 <= int(tx) <= 20)
-            self.assertNotIn(ssid, [v[0] for v in primaries.values()])
-            extras.append((parent, iface, ssid))
-        self.assertEqual(len(extras), 12)
-        self.assertEqual(len({x[1] for x in extras}), 12)
-        self.assertEqual(len({x[2] for x in extras}), 12)
-        for parent in primaries:
-            self.assertEqual(sum(1 for x in extras if x[0] == parent), 2)
-        self.assertTrue({"404_NOT_FOUND", "不要连我WiFi", "今晚吃火锅", "咖啡续命中",
-                         "小橘子的窝", "一屋两人三餐四季"} <= {x[2] for x in extras})
-        self.assertIn('> "$NEIGHBOR_EXTRAS_TABLE"', src)
-        self.assertIn("done <<< \"$NEIGHBOR_EXTRAS\"", src)
-        self.assertIn("done < \"$NEIGHBOR_EXTRAS_PENDING\"", src)
+        self.assertIn("RADIOS=${G98_WIFI_RADIOS:-67}", src)
+        self.assertIn('WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}', src)
+        self.assertIn('"$PYTHON3" "$WORLD_HELPER" plan', src)
+        self.assertIn('while IFS=\'|\' read -r N_HW N_SSID N_BAND N_CH N_BSSID N_GROUP N_RSSI N_TXP', src)
+        self.assertIn('done < "$NEIGHBOR_PLAN"', src)
+        self.assertIn('while IFS=\'|\' read -r X_IF X_HW X_SSID X_BAND X_CH X_BSSID X_TX', src)
+        self.assertIn('done < "$NEIGHBOR_EXTRAS_PLAN"', src)
+        self.assertIn('done < "$NEIGHBOR_EXTRAS_PENDING"', src)
+        self.assertNotIn("NEIGHBORS <<'EOF'", src)
+        self.assertNotIn("NEIGHBOR_EXTRAS <<'EOF'", src)
+        self.assertNotIn("NEIGHBOR_BITS", src)
+        self.assertIn("neighbors.table", src)
+        self.assertIn("hwsim 序号与初始 txpower", src)
 
     def test_extra_bss_created_before_any_hostapd_starts(self):
         src = read("g98-wifi-ap.sh")
-        marker = 'done <<< "$NEIGHBOR_EXTRAS"'
-        # The cleanup loop also reads NEIGHBOR_EXTRAS; this is the creation loop.
+        marker = 'done < "$NEIGHBOR_EXTRAS_PLAN"'
         create_end = src.rindex(marker)
-        create_start = src.rindex('while IFS=\'|\' read -r X_PARENT', 0, create_end)
+        create_start = src.rindex('while IFS=\'|\' read -r X_IF X_HW X_SSID', 0, create_end)
         create_block = src[create_start:create_end]
         # All extra vifs on one phy must be created while down before any of
         # their hostapd instances starts. Starting one first turns a later
@@ -282,6 +380,20 @@ class ShellWifiAssetTests(unittest.TestCase):
         hostapd_pos = startup_block.index("hostapd -B")
         self.assertLess(up_pos, hostapd_pos)
         self.assertIn('done < "$NEIGHBOR_EXTRAS_PENDING"', startup_block)
+
+    def test_scripts_delegate_world_and_bump_mac_wrap(self):
+        visible = read("g98-wifi-visible.sh")
+        drift = read("g98-wifi-drift.sh")
+        self.assertIn('WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}', visible)
+        self.assertIn('"$PYTHON3" "$WORLD_HELPER" masks', visible)
+        self.assertNotIn("128 <<", visible)
+        self.assertIn('WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}', drift)
+        self.assertIn('"$PYTHON3" "$WORLD_HELPER" targets', drift)
+        self.assertIn('/root/g98-wifi-visible.sh', drift)
+        self.assertIn("g98-wifi-rebuild.sh",
+                      (ROOT / "deploy/hwsim/install-hwsim.sh").read_text(encoding="utf-8"))
+        self.assertIn("wifi_world.py",
+                      (ROOT / "repro/export-golden.sh").read_text(encoding="utf-8"))
 
     def test_bash_syntax_and_bump_mac_wrap(self):
         for name in ("g98-wifi-ap.sh", "g98-wifi-identity.sh"):

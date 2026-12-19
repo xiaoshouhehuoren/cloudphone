@@ -20,14 +20,16 @@ case "$N" in [1-9]) ;; *) echo "g98-wifi-identity: bad container $C" >&2; exit 1
 
 DATA_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
 PROP="$DATA_ROOT/$C/local/tmp/g98-wifi.prop"
+WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}
+PYTHON3=${G98_WIFI_PYTHON:-python3}
 
 # 同一秒内连续给五台生成时，bash 的 RANDOM 种子相近，容易撞出相似结果 —— 用 pid+纳秒重播一次
 RANDOM=$(( ($$ * 1103515245 + $(date +%N 2>/dev/null || echo 12345) / 1000) & 32767 ))
 
 HEXD=(0 1 2 3 4 5 6 7 8 9 a b c d e f)
 CHARD=(a b c d e f g h j k m n p q r s t u v w x y z 2 3 4 5 6 7 8 9)
-# 生活化家宽名（与 host/persona.py 的 PERSONAL_WIFI_SSIDS 同序）：每 10 个给一个 wx 序号，
-# 五台机器不共用候选组，避免随机到同一个名字。全部 UTF-8 ≤32 字节且不含竖线/换行。
+# 旧版内嵌的 50 个备选，只在 /root/wifi_world.py 不可用时作兜底。
+# 正常路径从 wifi_world.py 的五组×70 大池按容器组随机取，池定义与 persona.py 共用。
 PERSONAL_SSIDS=(
   "一屋两人三餐四季" "小橘子的窝" "咖啡续命中" "清晨六点半" "榴莲披萨"
   "月亮不营业" "今天也要加油" "四季平安" "面包会有的" "奶油小方"
@@ -69,7 +71,16 @@ if [ ! -s "$PROP" ]; then
   esac
   # 默认名之外，超过一半的家庭会自己改 Wi-Fi 名；只覆盖 SSID，品牌/OUI/其他字段保持原逻辑。
   if [ $((RANDOM % 100)) -lt 55 ]; then
-    SSID="${PERSONAL_SSIDS[$(( ((N - 1) % 5) * 10 + (RANDOM % 10) ))]}"
+    NEW_SSID=""
+    if [ -r "$WORLD_HELPER" ]; then
+      NEW_SSID=$("$PYTHON3" "$WORLD_HELPER" home-ssids \
+        --group "$(( (N - 1) % 5 ))" --pick "$(( RANDOM % 70 ))" 2>/dev/null || true)
+    fi
+    if [ -n "$NEW_SSID" ]; then
+      SSID="$NEW_SSID"
+    else
+      SSID="${PERSONAL_SSIDS[$(( ((N - 1) % 5) * 10 + (RANDOM % 10) ))]}"
+    fi
   fi
   BSSID="$OUI:$(rand_hex 2):$(rand_hex 2):$(rand_hex 2)"
   PSK="$(rand_lower 10)"
@@ -77,34 +88,9 @@ if [ ! -s "$PROP" ]; then
   RSSI=$(( -35 - (RANDOM % 24) ))
   # 该 BSS 的 txpower（hwsim 里容器看到的 RSSI ≈ rx_rssi(phy) + txpower(vif)）
   TXP=$(( 10 + (RANDOM % 7) ))
-  # 这台机器"能扫到哪些邻居"：从 6 个邻居里随机挑 3~5 个（位掩码，见 g98-wifi-ap.sh）。
-  # 真实环境里各家的邻居列表不可能一样，五台一模一样的 7 个 AP 是明显的集群特征。
-  # 做法：先洗牌 6 个位，再取前 K 个（K=3~5），最后按数值排序输出。
-  # 之前的写法用 "for b in ...; if 条件 or NB_N<K" 会在凑够 K 个时提前 break，
-  # 结果永远是前 K 个位（实测五台全是 2,4,8），等于没随机。
-  NB_BITS=(2 4 8 16 32 64)
-  NB_KEEP=$(( 3 + (RANDOM % 3) ))
-  NB_SHUFFLE=()
-  NB_POOL=("${NB_BITS[@]}")
-  while [ "${#NB_POOL[@]}" -gt "0" ]; do
-    NB_I=$(( RANDOM % ${#NB_POOL[@]} ))
-    NB_SHUFFLE+=("${NB_POOL[$NB_I]}")
-    NB_POOL=("${NB_POOL[@]:0:$NB_I}" "${NB_POOL[@]:$((NB_I + 1))}")
-  done
+  # 新版可见邻居由 wifi_world.py 按手机位置和距离实时算，不再把随机位掩码写进
+  # prop。保留空的 neighbors= 行兼容读取该字段的旧工具和既有部署。
   NB_SEL=""
-  for ((NB_J = 0; NB_J < NB_KEEP; NB_J++)); do
-    NB_SEL="$NB_SEL${NB_SEL:+,}${NB_SHUFFLE[$NB_J]}"
-  done
-  # 排序（三个数以内，冒泡足够）
-  IFS=',' read -ra NB_A <<< "$NB_SEL"
-  for ((NB_P = 0; NB_P < ${#NB_A[@]}; NB_P++)); do
-    for ((NB_Q = NB_P + 1; NB_Q < ${#NB_A[@]}; NB_Q++)); do
-      if [ "${NB_A[$NB_P]}" -gt "${NB_A[$NB_Q]}" ]; then
-        NB_T=${NB_A[$NB_P]}; NB_A[$NB_P]=${NB_A[$NB_Q]}; NB_A[$NB_Q]=$NB_T
-      fi
-    done
-  done
-  NB_SEL=$(IFS=','; echo "${NB_A[*]}")
 
   {
     printf '# g98 virtual home AP for %s (generated %s)\n' "$C" "$(date -Iseconds)"

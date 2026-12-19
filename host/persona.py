@@ -22,6 +22,11 @@ import sys
 import time
 from datetime import datetime
 
+_HOST_DIR = os.path.dirname(os.path.abspath(__file__))
+if _HOST_DIR not in sys.path:
+    sys.path.insert(0, _HOST_DIR)
+from wifi_world import PERSONAL_SSID_GROUP_SIZE, PERSONAL_WIFI_SSIDS
+
 SERVE_ROOT = os.environ.get("PERSONA_SERVE_ROOT", "/srv/vmdata")
 REGISTRY = os.path.join(SERVE_ROOT, "persona-registry.json")
 SECRET_FILE = os.path.join(SERVE_ROOT, ".persona-secret")
@@ -103,26 +108,8 @@ GENERIC_BRANDS = [
     ("Tenda", "c8:3a:35", "Tenda_{h4}"),
 ]
 
-# 家宽 SSID 的生活化命名池：按 wx 序号分五组，1~5 号机各自只用其中一组，
-# 从源头避免五台机器抽到同名热点。现实家庭常把路由器改成有辨识度的名字，
-# 与上面的运营商/型号默认名形成混合。约束：UTF-8 不超过 32 字节，不含竖线或换行。
-PERSONAL_WIFI_SSIDS = (
-    # wx1
-    "一屋两人三餐四季", "小橘子的窝", "咖啡续命中", "清晨六点半", "榴莲披萨",
-    "月亮不营业", "今天也要加油", "四季平安", "面包会有的", "奶油小方",
-    # wx2
-    "404_NOT_FOUND", "楼上别蹭网", "今晚吃火锅", "摸鱼办事处", "橘猫先生",
-    "正在缓冲99%", "打工人基地", "周末不加班", "晚风和你", "懒人沙发",
-    # wx3
-    "不要连我WiFi", "咸鱼翻身中", "凌晨三点的猫", "来瓶冰可乐", "佛系青年",
-    "一只小可爱", "奶茶续命", "早睡不可能", "追剧小分队", "干饭第一名",
-    # wx4
-    "清风徐来", "西瓜味夏天", "快乐老家", "山海藏深意", "人间烟火气",
-    "多吃蔬菜", "猫狗双全", "楼下水果店", "慢热型选手", "向阳而生",
-    # wx5
-    "保持热爱", "发财暴富", "秋名山车神", "幸福一家人", "星星坠入梦乡",
-    "生活明朗万物可爱", "明天也要开心呀", "小王的小窝", "有只猫叫年糕", "今天不想上班",
-)
+# 家宽 SSID 池来自 wifi_world.py：五组各 70 项，每组只供对应 wx 序号使用，
+# 组内按 generation 轮转。wifi_world 的 CLI 也供 g98-wifi-identity.sh 取候选。
 PERSONAL_SSID_PERMILLE = 550
 
 CITIES = {
@@ -625,9 +612,9 @@ def derive(container, geo, generation, secret, pin=None, index=1):
     label_rng = seeded_rng(secret, ["wifi-label", container, egress_fp(geo)])
     if ((geo.get("cc") or "CN").upper() in ("CN", "HK", "TW", "MO")
             and label_rng.randrange(1000) < PERSONAL_SSID_PERMILLE):
-        # 五台机器各取互不相交的 10 个候选；换代时在组内轮转，避免连续两次同名。
-        group = ((index - 1) % 5) * 10
-        slot = (label_rng.randrange(10) + generation - 1) % 10
+        # 五台机器各取互不相交的 70 个候选；换代时在组内轮转，避免连续两次同名。
+        group = ((index - 1) % 5) * PERSONAL_SSID_GROUP_SIZE
+        slot = (label_rng.randrange(PERSONAL_SSID_GROUP_SIZE) + generation - 1) % PERSONAL_SSID_GROUP_SIZE
         ssid = PERSONAL_WIFI_SSIDS[group + slot]
     else:
         ssid = brand[2].replace("{h4}", ssid_suffix)
@@ -636,12 +623,12 @@ def derive(container, geo, generation, secret, pin=None, index=1):
     band = WIFI_BANDS[rng.randrange(len(WIFI_BANDS))]
     txpower = 10 + rng.randrange(7)
     rssi = -35 - rng.randrange(24)
+    # 兼容旧派生的随机消耗顺序：以前在这里不放回抽 3~5 个邻居位。
+    # 现在可见邻居集合由 wifi_world 按距离/时间计算，persona 不再保存位掩码；
+    # 仍消耗等量 rng，使 SIM/WiFi/geo 之后的随机序列和旧版一致。
     keep = 3 + rng.randrange(3)
-    pool = list(NEIGHBOR_BITS)
-    picked = []
-    for _ in range(keep):
-        picked.append(pool.pop(rng.randrange(len(pool))))
-    picked.sort()
+    for remaining in range(6, 6 - keep, -1):
+        rng.randrange(remaining)
     lat = round(base_lat + (rng.random() - 0.5) * 0.05, 6)
     lon = round(base_lon + (rng.random() - 0.5) * 0.05, 6)
     lac = rand_hex(rng, 4).upper()
@@ -668,7 +655,7 @@ def derive(container, geo, generation, secret, pin=None, index=1):
             "width": band[2],
             "txpower": txpower,
             "rssi": rssi,
-            "neighbors": picked,
+            "neighbors": [],
         },
         "geo": {
             "country": geo.get("cc") or "",
@@ -1221,12 +1208,12 @@ def cmd_apply(args):
 
 
 def next_personal_ssid(reg, c):
-    """选一个当前未被占用的生活化 SSID；同序号机器优先从自己的 10 个候选里挑。"""
+    """选一个当前未被占用的生活化 SSID；同序号机器优先从自己的 70 个候选里挑。"""
     # 自己当前的名字也算已占用：这是“改一个没被用过的名字”，不是“保持原名”。
     used = {e.get("ssid") for e in reg["personas"].values()}
     index = int(c[2:]) if c.startswith("wx") and c[2:].isdigit() else 1
-    start = ((index - 1) % 5) * 10
-    order = [(start + i) % len(PERSONAL_WIFI_SSIDS) for i in range(10)]
+    start = ((index - 1) % 5) * PERSONAL_SSID_GROUP_SIZE
+    order = [start + i for i in range(PERSONAL_SSID_GROUP_SIZE)]
     order += [i for i in range(len(PERSONAL_WIFI_SSIDS)) if i not in order]
     for i in order:
         if PERSONAL_WIFI_SSIDS[i] not in used:

@@ -22,7 +22,7 @@ STAGE=
 ROOT_RUNTIME_FILES=(
   camera_v7.so g98-sensors.dex inputd.jar keepf ffmpeg pivot-init pivot-init.phase3
   g98-camd.py g98-camd-prep.sh g98-camd-adopt.sh g98-netup.sh g98-netup-all.sh
-  g98-battery-sim.py g98-thermald.py g98-zram-setup.sh g98-wifi-ap.sh
+  g98-battery-sim.py g98-thermald.py g98-zram-setup.sh g98-wifi-ap.sh wifi_world.py
   g98-wifi-attach.sh g98-wifi-detach.sh g98-wifi-rebuild.sh g98-wifi-visible.sh
   g98-wifi-drift.sh g98-wifi-home.sh g98-wifi-identity.sh sim-identity.sh
   netns_dns.py reset_wx_loops.py console3.py cloudphone_api.py capd.py frame_pump.py

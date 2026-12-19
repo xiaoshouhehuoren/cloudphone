@@ -87,6 +87,8 @@
 
 - 2026-12-19 11:51–11:55 +08:00：修复生产实例独立数据卷布局下的 wx2 深度重置并完成首台实测。`console3.board.py` 的 `reset_target()` 新增 `mounted_data_volume()`，只允许 `/proc/self/mountinfo` 中 fstype `ext4`、source `/dev/mapper/wxNdata` 的整卷根挂载，继续拒绝未知来源或更深层嵌套挂载；普通目录布局仍走原路径。`reset_transaction()` 在挂载卷上改用卷内 `.g98-reset-incoming` / `.g98-reset-outgoing` 暂存与 `swap_mounted_data()`（跨文件系统 rename 会 EXDEV，且不能 rename 挂载点本身），在提交删除旧树之前可回滚，失败回滚不完整时抛 `VolumeRollbackError` 保留现场。`restore_reset_touch_input()` 改校验重置后默认输入法回到搜狗而非 G98 helper。板端此前没有 `.persona-secret`、`persona-registry.json` 和五台 persona；按现有 `persona.board_secret()` 公开引导入口首次生成 0600 root:root 共享密钥，随后 wx2 获 generation=1 的新 persona。重置 wx2（新容器 `a2691bb96230`）后：微信回到全新急救桌面 `logged_out`，原登录/安全授权文件与 Agent `workphone_device_identity.xml` 均消失，Agent `not_enrolled` 且 `device_id=null`，serial/Android ID/IMEI/IMSI/ICCID/Wi-Fi 身份全部轮换，系统设置（搜狗默认、分辨率、MIUI 14 属性等）保留；只重置 wx2，wx1/wx3/wx4/wx5 容器保持原 ID，五台服务均 active。生产 `/root/console3.py` 更新为 `75a2aa32…`，旧版备份保留于宿主机。回归：`tests/console_reset_test.py` 40 项 + 内嵌 Node 12 项、仓库 unittest 111 项、bridge unittest 64 项、`tests/test_miui14_props.py` 与 `locked_boot_test.py` 均通过。完整前后对照见 `docs/evidence/wx2-deep-reset-2026-12-19.txt`，实现与边界见 `docs/G98-架构与验证.md`。
 
+- 2026-12-19 13:43–15:16 +08:00：虚拟 Wi-Fi 世界第二版落地并完成 wx1–wx5 生产验收。新增 `host/wifi_world.py` 统一生成 55 个邻居位置 × 3 路同信道 BSS 与家宽生活化 SSID 池；`persona.py`、`g98-wifi-ap.sh`、可见性/漂移/重建/身份脚本和 `deploy/hwsim/install-hwsim.sh` 已切到 67 射频、170 路 hostapd；生产重建后五台各自连接不同家宽（RSSI -43/-48/-53/-55/-50 dBm），单机扫描去重 SSID 为 85/82/88/73/85 条，实际 hwsim group 与 `wifi_world.visibility_mask` 五台全部一致，连续 6 轮每 12 秒观测掩码均发生走动变化且五台保持在线。离线 unittest 136 项通过（新增/扩充 `tests/test_wifi_personalization.py`）；本轮未清 `/data`、未重登微信、未改输入/相机链路。实现、验收数据与限制见 `docs/G98-虚拟SIM与WiFi环境.md` 的 3.3.1/3.5 节。
+
 ## 许可
 
 内部工程记录，按现状提供。

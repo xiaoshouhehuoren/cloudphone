@@ -1,11 +1,11 @@
 #!/bin/bash
 # g98-wifi-ap.sh -- G98 宿主机虚拟 Wi-Fi 环境（每台容器一台"自家路由器" + 邻居热点）
 #
-# 射频规划（radios=18）：
+# 射频规划（radios=67，邻居世界由 /root/wifi_world.py 生成）：
 #   hwsim0          -> 备用网口 wlan0（不承载 BSS）
 #   hwsim1..hwsim6  -> 容器 wx1..wx6（g98-wifi-attach.sh 把 phy 搬进各自 netns）
-#   hwsim7..hwsim12 -> 邻居热点 wlan7..wlan12（只发 beacon，无 DHCP）
-#   hwsim13..hwsim17-> 家宽 AP 池：每台容器独占一颗 phy 作为"自己家的路由器"
+#   hwsim7..hwsim61 -> 55 颗邻居射频（每台手机附近 11 个位置，每个 3 路 BSS，共 165 路）
+#   hwsim62..hwsim66-> 家宽 AP 池：每台容器独占一颗 phy 作为"自己家的路由器"
 #
 # 为什么每台容器要独占一个 AP：
 #   原来五台容器连同一个 TP-LINK_5G_A8F2、RSSI 全是 -39，等于告诉对端"五个账号
@@ -21,12 +21,13 @@
 #   * 一颗 phy 最多 4 个 AP vif（第 5 个 "nl80211 driver initialization failed"），
 #     且同 phy 上的 BSS 必须同信道 —— 所以家宽 AP 一容器一颗 phy，最省事也最可控。
 #   * 可见性用 hwsim 的 group 位掩码：两颗 phy 必须 group AND 非 0 才能互相收到。
-#     AP 侧 group 各占一位，容器侧 group 由 g98-wifi-visible.sh 写成
-#     "自己的家宽位 | 随机挑的邻居位"，于是每台机器扫到的 AP 集合都不同。
+#     55 个邻居位置各占一位，5 个家宽各占一位；每台手机的邻居位由
+#     wifi_world.py 按当前位置和路径损耗算，g98-wifi-visible.sh 只负责写入。
+#   * 每台机扫到的集合会随移动/距离变化，而且不是所有手机都能看到同一批邻居。
 #   * 5GHz 只有 ch149 能起 VHT80；ch157/161 用 20MHz；2.4G 用 hw_mode=g。
 set -euo pipefail
 
-RADIOS=${G98_WIFI_RADIOS:-18}
+RADIOS=${G98_WIFI_RADIOS:-67}
 RUN_DIR=/run/g98-wifi
 BR=br0
 BR_IP=10.88.0.1
@@ -36,49 +37,28 @@ NEIGHBOR_ENABLE=${G98_WIFI_NEIGHBORS:-1}
 DRIFT_ENABLE=${G98_WIFI_DRIFT:-1}
 HOME_ENABLE=${G98_WIFI_HOME_AP:-1}
 SERVE_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
+WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}
+PYTHON3=${G98_WIFI_PYTHON:-python3}
+NEIGHBOR_PLAN="$RUN_DIR/world.neighbors.plan"
+NEIGHBOR_EXTRAS_PLAN="$RUN_DIR/world.extras.plan"
 NEIGHBOR_TABLE="$RUN_DIR/neighbors.table"
 HOME_TABLE="$RUN_DIR/homes.table"
 NEIGHBOR_EXTRAS_TABLE="$RUN_DIR/neighbor-extras.table"
 NEIGHBOR_EXTRAS_PENDING="$RUN_DIR/neighbor-extras.pending"
 mkdir -p "$RUN_DIR"
 
-# 邻居热点：iface|ssid|band|channel|目标RSSI|BSSID|加密|group位
-read -r -d '' NEIGHBORS <<'EOF' || true
-wlan7|CMCC-5G-A21|a|157|-38|3c:cd:5d:21:a8:f2|wpa2|2
-wlan8|ChinaNet-8F2c|g|6|-44|90:76:9f:8f:2c:11|wpa2|4
-wlan9|Xiaomi_AX6000_5G|a|157|-43|8c:53:c3:60:12:9e|wpa2|8
-wlan10|TP-LINK_2.4G_9C31|g|11|-46|b0:95:8e:9c:31:7a|wpa2|16
-wlan11|HUAWEI-3A2F|g|1|-50|5c:02:14:a2:1f:6d|wpa2|32
-wlan12|MERCURY_5G_2C|a|161|-41|c4:6e:1f:d2:2c:04|wpa2|64
-EOF
+# 邻居计划在启动时由 wifi_world.py 生成（55 行）：
+#   neighbors.plan: hwsim|ssid|band|channel|BSSID|group|目标RSSI|txpower
+#   extras.plan:    附加接口|hwsim|ssid|band|channel|BSSID|txpower
+# 每个邻居位置同 phy 上挂三路同信道 BSS；RSSI 根据手机到 AP 的距离动态算。
 
-# 邻居附加热点：父射频|附加接口|SSID|band|channel|加密|txpower(dBm)|BSSID尾字节偏移
-# 一颗邻居 phy 上除主锚点外再挂两路（共 3 路，低于 hwsim 的 4 vif 上限）。
-# 同 phy 的 BSS 必须同信道，附加项的 band/channel 必须与父锚点一致。
-# 主锚点继续由 NEIGHBORS / neighbors.table 管理；附加项不写入该表，避免 drift 误改其功率。
-# BSSID 由父锚点的最后一个字节加偏移派生，不新增硬编码地址。
-read -r -d '' NEIGHBOR_EXTRAS <<'EOF' || true
-wlan7|g98h7a|一屋两人三餐四季|a|157|wpa2|8|1
-wlan7|g98h7b|CMCC-5G-7B2D|a|157|wpa2|10|2
-wlan8|g98h8a|小橘子的窝|g|6|wpa2|4|1
-wlan8|g98h8b|ChinaNet-3C7A|g|6|wpa2|8|2
-wlan9|g98h9a|Xiaomi_AX6000_0E7A|a|157|wpa2|5|1
-wlan9|g98h9b|404_NOT_FOUND|a|157|wpa2|9|2
-wlan10|g98h10a|TP-LINK_2.4G_5A7E|g|11|wpa2|2|1
-wlan10|g98h10b|不要连我WiFi|g|11|wpa2|6|2
-wlan11|g98h11a|HUAWEI-7C1A|g|1|wpa2|4|1
-wlan11|g98h11b|今晚吃火锅|g|1|wpa2|2|2
-wlan12|g98h12a|MERCURY_5G_6D90|a|161|wpa2|6|1
-wlan12|g98h12b|咖啡续命中|a|161|wpa2|12|2
-EOF
-
-# 家宽 AP 池：hwsim序号|容器编号|group位（每台独占一颗 phy，信道/SSID/PSK/RSSI 全来自 prop）
+# 家宽 AP 池：hwsim序号|容器编号|group位（位55..59；每台独占一颗 phy，信道/SSID/PSK/RSSI 全来自 prop）
 read -r -d '' HOMES <<'EOF' || true
-hwsim13|1|128
-hwsim14|2|256
-hwsim15|3|512
-hwsim16|4|1024
-hwsim17|5|2048
+hwsim62|1|36028797018963968
+hwsim63|2|72057594037927936
+hwsim64|3|144115188075855872
+hwsim65|4|288230376151711744
+hwsim66|5|576460752303423488
 EOF
 
 # 1) NetworkManager 不要接管虚拟无线口
@@ -97,10 +77,17 @@ pkill -f "dnsmasq.*g98-wifi" 2>/dev/null || true
 rmmod virt_wifi 2>/dev/null || true
 sleep 0.5
   # hostapd 退出不会删除附加 BSS 的 vif；上轮残留会让本轮 interface add 报 File exists。
-  while IFS='|' read -r X_PARENT X_IF X_SSID X_BAND X_CH X_SEC X_TX X_OFF; do
-    [ -n "${X_IF:-}" ] || continue
-    iw dev "$X_IF" del 2>/dev/null || true
-  done <<< "$NEIGHBOR_EXTRAS"
+  # 新计划用 pending/table，旧版另有 12 个固定 g98h7a..g98h12b 名字，一并清掉。
+  for LEGACY_X in g98h7a g98h7b g98h8a g98h8b g98h9a g98h9b g98h10a g98h10b g98h11a g98h11b g98h12a g98h12b; do
+    iw dev "$LEGACY_X" del 2>/dev/null || true
+  done
+  for OLD_TABLE in "$NEIGHBOR_EXTRAS_TABLE" "$NEIGHBOR_EXTRAS_PENDING"; do
+    [ -s "$OLD_TABLE" ] || continue
+    while IFS='|' read -r OLD_IF OLD_REST; do
+      [ -n "${OLD_IF:-}" ] || continue
+      iw dev "$OLD_IF" del 2>/dev/null || true
+    done < "$OLD_TABLE"
+  done
 # hwsim devices no longer live at a fixed /sys/devices/virtual path on this kernel.
 # debugfs exposes every hwsim phy even when its netdev is in another network namespace.
 # 开机冷启动时 mac80211_hwsim 可能尚未加载，glob 无匹配会让 ls 返回 2；
@@ -140,6 +127,19 @@ set_rssi() { # $1=phy名 $2=目标dBm $3=BSS txpower
 bump_mac() { # $1=父 BSSID $2=尾字节偏移（同 phy 的多路 BSS 用相邻地址）
   local prefix=${1%:*} last=${1##*:}
   printf '%s:%02x\n' "$prefix" $(( (16#$last + $2) & 255 ))
+}
+
+netdev_for_hwsim() { # $1=hwsim序号；返回当前 netdev 名（可能是 wlanN/mtk_wifiN/g98hN）
+  local want=$1 f dev
+  for f in /sys/class/net/*; do
+    [ -e "$f/phy80211" ] || continue
+    dev=$(basename "$(readlink -f "$f/device" 2>/dev/null || true)" 2>/dev/null)
+    if [ "$dev" = "hwsim$want" ] || [ "$dev" = "mtk_wifi$want" ]; then
+      basename "$f"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # 4) 家宽 AP：一台容器一颗 phy 一路 BSS
@@ -218,14 +218,29 @@ if [ "$HOME_ENABLE" = "1" ]; then
   done <<< "$HOMES"
 fi
 
-# 5) 邻居热点
+# 5) 邻居世界：先生成 55 个位置的确定性计划（SSID/信道/BSSID/位/距离相关 RSSI）
 : > "$NEIGHBOR_TABLE"
+: > "$NEIGHBOR_EXTRAS_TABLE"
+: > "$NEIGHBOR_EXTRAS_PENDING"
 if [ "$NEIGHBOR_ENABLE" = "1" ]; then
-  while IFS='|' read -r N_IF N_SSID N_BAND N_CH N_RSSI N_BSSID N_SEC N_GROUP; do
-    [ -n "${N_IF:-}" ] || continue
-    iw dev "$N_IF" info >/dev/null 2>&1 || { echo "g98-wifi-ap: neighbor $N_SSID skipped (no $N_IF)" >&2; continue; }
+  if [ ! -r "$WORLD_HELPER" ]; then
+    echo "g98-wifi-ap: missing $WORLD_HELPER; no neighbour APs will be announced" >&2
+  elif ! "$PYTHON3" "$WORLD_HELPER" plan --serve-root "$SERVE_ROOT" \
+         --run-dir "$RUN_DIR" --now "$(date +%s)"; then
+    echo "g98-wifi-ap: wifi_world plan failed; no neighbour APs will be announced" >&2
+  fi
+fi
+
+# 5a) 每个邻居位置的主 BSS。netdev_for_hwsim 动态找当前接口名，不依赖 wlan7.. 的名字。
+if [ "$NEIGHBOR_ENABLE" = "1" ] && [ -s "$NEIGHBOR_PLAN" ]; then
+  while IFS='|' read -r N_HW N_SSID N_BAND N_CH N_BSSID N_GROUP N_RSSI N_TXP; do
+    [ -n "${N_HW:-}" ] || continue
+    if ! N_IF=$(netdev_for_hwsim "$N_HW"); then
+      echo "g98-wifi-ap: neighbor hwsim$N_HW / $N_SSID skipped (no netdev)" >&2
+      continue
+    fi
     N_PHY=$(basename "$(readlink -f "/sys/class/net/$N_IF/phy80211")")
-    [ -n "$N_GROUP" ] && echo "$N_GROUP" > "/sys/kernel/debug/ieee80211/$N_PHY/hwsim/group" 2>/dev/null || true
+    echo "$N_GROUP" > "/sys/kernel/debug/ieee80211/$N_PHY/hwsim/group" 2>/dev/null || true
     ip link set "$N_IF" down 2>/dev/null || true
     iw dev "$N_IF" set type __ap 2>/dev/null || true
     ip link set "$N_IF" address "$N_BSSID" 2>/dev/null || true
@@ -243,33 +258,30 @@ if [ "$NEIGHBOR_ENABLE" = "1" ]; then
       echo "auth_algs=1"
       echo "ignore_broadcast_ssid=0"
       if [ "$N_BAND" = "a" ]; then echo "ieee80211ac=1"; echo "vht_oper_chwidth=0"; fi
-      if [ "$N_SEC" = "wpa2" ]; then
-        echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK"; echo "rsn_pairwise=CCMP"; echo "wpa_passphrase=g98-nb-$N_IF"
-      fi
+      echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK"; echo "rsn_pairwise=CCMP"
+      echo "wpa_passphrase=g98-nb-$N_IF"
     } > "$RUN_DIR/nb_$N_IF.conf"
     if hostapd -B -P "$RUN_DIR/nb_$N_IF.pid" -f "$RUN_DIR/nb_$N_IF.log" "$RUN_DIR/nb_$N_IF.conf" 2>/dev/null; then
-      N_TX=$(( N_RSSI + 50 )); [ "$N_TX" -lt 0 ] && N_TX=0
-      iw dev "$N_IF" set txpower fixed $((N_TX*100)) 2>/dev/null || true
-      echo "$N_IF|$N_SSID|$N_BAND|$N_CH|$N_RSSI|$N_BSSID|$N_SEC|$N_GROUP" >> "$NEIGHBOR_TABLE"
+      iw dev "$N_IF" set txpower fixed $((N_TXP * 100)) 2>/dev/null || true
+      set_rssi "$N_PHY" "$N_RSSI" "$N_TXP"
+      # 列9/10 是 hwsim 序号与初始 txpower，drift 用 hwsim 映射现接口并重写 rx_rssi。
+      echo "$N_IF|$N_SSID|$N_BAND|$N_CH|$N_RSSI|$N_BSSID|wpa2|$N_GROUP|$N_HW|$N_TXP" >> "$NEIGHBOR_TABLE"
     else
       echo "g98-wifi-ap: neighbor $N_SSID on $N_IF failed" >&2
     fi
-  done <<< "$NEIGHBORS"
+  done < "$NEIGHBOR_PLAN"
 fi
 
-# 5b) 邻居附加 BSS：只扩充扫描观感，主锚点/可见性掩码/漂移逻辑保持不变
-: > "$NEIGHBOR_EXTRAS_TABLE"
-: > "$NEIGHBOR_EXTRAS_PENDING"
-if [ "$NEIGHBOR_ENABLE" = "1" ]; then
-  # 先把一颗 phy 上的附加 vif 全部建好并保持 down，再逐个拉起 hostapd。
-  # 若边建边启，前一个 hostapd 已占用该 phy；再创建下一路 vif 会把前一路
-  # 打回 managed，表现为日志“接口仍在但没广播”，扫描列表里就看不到它。
-  while IFS='|' read -r X_PARENT X_IF X_SSID X_BAND X_CH X_SEC X_TX X_OFF; do
+# 5b) 每个邻居位置再加两路 BSS：一颗 phy 共三路同信道广播，低于 hwsim 的 4 vif 上限。
+# 先把一颗 phy 上的附加 vif 全部建好并保持 down，再逐个拉起 hostapd；若边建边启，
+# 前一个 hostapd 已占用该 phy，后续 interface add 会把前一路打回 managed。
+if [ "$NEIGHBOR_ENABLE" = "1" ] && [ -s "$NEIGHBOR_EXTRAS_PLAN" ]; then
+  while IFS='|' read -r X_IF X_HW X_SSID X_BAND X_CH X_BSSID X_TX; do
     [ -n "${X_IF:-}" ] || continue
-    iw dev "$X_PARENT" info >/dev/null 2>&1 || { echo "g98-wifi-ap: extra neighbor $X_SSID skipped (no $X_PARENT)" >&2; continue; }
-    X_PADR=$(iw dev "$X_PARENT" info 2>/dev/null | awk '/^[ \t]*addr / {print $2; exit}')
-    [ -n "$X_PADR" ] || { echo "g98-wifi-ap: extra neighbor $X_SSID skipped (no parent addr)" >&2; continue; }
-    X_BSSID=$(bump_mac "$X_PADR" "$X_OFF")
+    if ! X_PARENT=$(netdev_for_hwsim "$X_HW"); then
+      echo "g98-wifi-ap: extra neighbor $X_SSID skipped (no netdev for hwsim$X_HW)" >&2
+      continue
+    fi
     iw dev "$X_IF" del 2>/dev/null || true
     if ! iw dev "$X_PARENT" interface add "$X_IF" type managed; then
       echo "g98-wifi-ap: failed to add extra vif $X_IF on $X_PARENT" >&2
@@ -291,12 +303,11 @@ if [ "$NEIGHBOR_ENABLE" = "1" ]; then
       echo "auth_algs=1"
       echo "ignore_broadcast_ssid=0"
       if [ "$X_BAND" = "a" ]; then echo "ieee80211ac=1"; echo "vht_oper_chwidth=0"; fi
-      if [ "$X_SEC" = "wpa2" ]; then
-        echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK"; echo "rsn_pairwise=CCMP"; echo "wpa_passphrase=g98-nb-$X_IF"
-      fi
+      echo "wpa=2"; echo "wpa_key_mgmt=WPA-PSK"; echo "rsn_pairwise=CCMP"
+      echo "wpa_passphrase=g98-nb-$X_IF"
     } > "$RUN_DIR/nb_$X_IF.conf"
-    echo "$X_IF|$X_PARENT|$X_SSID|$X_BAND|$X_CH|$X_SEC|$X_TX|$X_BSSID" >> "$NEIGHBOR_EXTRAS_PENDING"
-  done <<< "$NEIGHBOR_EXTRAS"
+    echo "$X_IF|$X_PARENT|$X_SSID|$X_BAND|$X_CH|wpa2|$X_TX|$X_BSSID" >> "$NEIGHBOR_EXTRAS_PENDING"
+  done < "$NEIGHBOR_EXTRAS_PLAN"
 
   while IFS='|' read -r X_IF X_PARENT X_SSID X_BAND X_CH X_SEC X_TX X_BSSID; do
     [ -n "${X_IF:-}" ] || continue

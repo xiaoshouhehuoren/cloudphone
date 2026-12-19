@@ -1,40 +1,35 @@
 #!/bin/bash
-# g98-wifi-visible.sh -- 按机器裁剪"能扫到哪些 AP"（hwsim group 位掩码）
+# g98-wifi-visible.sh [wxN] -- 按各手机当前位置写入邻居可见集合（hwsim group 掩码）
 #
-# 原理：mac80211_hwsim 在收包时检查 `if (!(data->group & data2->group)) continue;`
-# （drivers/net/wireless/virtual/mac80211_hwsim.c:1832，data 是发送方 phy，data2 是接收方），
-# 所以只要给每个 AP 的 phy 分配一个独立比特位、再给每台容器的 phy 一个"位集合"，
-# 就能精确控制它扫到哪几个 AP。
+# 原理：mac80211_hwsim 收包时检查 group AND 非 0。每个邻居位置占一位（位0..54），
+# 五个家宽 AP 占位55..59。wifi_world.py 用路径损耗（-32 - 25*log10(米)）判断当前
+# 能看到哪些邻居位置；本脚本只负责传掩码，不自己造拓扑或 RSSI。
 #
-# 位分配（与 g98-wifi-ap.sh 的表保持一致）：
-#   bit1(2)   邻居1 CMCC-5G-A21        bit2(4)   邻居2 ChinaNet-8F2c
-#   bit3(8)   邻居3 Xiaomi_AX6000_5G   bit4(16)  邻居4 TP-LINK_2.4G_9C31
-#   bit5(32)  邻居5 HUAWEI-3A2F        bit6(64)  邻居6 MERCURY_5G_2C
-#   bit7(128) wx1 家宽 AP              ... bit11(2048) wx5 家宽 AP
-#
-# 容器侧 group = 自己家宽那一位 | g98-wifi.prop 里 neighbors= 列的邻居位。
-# 于是每台机器扫到的 SSID 集合都不一样，且各自都能连上自己的家宽 AP。
+# 掩码 = 本机家宽位（始终保留） | 当前距离内邻居位置的位。
+# 同一个邻居位置的三路 BSS 共用该位置的一位；广播前全部配置，手机距离决定可见性。
 set -u
-RUN_DIR=/run/g98-wifi
+RUN_DIR=${RUN_DIR:-/run/g98-wifi}
 HOMES="$RUN_DIR/homes.table"
 SERVE_ROOT=${G98_SERVE_ROOT:-/srv/vmdata}
+WORLD_HELPER=${G98_WIFI_WORLD:-/root/wifi_world.py}
+PYTHON3=${G98_WIFI_PYTHON:-python3}
 [ -s "$HOMES" ] || { echo "g98-wifi-visible: no $HOMES" >&2; exit 1; }
+[ -r "$WORLD_HELPER" ] || { echo "g98-wifi-visible: no $WORLD_HELPER" >&2; exit 1; }
 
 ONLY=${1:-}
-while IFS='|' read -r C IF PHYIDX GROUP SSID PSK BSSID BAND CH RSSI TXP RX; do
+NOW=$(date +%s)
+if [ -n "$ONLY" ]; then
+  OUT=$("$PYTHON3" "$WORLD_HELPER" masks --serve-root "$SERVE_ROOT" --run-dir "$RUN_DIR" --now "$NOW" --only "$ONLY" 2>/dev/null) || {
+    echo "g98-wifi-visible: wifi_world masks failed" >&2; exit 1; }
+else
+  OUT=$("$PYTHON3" "$WORLD_HELPER" masks --serve-root "$SERVE_ROOT" --run-dir "$RUN_DIR" --now "$NOW" 2>/dev/null) || {
+    echo "g98-wifi-visible: wifi_world masks failed" >&2; exit 1; }
+fi
+
+while IFS='|' read -r C MASK COUNT; do
   [ -n "${C:-}" ] || continue
-  [ -n "$ONLY" ] && [ "$ONLY" != "$C" ] && continue
-  PROP="$SERVE_ROOT/$C/local/tmp/g98-wifi.prop"
-  NB=""
-  [ -s "$PROP" ] && NB=$(sed -n 's/^neighbors=//p' "$PROP" | head -n1)
-  NB=${NB:-2}
-  MASK=$(( GROUP ))
-  IFS=',' read -ra BITS <<< "$NB"
-  for b in "${BITS[@]}"; do
-    [ -n "$b" ] && MASK=$(( MASK | b ))
-  done
-  # 注意 </dev/null：nsenter/docker 会继承 while 的 stdin 把 homes.table 剩下的行吃掉，
-  # 症状是所有机器都打印成最后一行（C 不再变化）——踩过一次，别再省这个重定向。
+  [ -n "${MASK:-}" ] || continue
+  # 注意 </dev/null：nsenter/docker 会继承 while 的 stdin 把列表剩下的行吃掉。
   CPHY=$(nsenter -t "$(docker inspect -f '{{.State.Pid}}' "$C" 2>/dev/null)" -n \
          iw dev wlan0 info 2>/dev/null </dev/null | awk '/^[ \t]*wiphy/ {print $2; exit}')
   if [ -z "${CPHY:-}" ]; then
@@ -42,5 +37,5 @@ while IFS='|' read -r C IF PHYIDX GROUP SSID PSK BSSID BAND CH RSSI TXP RX; do
     continue
   fi
   echo "$MASK" > "/sys/kernel/debug/ieee80211/phy$CPHY/hwsim/group" 2>/dev/null || true
-  echo "g98-wifi-visible: $C wiphy=$CPHY mask=$MASK (home=$GROUP neighbors=$NB)"
-done < "$HOMES"
+  echo "g98-wifi-visible: $C wiphy=$CPHY mask=$MASK visible_neighbor_sites=$COUNT"
+done <<< "$OUT"

@@ -31,7 +31,8 @@ S_BAND=${S_BAND:-a}; S_CH=${S_CH:-149}
 # group 位：从 homes.table 取（第一列是容器名），取不到就按 hwsim 池顺序推断
 H_GROUP=$(awk -F'|' -v c="$C" '$1==c {print $4; exit}' "$TABLE" 2>/dev/null)
 if [ -z "${H_GROUP:-}" ]; then
-  H_GROUP=$(( 128 << (N - 1) ))
+  # wifi_world 的 60 位布局：位 55..59 是五台自己的家宽 phy。
+  H_GROUP=$(( 1 << (54 + N) ))
 fi
 
 IF=g98h$N

@@ -86,19 +86,29 @@ docker exec wx3 dumpsys telephony.registry | grep mVoiceRegState
 
 ## 2. P0-2 Wi-Fi 邻居 AP 环境
 
-### 2.1 拓扑
+### 2.1 拓扑（2026-12-19 第二版：共享邻域 + 距离模型）
 
-宿主 18 个 hwsim 射频（`modprobe mac80211_hwsim radios=18 channels=2`）：
+宿主 67 个 hwsim 射频（`modprobe mac80211_hwsim radios=67 channels=2`）。旧版 18 射频拓扑是历史状态：
 
 | 射频 | 用途 | 说明 |
 | --- | --- | --- |
 | hwsim0 | 备用网口 wlan0 | 不再承载 BSS |
 | hwsim1..hwsim6 | 容器 wx1..wx6 的 wlan0 | 整 phy 搬进容器 netns |
-| hwsim7..hwsim12 | 邻居 AP（wlan7..wlan12） | 只发 beacon、无 DHCP，各自一个 group 位 |
-| hwsim13..hwsim17 | 每台容器**自己的家宽 AP** | g98h1..g98h5，全部桥到 br0 |
+| hwsim7..hwsim61 | 55 个邻居位置（每台手机附近 11 个） | 每个位置一颗 phy、同信道 3 路 BSS，共 **165 路邻居 BSS**；group 位 0..54 |
+| hwsim62..hwsim66 | 每台容器**自己的家宽 AP** | g98h1..g98h5，group 位 55..59，全部桥到 br0 |
 
-**每台容器连接的 SSID、BSSID、信道、RSSI、以及能扫到的邻居集合都不一样**（详见第 3 节）。
-不再有"五台连同一个 TP-LINK_5G_A8F2、RSSI 全 -39"这种集群特征。
+每台手机有各自家宽 SSID/PSK/BSSID/频段/信道/RSSI（`g98-wifi.prop`），家宽名来自
+`wifi_world.py` 的五组各 70 个生活化名称池，组间不相交、换代按 generation 轮转。
+邻居 SSID 从互不重名的 420 个广播池分配给 55 个位置；位置围绕其所属手机锚点分布。
+手机以三组椭圆运动缓慢走动，距离经 `-32 - 25*log10(米)` 得到目标 RSSI，
+阈值 `-83 dBm`（约 110m）；`g98-wifi-visible.sh` 每轮把当前能看到的邻居位并入该机 group。
+因此五台既有共享邻域，也有各机独有的可见集合，且自己的家宽位始终保留。
+无 persona geo 的机器使用稳定的 105m 半径回退锚点，中心 `30.249732,120.132461`；
+有 persona geo 的机器以真实坐标作为锚点。
+
+> 设计细节与命令：`wifi_world.py plan|masks|targets|simulate|home-ssids`。默认心跳 10s，
+> 场景模型下五台约看到 22–33 个邻居位置、每小时有十余次进出变化；所有参数改动先用
+> `simulate` 与 `tests/test_wifi_personalization.py` 做离线验证。
 
 ### 2.2 射频归属：phy 是搬运单位，不是 netdev
 
@@ -129,7 +139,7 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 | --- | --- | --- |
 | `g98-wifi-attach.sh <wxN>` | 容器 boot 后（wx-start / netup-all / provision 都会调） | 认领自己的 phy、改名 wlan0、设 MAC、连主 AP |
 | `g98-wifi-detach.sh <wxN>` | **docker restart 之前**（wx-start 的 ensure_sensors 已挂钩） | 把容器自己的 phy 改名 g98park<N> 并搬回宿主 netns |
-| `g98-wifi-rebuild.sh [radios]` | 仅当射频已经随旧 netns 销毁、宿主没得可分配时 | 重载 mac80211_hwsim + 重建主 AP/邻居 AP + 重新 attach 全部容器 |
+| `g98-wifi-rebuild.sh [radios]` | 仅当射频已经随旧 netns 销毁、宿主没得可分配时 | 重载 `mac80211_hwsim radios=67` + 重建 5 颗家宽与 55 颗邻居 phy + 重新 attach 全部容器 |
 
 **detach 不能省**：容器重启会销毁旧 netns，里面的 phy 跟着没；hwsim 射频总数是 modprobe 时定死的，
 用光了补不回来，只能整模块重载（会踢掉所有容器的 wlan0，代价 2~4 分钟）。
@@ -140,8 +150,7 @@ g98-netns link <ifname>      <pid>   # 只搬单个 netdev（无线口会被内�
 2. `nsenter -t $(docker inspect -f '{{.State.Pid}}' wxN) -n iw dev` —— 容器里有几个无线口，各自 wiphy 序号。
 3. 容器里有多个无线口 → 说明历史串号，把多余那颗 `g98-netns phy <idx> 1` 还回宿主。
 4. `docker exec wxN iw dev wlan0 scan | sed -n 's/^[[:space:]]*SSID: //p' | sort -u`
-   —— 2026-12-19 实测接入个人热点名与附加邻居后：wx1 10 个、wx3 16 个、wx4 16 个、wx5 14 个；
-   `wx2` 当前 Wi-Fi 关闭时不输出。旧版 `cmd wifi list-scan-results` 的 7 条基准已过时。
+   —— 第二版部署后用实际扫描结果验收；旧版 2026-12-19 上午的 10/16/16/14 条是 18 射频第一版基线。
 5. `docker exec wxN cmd wifi status | grep RSSI` —— 连接态应在 -35 ~ -45 附近并随时间小幅抖动。
 
 ### 2.6 踩坑记录
@@ -198,32 +207,42 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
 
 ### 3.3 射频观感怎么做到"每台不同"
 
-1. **每台独占一颗 phy 当"自己家的路由器"**（hwsim13..hwsim17 → g98h1..g98h5），
-   SSID/PSK/BSSID/频段/信道/RSSI 全来自各自 `g98-wifi.prop`。
-2. **RSSI 差异化**：`RSSI = rx_rssi(AP phy) + txpower(该 BSS)`。每台 txpower 10~16dBm 不同，
-   `rx_rssi` 由目标 RSSI 反解后写入 debugfs → 五台连接态 RSSI 各不相同。
-3. **邻居集合差异化**：6 个邻居 AP 各占一个 hwsim group 位（2/4/8/16/32/64），
-   容器 phy 的 group = `自己家宽位 | 随机 3~5 个邻居位`（`g98-wifi-visible.sh` 写入）。
+1. **家宽身份独立**：每台独占一颗 phy（hwsim62..hwsim66 → g98h1..g98h5），
+   SSID/PSK/BSSID/频段/信道/RSSI 全来自各自 `g98-wifi.prop`；生活化名称池与 generation 规则见 3.3.1。
+2. **邻居是共享物理世界**：hwsim7..hwsim61 的 55 个位置，每颗 phy 同信道 3 路 BSS（主路+两路附加），
+   共 165 个邻居广播。位置围绕所属手机锚点，手机缓慢走动后距离变化。
+3. **可见性由距离决定**：`wifi_world.py` 以 `RSSI=-32-25*log10(d)` 与阈值 `-83` 算各机可见邻居位，
+   `g98-wifi-visible.sh` 只负责把 `家宽位 | 邻居位` 的 60 位掩码写进容器 phy group；
+   同一邻居 AP 的 RSSI 是 AP 侧物理值，手机距离只决定它在不在该机的可见集合内。
 
-### 3.3.1 生活化家宽名与附加邻居 BSS（2026-12-19）
+### 3.3.1 生活化家宽名与共享邻居世界（2026-12-19 第二版）
 
-- 家宽 SSID 新增生活化命名池：`persona.py` 的 `PERSONAL_WIFI_SSIDS` 共 50 个，
-  按 wx1..wx5 分成五组各 10 个，组间不相交；`g98-wifi-identity.sh` 保留同序回退池。
-  派生时 CN/HK/TW/MO 以 55% 概率优先选本机组的名字，未命中仍用运营商/型号默认名；
-  原 RNG 的后缀消费顺序保留，因此不会扰动其它身份字段。已有 persona 换代时在组内轮转，
-  连续两代不重名；无 persona 的脚本回退是随机选名，重复时由 registry/后续校验兜底。
-- 只改家宽 SSID：`python3 persona.py restyle-wifi wx1 --dry-run`（也支持 `--all`、`--json`）。
-  不带 `--ssid` 时挑第一个本机未被占用的生活化名；也可 `--ssid '...'` 指定（UTF-8 ≤32B，
-  不含控制字符或 `|`，不得与其它机器重名）。真正执行会同时更新 persona、registry 和
-  `g98-wifi.prop` 并只重建该台家宽 BSS；默认不重启容器，`--no-apply` 只落盘，
-  `--force` 允许显式同值重写。冲突会拒绝写入并返回非零，不会碰邻居或 SIM 身份。
-- `g98-wifi-ap.sh` 在每颗邻居 phy（`wlan7`..`wlan12`）原有主锚点上再加两路 BSS，
-  合计 6 个主邻居 + 12 个附加邻居 = 18 个邻居 BSS。名字混合生活化中文名与运营商/型号风格名；
-  附加 BSS 与父锚点同频段/信道，BSSID 由父锚点尾字节 +1/+2 派生，txpower 显式设置。
-  主锚点表 `neighbors.table` / drift 逻辑不变，附加项只记在 `neighbor-extras.table`。
-- **同一 phy 的附加 vif 必须先全部创建并保持 down，再逐个启动 hostapd。** 边建边启会让
-  后创建的 vif 重置前一个 AP 的状态，日志仍显示前一个 `AP-ENABLED`/进程活着，但 `iw` 已是
-  managed、手机扫描不到；`tests/test_wifi_personalization.py` 已锁定这个两阶段顺序。
+- `wifi_world.py` 是**唯一**的虚拟 Wi-Fi 世界模型与计划入口（宿主 `/root/wifi_world.py`，
+  仅标准库）。`g98-wifi-ap.sh` 调 `plan` 生成 `world.neighbors.plan`（每行一颗邻居主 phy）
+  与 `world.extras.plan`（每颗 phy 的两路附加 BSS）；`g98-wifi-visible.sh` 调 `masks`；
+  `g98-wifi-drift.sh` 调 `targets` 更新 AP 侧 RSSI。只要 `/root/wifi_world.py` 缺失，
+  脚本会降级到旧固定行为并告警，不能把降级当成正常部署。
+- 家宽 SSID：`wifi_world.PERSONAL_WIFI_SSIDS` 五组各 70 个（350 个，组间不相交；
+  扩充生成名避开邻居池已用名）。`persona.py` 在 CN/HK/TW/MO 以 55% 概率选本机组，
+  原有 RNG 的 6 个邻居位抽取改为等次数的空消耗，保证其它身份字段随机序列不变；
+  `g98-wifi-identity.sh` 经 `wifi_world.py home-ssids --group <0..4> --pick <0..69>` 取候选，
+  旧 50 项仅作 helper 缺失时的兜底。已有 persona/prop 的 SSID 不因升级改变，只在换代或
+  `persona.py restyle-wifi` 显式改名时变动。
+- 邻居世界：55 个位置（每台 11 个）围绕各机锚点（persona.geo 优先；无 persona 用
+  稳定 105m 回退锚点）；每颗 phy 三路同信道 BSS，沿用旧 18 个主邻居名在前以避免完全陌生；
+  其余来自 17 种品牌模板 + 生活化命名池（总量 420），按稳定哈希分配且全不重名。
+  2.4G 用 ch1/6/11、5G 用 ch149/153/157/161，均 20MHz；BSSID 三地址由稳定哈希派生且
+  避开冲突。165 路邻居 BSS 全程可见性受 group 位 0..54 控制，家宽位为 55..59。
+- 走动与 RSSI：每台位置是锚点上的三组周期椭圆（10–24m 主圈 + 4–12m 副圈），
+  `site_view` 以路径损耗 `-32-25*log10(d)` 和阈值 `-83` 判可见；`visible_sites` /
+  `visibility_mask` 只输出物理上可被该机收到的邻居位。邻居 AP 的 RSSI 由所属手机当前
+  距离计算（同一 AP 对共享它的接收者不伪造不同 RSSI），全体的 `targets` 每 10s 重算，
+  再叠加抖动；自己的家宽位始终保留。默认参数离线模拟五台约 22–33 个邻居位置、
+  每小时十余次进出变化，且共享集合不完全相同。
+- 家宽改名仍用 `python3 persona.py restyle-wifi wx1 --dry-run`（支持 `--all`、`--json`、
+  `--ssid`、`--no-apply`、`--force`）。新 `neighbor-extras.table` 仍记录附加项；
+  **同一 phy 的附加 vif 必须先全部创建并保持 down，再逐个启动 hostapd**（否则后建 vif
+  把前一个打回 managed，日志仍显示旧 AP-ENABLED），已有单测锁定这个两阶段顺序。
 
 ### 3.4 网络：br0 取代"共享 AP 网口"
 
@@ -234,8 +253,13 @@ ICCID 还要能被 framework 看到：本机 libril 只注册 HIDL 1.1，1.1 的
 ### 3.5 部署与验收
 
 ```bash
-# 改了射频规划（13 -> 18）时：重载模块并全量重建（会短暂踢掉所有容器 Wi-Fi）
-/root/g98-wifi-rebuild.sh 18
+# 改了射频规划（旧 18 -> 当前 67）时：重载模块并全量重建（165 路邻居 BSS 构建时间较长，会短暂影响全部容器 Wi-Fi）
+/root/g98-wifi-rebuild.sh
+
+# 只重算当前掩码 / 查看世界（不重建 AP）
+python3 /root/wifi_world.py simulate --serve-root /srv/vmdata
+python3 /root/wifi_world.py masks --serve-root /srv/vmdata --run-dir /run/g98-wifi
+/root/g98-wifi-visible.sh
 
 # 日常：生成/复用身份并铺到容器（都幂等）
 /root/sim-identity.sh  wx1
@@ -251,9 +275,37 @@ for c in wx1 wx2 wx3 wx4 wx5; do
   docker exec $c getprop gsm.sim.operator.numeric           # 46000/46002/46007/46008
   docker exec $c cmd wifi status | grep -m1 "WifiInfo: SSID" # 五个不同 SSID + 不同 RSSI
   docker exec $c iw dev wlan0 scan | sed -n 's/^[[:space:]]*SSID: //p' | sort -u
-  # 2026-12-19 实测 wx1=10 / wx3=16 / wx4=16 / wx5=14 条，集合各不相同；wx2 当前 Wi-Fi 关闭
+  # 第二版每个邻居位置同信道 3 路 BSS，扫描到的邻居 SSID 数约为此前每位置的 3 倍；
+  # 以实际每机扫描集合及随时间进出变化为准（wx2 曾在旧版 Wi-Fi 关闭，验收时应确保启用）
 done
+
+# 宿主侧核对世界（2026-12-19 第二版）
+cat /sys/module/mac80211_hwsim/parameters/radios     # 67
+wc -l /run/g98-wifi/neighbors.table /run/g98-wifi/neighbor-extras.table  # 55 / 110
+head -n 3 /run/g98-wifi/neighbors.table              # 列1接口/列9 hwsim 序号/列10 txpower
+grep -c '^interface=' /run/g98-wifi/nb_*.conf
+cat /run/g98-wifi/world.groups.tsv
 ```
+
+**第二版生产验收（2026-12-19 15:03–15:16 +08:00，wx1–wx5）**：
+
+- 重建后宿主 `radios=67`、170 路 `hostapd`（5 家宽 + 165 邻居 BSS）全部拉起，
+  `g98-wifi-ap` active，`/root/g98-wifi-drift.sh` 进程在运行（该脚本没有独立 systemd
+  单元，不能以 `systemctl is-active` 判断）；计划/世界表均已写入 `/run/g98-wifi/`。
+- 五台 `cmd wifi status` 均处于 `Wifi connected`，各自关联不同家宽并取得 10.88.0.x 地址：
+  wx1 `TP-LINK_5G_4b1b` -43dBm/10.88.0.178、wx2 `ChinaMobile-3228` -48dBm/10.88.0.197、
+  wx3 `Xiaomi_AX3000_b113` -53dBm/10.88.0.162、wx4 `HUAWEI-01b6` -55dBm/10.88.0.116、
+  wx5 `MERCURY_5G_b1c8` -50dBm/10.88.0.117；wx4 对网关 10.88.0.1 ping 通过。
+- `iw dev wlan0 scan` 去重 SSID 数：wx1=85、wx2=82、wx3=88、wx4=73、wx5=85；
+  wx4 首次扫描为瞬态空结果，15:12 重跑成功。五台邻居集合不完全相同，且数量远高于旧版基线的
+  10/16/16/14。
+- 15:15:35 在每台执行 `/root/g98-wifi-visible.sh` 后，用 `wifi_world.visibility_mask` 对照
+  实际 `/sys/kernel/debug/ieee80211/phyN/hwsim/group`：五台全部 match=True（允许 ±2s），
+  popcount = visible_sites + 1（保留各自家宽位），当时可见邻居位置约 25–30 个。
+  注意 `/run/g98-wifi/world.groups.tsv` 只是基础家宽位记录，**不是**实际运行时可见性掩码。
+- 15:12:54–15:13:56 每 12s 采样一次实际 group 共 6 轮：五台掩码均出现变化，
+  此间 170 路 hostapd 与 `/root/g98-wifi-drift.sh` 进程保持正常，结束后五台仍关联各自 SSID/IP，
+  家宽连接未被走动可见性更新中断。验证仅为只读查询/扫描，未清 `/data`、未重登微信。
 
 ### 3.6 归属命名（改一处要同步三处）
 

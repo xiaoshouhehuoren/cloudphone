@@ -3,13 +3,14 @@
 #
 # 什么时候需要：某个容器的 phy 已经随旧 netns 一起销毁、宿主机又没有空闲射频可分了
 # （比如 provision 之前没先调 g98-wifi-detach.sh）。这时只能重载 mac80211_hwsim
-# 重新分配 13 个射频，然后把主 AP、6 个邻居 AP、5 台容器的 wlan0 全部重建。
-# 代价：所有容器会短暂断 Wi-Fi（约 2~4 分钟），跑完 /root/g98-wifi-attach.sh 才恢复。
+# 重新分配射频，然后重建 5 颗家宽 phy、55 颗邻居世界 phy 和 5 台容器的 wlan0。
+# 代价：所有容器会短暂断 Wi-Fi（重建 165 路邻居 BSS 时间更长），逐个跑
+# /root/g98-wifi-attach.sh 才恢复。
 #
 # 正常路径应该永远用不到它：容器重启前调 g98-wifi-detach.sh 就够了。
 set -u
 [ -x /root/g98-netns ] || gcc -O2 -Wall -o /root/g98-netns /root/g98-netns.c 2>/dev/null || true
-RADIOS=${1:-${G98_WIFI_RADIOS:-18}}
+RADIOS=${1:-${G98_WIFI_RADIOS:-67}}
 echo "g98-wifi-rebuild: reloading mac80211_hwsim radios=$RADIOS"
 pkill -x hostapd 2>/dev/null || true
 pkill -f "g98-wifi-drift" 2>/dev/null || true
