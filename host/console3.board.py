@@ -767,30 +767,37 @@ def rtc_active():
         return any(st.alive() for st in RTC_SESSIONS.values())
 
 
-RTC_IDLE_TIMEOUT = float(os.environ.get("G98_RTC_IDLE_TIMEOUT", "45"))
-# 起流后一直没人 WHEP/WS 进来时，等待上限要比正常心跳超时短（需留出冷启动时间）。
+# 起流后一直没人 WHEP/WS 进来时的等待上限；有观看端后不再按心跳时间回收。
 RTC_FIRST_VIEW = float(os.environ.get("G98_RTC_FIRST_VIEW", "25"))
 
 
 def rtc_reap_idle(now=None):
-    """停掉没有观看端心跳的 RTC 会话，返回被停掉的实例名列表。"""
+    """只回收从未被观看过的预热门控和已死亡的 RTC 管道。
+
+    已观看会话不再按心跳回收：心跳只刷新 last_view 供并发上限下的 LRU
+    淘汰排序；页面切后台导致定时器被浏览器节流时，视频不会因此被停掉。
+    """
     now = time.time() if now is None else now
     victims = []
     with RTC_LOCK:
         for name, st in list(RTC_SESSIONS.items()):
+            viewed = bool(getattr(st, "viewed", False))
+            alive = st.alive()
             ref = max(getattr(st, "last_view", 0.0), getattr(st, "started_at", 0.0))
-            # 从来没被观看过（WHEP 客户端一次都没成功）的会话只给 RTC_FIRST_VIEW
-            # 秒：有的页面会不停重试 start，若按 45s 回收就会在后台一直编码。
-            grace = RTC_FIRST_VIEW if not getattr(st, "viewed", False) else RTC_IDLE_TIMEOUT
-            if now - ref > grace or not st.alive():
+            # 只有从来没被 WHEP/WS 成功连上过的预热会话才受 RTC_FIRST_VIEW
+            # 限制，避免无人观看的预热在后台一直编码；成功观看后坚持到显式
+            # /api/rtc/stop、并发淘汰或编码管道真正死亡。
+            expired = (not alive) or (not viewed and now - ref > RTC_FIRST_VIEW)
+            if expired:
                 RTC_SESSIONS.pop(name, None)
-                victims.append((name, st, round(now - ref, 1)))
-    for name, st, age in victims:
+                reason = "dead" if not alive else "unviewed"
+                victims.append((name, st, reason, round(now - ref, 1)))
+    for name, st, reason, age in victims:
         try:
             st.stop()
         except Exception:  # noqa: BLE001
             pass
-        _alog("rtc reap idle %s after %.1fs without viewer" % (name, age))
+        _alog("rtc reap idle %s (%s, age=%.1fs)" % (name, reason, age))
     return [v[0] for v in victims]
 
 
@@ -943,9 +950,9 @@ class RTCSession(object):
         self.log = "/tmp/rtc-%s.log" % name
         self._pipeline = ""
         self._logf = None
-        # 观看端心跳：页面每 15s 打一次 /api/rtc/ping。没有心跳的会话在
-        # RTC_IDLE_TIMEOUT 秒后由 rtc_janitor 停掉，否则关掉标签页后
-        # screenrecord+ffmpeg 会一直编码（实测残留 20 分钟、55% CPU）。
+        # 观看端心跳：页面每 15s 打一次 /api/rtc/ping，前台后台都发。
+        # 心跳只刷新 last_view 供并发上限的 LRU 排序，不再用于回收存活会话；
+        # 页面关闭、切换设备或彻底回退时由页面显式 POST /api/rtc/stop 释放。
         self.started_at = time.time()
         self.last_view = self.started_at
         self.viewed = False
@@ -2329,6 +2336,16 @@ function rtcStop(){
   // pipeline under a lock.  Posting /api/rtc/stop from here races that start
   // request and can kill the stream we just asked for.
 }
+function rtcRelease(name){
+  if(!name) return;
+  // 仅用于页面卸载、切换设备或彻底放弃 WebRTC：普通 rtcStop 紧跟同设备
+  // 的 rtc_start，不能在这里发 stop，否则会误杀刚复用/重建的会话。
+  try{
+    var body = new Blob([JSON.stringify({name:name})], {type:'application/json'});
+    if(navigator.sendBeacon && navigator.sendBeacon('/api/rtc/stop', body)) return;
+    fetch('/api/rtc/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:body}).catch(function(){});
+  }catch(e){}
+}
 function rtcFallback(gen, name, soft){
   if(gen !== RTCP.gen) return;
   rtcStop();
@@ -2343,6 +2360,7 @@ function rtcFallback(gen, name, soft){
     setTimeout(function(){ if(S.sel === name && RTCP.gen === retryGen) rtcStart(name); }, soft ? 250 : 700);
     return;
   }
+  rtcRelease(name);
   toast('WebRTC 未接通，已回退 H264');
   var started = false;
   try{ started = mseStart(name); }catch(e){ started = false; }
@@ -2406,11 +2424,10 @@ function rtcStart(name){
   post('/api/rtc/start', {name:name}).then(function(j){
     if(gen !== RTCP.gen) return;
     if(!j || j.error) throw new Error((j && j.error) || 'rtc start failed');
-    // 观看端心跳：服务端 30s 收不到就停编码器；标签页不可见时不续命，避免挂后台空转编码发热
+    // 心跳只刷新并发上限下的 LRU 活跃时间，不再用于回收存活会话；后台也持续发送。
     if(RTCP.ping){ clearInterval(RTCP.ping); }
     RTCP.ping = setInterval(function(){
       if(gen !== RTCP.gen){ clearInterval(RTCP.ping); RTCP.ping = null; return; }
-      if(document.hidden) return;
       post('/api/rtc/ping', {name:name}).catch(function(){});
     }, 15000);
     var pc = new RTCPeerConnection({iceServers:[]});
@@ -2474,29 +2491,23 @@ function rtcStart(name){
   }).catch(function(e){ fail(e && e.message); });
   return true;
 }
-var _rtcHideT = null, _rtcPausedByHide = false;
-window.addEventListener('pagehide', function(){ try{ rtcStop(); }catch(e){} });
+window.addEventListener('pagehide', function(){
+  var n = RTCP.active ? RTCP.name : null;
+  try{ rtcStop(); }catch(e){}
+  rtcRelease(n);
+});
 document.addEventListener('visibilitychange', function(){
-  if(document.hidden){
-    if(_rtcHideT){ clearTimeout(_rtcHideT); _rtcHideT = null; }
-    if(RTCP.active){
-      _rtcHideT = setTimeout(function(){
-        _rtcHideT = null;
-        if(document.hidden && RTCP.active){ _rtcPausedByHide = true; rtcStop(); }
-      }, 10000);
-    }
-  } else {
-    if(_rtcHideT){ clearTimeout(_rtcHideT); _rtcHideT = null; }
-    if(_rtcPausedByHide && S.sel && !RTCP.active){
-      _rtcPausedByHide = false;
-      rtcStart(S.sel);
-    } else if(RTCP.active && RTCP.name){
-      post('/api/rtc/ping', {name:RTCP.name}).catch(function(){});
-    }
+  // 后台隐藏期间保持 RTC 编码和连接；浏览器节流定时器不会触发停流。
+  if(!document.hidden && RTCP.active){
+    var v = el('rtcvideo');
+    if(RTCP.got && v && v.paused){ try{ v.play().catch(function(){}); }catch(e){} }
+    if(RTCP.name){ post('/api/rtc/ping', {name:RTCP.name}).catch(function(){}); }
   }
 });
 function select(n){
+  var prevRtc = RTCP.active ? RTCP.name : null;
   try{ rtcStop(); }catch(e){ console.warn('rtc stop', e); }
+  if(prevRtc && prevRtc !== n) rtcRelease(prevRtc);
   try{ mseStop(); }catch(e){ console.warn('mse stop', e); }
   MSEP.retry = 0;
   try{ h264Stop(); }catch(e){ console.warn('h264 stop', e); }
@@ -4300,13 +4311,15 @@ function post(url,obj){return fetch(url,{method:'POST',headers:{'Content-Type':'
 function setStat(s){STAT.textContent=s}
 function veil(show,title,text){VEIL.classList.toggle('hide',!show);if(title)document.getElementById('vtitle').textContent=title;if(text)document.getElementById('vtext').textContent=text}
 function stopPC(){gen++;if(timer){clearTimeout(timer);timer=null}if(statsT){clearInterval(statsT);statsT=null}if(pingT){clearInterval(pingT);pingT=null}if(pc){try{pc.close()}catch(e){}pc=null}got=false;DOT.className='';}
+function releasePC(){try{var body=new Blob([JSON.stringify({name:DEV})],{type:'application/json'});if(navigator.sendBeacon&&navigator.sendBeacon('/api/rtc/stop',body))return;fetch('/api/rtc/stop',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:body}).catch(function(){})}catch(e){}}
 function connect(){
   if(!window.RTCPeerConnection){veil(true,'浏览器不支持','请使用最新版 Chrome/Safari');return}
   stopPC();var g=++gen;veil(true,'正在连接云手机',DEV+' · WebRTC 低延迟');setStat('连接中');
   fetch('/api/rtc/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:DEV})}).then(function(r){return r.json()}).then(function(j){
     if(g!==gen)return;if(!j||j.error)throw new Error((j&&j.error)||'rtc start failed');
     if(pingT){clearInterval(pingT)}
-    pingT=setInterval(function(){if(g!==gen){clearInterval(pingT);pingT=null;return}if(document.hidden)return;post('/api/rtc/ping',{name:DEV}).catch(function(){})},15000);
+    // 心跳只更新并发上限下的 LRU 活跃时间，后台也持续发送。
+    pingT=setInterval(function(){if(g!==gen){clearInterval(pingT);pingT=null;return}post('/api/rtc/ping',{name:DEV}).catch(function(){})},15000);
     pc=new RTCPeerConnection({iceServers:[]});
     pc.addTransceiver('video',{direction:'recvonly'});
     pc.ontrack=function(ev){if(g!==gen)return;var st=(ev.streams&&ev.streams[0])||new MediaStream([ev.track]);try{V.srcObject=st}catch(e){}try{V.play().catch(function(){})}catch(e){}};
@@ -4317,22 +4330,15 @@ function connect(){
   }).catch(function(e){if(g===gen)fail(e.message||'启动失败')});
   timer=setTimeout(function(){if(g===gen&&!got)fail('连接超时')},12000);
 }
-function fail(m){if(pc){try{pc.close()}catch(e){}pc=null}got=false;DOT.className='';setStat('未连接');veil(true,'连接失败',m||'点按重试');if(retries<1){retries++;setTimeout(connect,1500)}else{VEIL.onclick=function(){retries=0;connect()}}}
+function fail(m){if(retries>=1)releasePC();if(pc){try{pc.close()}catch(e){}pc=null}got=false;DOT.className='';setStat('未连接');veil(true,'连接失败',m||'点按重试');if(retries<1){retries++;setTimeout(connect,1500)}else{VEIL.onclick=function(){retries=0;connect()}}}
 V.onplaying=function(){got=true;retries=0;if(timer){clearTimeout(timer);timer=null}VEIL.classList.add('hide');DOT.className='on';setStat('已连接');startStats()};
 V.onloadeddata=V.onplaying;
-V.onended=function(){if(!document.hidden)fail('画面结束')};
+V.onended=function(){fail('画面结束')};
 function startStats(){if(statsT)clearInterval(statsT);statsT=setInterval(function(){if(!pc)return;pc.getStats(null).then(function(rs){var fps=0,rtt=-1,jb=-1;rs.forEach(function(s){if(s.type==='inbound-rtp'&&s.kind==='video'){fps=s.framesPerSecond||0;jb=s.jitter?Math.round(s.jitter*1000):-1}if(s.type==='candidate-pair'&&s.state==='succeeded'&&s.currentRoundTripTime!=null)rtt=Math.round(s.currentRoundTripTime*1000)});if(got)setStat((fps||0)+'fps'+(rtt>=0?' · '+rtt+'ms':''))}).catch(function(){})},1500)}
-var hideT=null,pausedByHide=false;
-window.addEventListener('pagehide',function(){stopPC()});
+window.addEventListener('pagehide',function(){releasePC();stopPC()});
 document.addEventListener('visibilitychange',function(){
-  if(document.hidden){
-    if(hideT){clearTimeout(hideT);hideT=null;}
-    if(pc){hideT=setTimeout(function(){hideT=null;if(document.hidden&&pc){pausedByHide=true;stopPC();}},10000);}
-  }else{
-    if(hideT){clearTimeout(hideT);hideT=null;}
-    if(pausedByHide&&!pc){pausedByHide=false;connect();}
-    else if(got&&V.paused){try{V.play().catch(function(){})}catch(e){}}
-  }
+  // 切后台不断流；重新可见时浏览器可能暂停 video，这里只恢复播放。
+  if(!document.hidden&&got&&V.paused){try{V.play().catch(function(){})}catch(e){}}
 });
 var IW={ws:null,ok:false,name:null};
 function inputWS(){if(IW.ws&&IW.ws.readyState===1)return IW.ws;if(IW.ws){try{IW.ws.close()}catch(e){}IW.ws=null}try{var u=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/input?name='+encodeURIComponent(DEV);var w=new WebSocket(u);w.onopen=function(){IW.ok=true};w.onclose=function(){IW.ok=false};w.onerror=function(){IW.ok=false};IW.ws=w;return w}catch(e){return null}}

@@ -1,0 +1,41 @@
+G98 RTC 后台保流与心跳回收修复（2026-12-20 02:00–02:13 +08:00）
+==========================================================================
+
+目标
+- 用户要求：“把心跳回收改掉，页面切到后台别断流”。
+- 旧逻辑：已观看 RTC 会话超过 45s 没收到 /api/rtc/ping 会被 rtc_reap_idle() 回收；桌面 PAGE 和移动 MPAGE 在 document.hidden 时不再 ping，并在隐藏约 10s 后主动 rtcStop()/stopPC()。
+
+实现
+- host/console3.board.py
+  - 删除 RTC_IDLE_TIMEOUT / G98_RTC_IDLE_TIMEOUT。rtc_reap_idle() 只回收 st.alive()==False 的死管道，或 viewed==False 且首次观看等待超过 RTC_FIRST_VIEW（默认 25s）的预热会话；已观看且存活的会话不再按心跳超时回收。
+  - 桌面 PAGE 与移动 MPAGE 的心跳定时器在后台继续发；visibilitychange 只负责回前台恢复本地播放/补 ping，不再停 RTC/WS/MSE 或回到 MJPEG。
+  - 新增显式 release：桌面 rtcRelease(name) 用 sendBeacon('/api/rtc/stop', Blob application/json)（失败则 fetch keepalive）覆盖 pagehide、切换到其他设备、WebRTC 重试预算用尽；移动 releasePC() 覆盖 pagehide 和 V.onended 最终降级。普通 rtcStop/stopPC 仍不在本地停止时 POST stop，避免与同设备立刻 rtc_start 产生竞态。
+- host/uinput-bridge/console3-uinput-only.manifest.json
+  - repo_console3_reference.sha256 5d791e63db954a20ba96c11925b38381502f19b181482fb0e30c27388032ccf2 → 82d1c88e294e0dd51d2f19c0bde857062727b0321f21704590165f8368e759f0；bytes 458207→459048；line_count 8981→8987。
+
+本地验证
+- 新增 tests/test_rtc_background_stream.py，7 项：viewed+alive 在超过旧 45s 阈值后不被回收；unviewed 预热在 RTC_FIRST_VIEW 后回收；dead viewed 仍回收；桌面/移动端心跳无 document.hidden 跳过；visibilitychange 不放 stop/reconnect/release；pagehide、切换设备、移动最终降级路径存在显式 release。
+- WSL python3 -m unittest discover -s tests -q：Ran 149 tests in 5.763s，OK；之后 tests/README.md 与文档更新不影响计数。tmp/check_cloudphone_tests.sh：TEST_RC=0、SYNTAX_OK、DIFF_CHECK_OK。
+- 从 console3.board.py 提取 PAGE/MPAGE 脚本（tmp/extract_rtc_scripts.py），Windows Node v24.18.0 node --check：chk_page_0.js、chk_mpage_0.js 均通过。
+- 首次 apply_patch 后 console3.board.py 出现新增 CRLF vs 既有 LF 的混合 EOL，git diff --check 报 trailing whitespace；用 tmp/normalize_added_eol.py 将新增行统一为 LF 后，git diff --check 无输出（manifest 中的 line_count/bytes 按最终文件）。
+
+生产部署与验证（板 bdy-g98 / 192.168.5.111）
+- 02:03:33 上传 sha256=82d1c88e...，py_compile 通过；旧 /root/console3.py sha=5d791e63...，备份 /root/console3.py.before-rtc-bg-20261220-020333；install -m0644 后重启 g98-dashboard.service。
+- 服务：ActiveState=active、SubState=running、MainPID=227550、NRestarts=0；监听 0.0.0.0:8099、0.0.0.0:8443；本机 HTTP 200；journal 输出 g98 console on 8099 tls=True / tls on 8443。
+- 生产惰性回收实测（wx5，独立测试脚本通过认证本地 API 调用 /api/rtc/start/ping/status/stop）：
+  - /api/rtc/start 后预热 alive=True（约5.0s内）；
+  - 不发送 ping、不建立 WHEP：约33.3s 被 rtc_janitor 回收，/api/rtc/status jobs 为空；
+  - 再次 start，alive 后 /api/rtc/ping 返回 {"ok":true,"alive":true}；随后 62.1s 不再 ping，但在 15/30/46/56/62s 检查均 alive=True（同 pid 414838），/api/rtc/status 中仍有 wx5；证明旧 45s 心跳回收已移除、已观看会话不被心跳超时杀掉；
+  - POST /api/rtc/stop 返回 stopped=1，随后 status jobs 为空；测试脚本 /root/g98_rtc_runtime_check.py 已删除，wx5 无残留。
+- 生产页面真实行为（隔离 headless Edge 159，通过一次性 ?k= 认证到内网控制台，读取 wx5 RTC；不触碰用户实际 Edge 的会话）：
+  - select('wx5') 后 RTCP.active=true、RTCP.got=true、名称 wx5；
+  - 覆盖 document.hidden=true、visibilityState='hidden' 并触发 visibilitychange 后等待 12s（旧实现会在隐藏约10s主动 rtcStop）：
+    * 前后 RTCP.active=true、RTCP.got=true、name=wx5；
+    * inbound-rtp video framesReceived 2 → 362（继续增长）；
+    * 后端 /api/rtc/status wx5 alive=true；
+  - 之后调用 rtcRelease('wx5')/rtcStop()，服务器 wx5 会话已释放；不留下测试残留。此次仅实测桌面 PAGE；移动 MPAGE 由静态回归与语法检查覆盖，未在真实手机浏览器实测。
+- 部署后读取 /root/console3.py sha256=82d1c88e...，g98-dashboard active、NRestarts=0；未清 /data、不改容器/微信/Wi-Fi/输入法。
+
+回滚
+- 将 /root/console3.py.before-rtc-bg-20261220-020333 还原为 /root/console3.py，python3 -m py_compile 后 systemctl restart g98-dashboard.service。
+- 本地改动：还原 host/console3.board.py、manifest 的 repo_console3_reference 三元组并移除 tests/test_rtc_background_stream.py。
