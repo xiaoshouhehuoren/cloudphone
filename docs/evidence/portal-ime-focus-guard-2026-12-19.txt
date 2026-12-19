@@ -1,4 +1,4 @@
-G98 公网门户输入法焦点防抢修复（2026-12-19，本地离线验证）
+G98 公网门户输入法焦点防抢修复（2026-12-19，已部署验证）
 
 范围
 - cloudphone/deploy/portal.html
@@ -23,6 +23,7 @@ G98 公网门户输入法焦点防抢修复（2026-12-19，本地离线验证）
 - WSL: python3 -m unittest discover -s tests -q → Ran 142 tests, OK
 - WSL: git diff --check → 通过
 
-生产部署状态（未部署）
-- 2026-12-19 22:28–22:30 只读检查 sales-ck1：g98-ota-server、g98-board-tunnel 均 inactive，/opt/workphone-ota 已不存在，无 g98-ota-server.service unit；journal 显示 19:03:07 Stopping/Stopped G98 OTA & Remote Access Server 并随后移除。
-- 因此本轮未部署、未改生产文件，也未恢复已下线的 unit；当前实际可用的板端 192.168.5.111:8099 console3.py 不受影响。恢复公网门户需由所有者确认后再进行。
+生产部署状态（2026-12-19 23:00 已部署）
+- 2026-12-19 22:28–22:30 首次只读检查 sales-ck1 时，g98-ota-server、g98-board-tunnel 均 inactive，/opt/workphone-ota 已不存在，无 g98-ota-server.service unit；journal 显示 19:03:07 Stopping/Stopped G98 OTA & Remote Access Server 并随后移除。
+- 随后按用户指示恢复部署：备份旧 nginx 后部署 server.py（f9e11dce…）与 portal.html（e8b6b9c7…），新建并启用 g98-ota-server.service 与 g98-board-tunnel.service，nginx 在保留 khy-kb 主线的前提下补齐 G98 路由。最终公网 https://sales-ck1.kuaihuoyun.com 的门户、API、WebSocket 和板端回调全链路验收通过。
+- 完整部署配置、哈希、备份与验收记录见 docs/evidence/portal-gateway-restore-2026-12-19.txt；板端 192.168.5.111:8099 console3.py 未改、不受影响。
