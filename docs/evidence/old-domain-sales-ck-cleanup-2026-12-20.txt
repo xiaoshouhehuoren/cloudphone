@@ -1,0 +1,10 @@
+G98 旧域名 sales-ck → sales-ck1 全仓清理（2026-12-20 00:14–00:20 +08:00）
+
+- 执行范围：`cloudphone/`、`appsrc/`、`_attic/`、`g98-repro/` 的文本文件，批量替换统计涉及 76 个文件。
+- 规则：只把历史上单独使用的 `sales-ck` 补成 `sales-ck1`，不重复替换已经正确的 `sales-ck1`；不触碰 `.git`、`node_modules` 和二进制文件。
+- 说明：`_attic/` 与 `g98-repro/` 是归档/副本，改动不作为 cloudphone 仓库提交内容。
+- cloudphone 已跟踪 19 个文件（18 个域名替换 + `host/uinput-bridge/console3-uinput-only.manifest.json` 更新因 `host/console3.board.py` 行尾修复产生的参考 SHA-256）。
+- 关键运行路径：`deploy/ota_server.py` 默认公网基址、`deploy/ota_cam_proxy.py` 注释、`host/console3.board.py` 的 OTA 公网默认值、`host/deploy/g98-deploy.sh` 的 manifest URL、`host/deploy/g98-release.sh` 的 public base，以及健康检查/出口隔离测试。
+- appsrc：`PublicAppUpdateClient.java` 的 manifest URL、二维码绑定验证脚本、`BUILD-SERVERS.md` 的服务器表；构建与生产网关统一为 `sales-ck1`（`root@192.168.6.253:31295`）。
+- 验证：旧域名 grep 在四个范围内无结果；`bash -n` / py_compile 语法检查通过；cloudphone `python3 -m unittest discover -s tests -q` 共 142 项通过；`git diff --check` 通过。
+- 未变范围：旧 HTTP IP `192.168.6.251`、端口 `32409` 和旧发布密钥文件名仍存在于部分历史发布脚本/文档中；属于旧 IP/历史运维线索，不在本次域名替换范围。未全盘扫描二进制、浏览器缓存或外部服务器。

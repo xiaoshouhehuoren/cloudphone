@@ -6,7 +6,7 @@
 
 ## 根因
 
-1. 旧 prod（`192.168.6.251:32409` / 公网 `sales-ck.kuaihuoyun.com`）已下线，本地 XSHHR 控制配置的 `hosts.prod` 仍指向旧机；新网关在 `sales-ck1`（`192.168.6.253:31295`，即 build 入口）。
+1. 旧 prod（`192.168.6.251:32409` / 旧公网域名）已下线，本地 XSHHR 控制配置的 `hosts.prod` 仍指向旧机；新网关在 `sales-ck1`（`192.168.6.253:31295`，即 build 入口）。
 2. 新机上 `g98-ota-server.service`、`g98-board-tunnel.service`、nginx 均已运行且 enabled；板端 `G98_OTA_PUBLIC=http://127.0.0.1:13080` 通过新网关的反向隧道可用，无需改板端环境。
 3. 新机 `/etc/g98/dash.token` 与板端 `/etc/g98/cloudphone.token` 不一致；板端携 token 调新网关 `/api/remote/new` 返回 401。
 

@@ -3,7 +3,7 @@ G98 公网门户恢复部署与验收（2026-12-19）
 范围与目标
 - 用户要求重新部署 g98-ota-server 与新版门户（含输入法焦点防抢修复的 deploy/portal.html）。
 - 目标网关：sales-ck1.kuaihuoyun.com / 192.168.6.253:31295（SSH 端口 31295）；板端：bdy-g98 / 192.168.5.111:22。
-- 旧域 sales-ck.kuaihuoyun.com 已下线（Kong 404），未恢复旧域或旧 192.168.6.251 服务。
+- 旧公网域名已下线（Kong 404），未恢复旧公网入口或旧 192.168.6.251 服务；当前公网统一使用 `sales-ck1.kuaihuoyun.com`。
 
 部署前检查
 - 网关 systemd 中 g98-ota-server 与旧隧道服务已停止/移除，/opt/workphone-ota 不存在；nginx 与 khy-kb 主线仍在运行。

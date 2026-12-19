@@ -95,6 +95,8 @@
 
 - 2026-12-19 22:44–23:00 +08:00：按用户指示恢复 `sales-ck1` 网关并部署新版门户。先将旧 nginx 配置备份到 `/root/backup-g98-gateway-restore-20261219-225424`，再部署 `ota_server.py`（SHA-256 `f9e11dce…`）与 `portal.html`（SHA-256 `e8b6b9c7…`）到 `/opt/workphone-ota`；新建并启用 `g98-ota-server.service` 与 `g98-board-tunnel.service`（网关专用 SSH 密钥，隧道 `127.0.0.1:18889→板:8099`、`板127.0.0.1:13080→127.0.0.1:3001`）；在保留 `khy-kb` 主线的前提下补齐 nginx 的 `/api/remote/`、`/r/`、`/p`、`/ws/`、`/stream/`、`/cam`、`/api/cam/` 及移动控制 API 路由。最终 OTA、隧道、nginx 均 active/enabled，公网 `https://sales-ck1.kuaihuoyun.com` 的 mint→消费→门户 200→sensors API→`/ws/input` 101→revoke 全链路通过，板端经 13080 反向回调 mint 也通过；无 cookie 访问 `/p` 为 403、无 token mint 为 401、KMS `/health` 仍 200。证据见 `docs/evidence/portal-gateway-restore-2026-12-19.txt`。
 
+- 2026-12-20 00:14–00:20 +08:00：清理旧公网域名 `sales-ck` 残留，统一改为 `sales-ck1.kuaihuoyun.com`。范围包含 `cloudphone/`、`appsrc/`、`_attic/`、`g98-repro/` 的文本文件（批量脚本统计 76 个文件；归档和副本不随 cloudphone 提交）。cloudphone 已跟踪的 18 个域名文件已替换并新增本证据；其中 `host/console3.board.py` 的 OTA 公网默认值改为新域，同时把该被替换行的 CRLF 行尾修为 LF 并同步更新 `console3-uinput-only.manifest.json` 的参考 SHA-256。`appsrc` 同步更新 Agent 更新清单 URL、二维码绑定验证脚本与 `BUILD-SERVERS.md`。复核：旧域名 grep 在四个目录无输出，cloudphone unittest 142 项、语法检查和 `git diff --check` 均通过。旧 IP `192.168.6.251:32409` 和旧发布密钥名仍保留在历史发布脚本/文档中，不在本次域名替换范围。证据见 `docs/evidence/old-domain-sales-ck-cleanup-2026-12-20.txt`。另：本轮对移动门户的 `visualViewport`/offsetTop 模拟显示键盘高度计算会让可视区域在 320–344px 间跳变；但公网网关日志未见用户访问，用户实际描述的内网控制台输入跳屏仍未复现，不能把这两者等同。
+
 ## 许可
 
 内部工程记录，按现状提供。

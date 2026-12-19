@@ -8,7 +8,7 @@
 #   可选：--tar <local.tar.gz>  --manifest <url|file>  --health-timeout 360  --keep 3
 set -euo pipefail
 
-PUBLIC_MANIFEST="${G98_MANIFEST:-https://sales-ck.kuaihuoyun.com/rom-ota/g98/stable/manifest.json}"
+PUBLIC_MANIFEST="${G98_MANIFEST:-https://sales-ck1.kuaihuoyun.com/rom-ota/g98/stable/manifest.json}"
 PROD_HOST=192.168.6.251
 PROD_PORT=32409
 PROD_KEY=/root/.ssh/g98_tunnel_ed25519

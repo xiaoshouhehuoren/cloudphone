@@ -5519,7 +5519,7 @@ def cam_qr_png(text):
 
 # 外网一次性入口：由 OTA 网关（prod /opt/workphone-ota）签发 token，链接 5 分钟内首次
 # 打开有效且只能用一次；网关反过来代理板子 8099（/cam 页面、/stream MJPEG、点按/滑动）。
-OTA_PUBLIC = os.environ.get("G98_OTA_PUBLIC", "https://sales-ck.kuaihuoyun.com").rstrip("/")
+OTA_PUBLIC = os.environ.get("G98_OTA_PUBLIC", "https://sales-ck1.kuaihuoyun.com").rstrip("/")
 OTA_MINT_PATH = "/api/remote/new"
 
 

@@ -581,7 +581,7 @@ class OtaHandler(SimpleHTTPRequestHandler):
                                          'uses': 0}
                 _remote_save(data)
             _plog('mint device=%s node=%s facing=%s ip=%s' % (device, node, facing, self.client_address[0]))
-            host = (self.headers.get('Host') or 'sales-ck.kuaihuoyun.com').split(':')[0]
+            host = (self.headers.get('Host') or 'sales-ck1.kuaihuoyun.com').split(':')[0]
             return self._json_plain(200, {'ok': True, 'token': token,
                                           'url': '%s/r/%s' % (PUBLIC_BASE or ('https://%s' % host), token),
                                           'expires_in': REMOTE_TOKEN_TTL,

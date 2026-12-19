@@ -12,10 +12,10 @@
 |---|---|---|---|
 | 1 | `BOARD_ID` | `g98-02` | 全局唯一板子编号（递增：`g98-01`, `g98-02`...） |
 | 2 | `BACKEND_TUNNEL_PORT` | `19002` | 阿里云内网反向隧道端口（`172.18.0.1:19002` → 板子 `:8098`） |
-| 3 | `PORTAL_TUNNEL_PORT` | `18890` | prod（`sales-ck`）门户反代端口（多板门户路由时分配，当前单板为 `18889`） |
+| 3 | `PORTAL_TUNNEL_PORT` | `18890` | prod（`sales-ck1`）门户反代端口（多板门户路由时分配，当前单板为 `18889`） |
 | 4 | `EGRESS_PROXIES` | 5 个独立住宅/机房代理 URL | 写入 `/etc/g98/egress.conf`，保证 5 台云手机 IP 隔离 |
 
-> **关于公网门户多板扩展提醒**：当前 `prod`（`sales-ck.kuaihuoyun.com`）的 `ota_server.py` 转发单条隧道 `127.0.0.1:18889`；第 2 块板上线前，只需在 `ota_server.py` 把单上游改成按 `board_id` 查表映射 `18889 / 18890 / ...`（签发 `/r/<token>` 时在 token 记录里附带 `board_id`），后端接口 `POST /api/v1/instances/{name}/portal-link` 契约完全不用变。
+> **关于公网门户多板扩展提醒**：当前 `prod`（`sales-ck1.kuaihuoyun.com`）的 `ota_server.py` 转发单条隧道 `127.0.0.1:18889`；第 2 块板上线前，只需在 `ota_server.py` 把单上游改成按 `board_id` 查表映射 `18889 / 18890 / ...`（签发 `/r/<token>` 时在 token 记录里附带 `board_id`），后端接口 `POST /api/v1/instances/{name}/portal-link` 契约完全不用变。
 
 ---
 

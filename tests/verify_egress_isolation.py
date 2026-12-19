@@ -227,7 +227,7 @@ def main():
     # 8) Host management plane bypass check (public health must remain HTTP 200)
     rc_pub, out_pub, _ = run([
         "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "8",
-        "https://sales-ck.kuaihuoyun.com/health"
+        "https://sales-ck1.kuaihuoyun.com/health"
     ])
     if rc_pub == 0 and out_pub == "200":
         print("[PASS] host_gateway_bypass: HTTP 200")

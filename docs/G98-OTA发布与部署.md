@@ -8,7 +8,7 @@
 - 真机 ROM（oneplus9）走 Android UpdateEngine + A/B 槽，G98 是「宿主 Linux + docker 容器」，A/B 槽不适用，改由 **镜像 tag** 承担版本粒度：
   `g98/redroid-panthor-rt:13-fuxi-vN` → 容器 `wxN` 用 `G98_IMAGE=<tag> /srv/redroid/wx-start.sh N` 启动。
 - 所以「OTA 包」= `docker save | gzip` 出来的镜像 tar.gz；「应用层 OTA」= agent/probe APK 打在镜像层里（也可热更 docker cp，但重建容器会丢）。
-- 发布端复用 prod 已有静态目录：`https://sales-ck.kuaihuoyun.com/rom-ota/g98/{stable,rom}/`（server.py 已把 `/rom-ota/` 映射到 `/opt/workphone-ota`）。
+- 发布端复用 prod 已有静态目录：`https://sales-ck1.kuaihuoyun.com/rom-ota/g98/{stable,rom}/`（server.py 已把 `/rom-ota/` 映射到 `/opt/workphone-ota`）。
 
 ## 2. 发布：g98-release.sh
 

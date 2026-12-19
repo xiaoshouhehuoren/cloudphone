@@ -22,7 +22,7 @@ CONTAINERS = ["wx1", "wx2", "wx3", "wx4", "wx5"]
 REQ_SERVICES = ["g98-camd", "g98-dashboard", "g98-cam-tunnel", "g98-mediamtx", "g98-thermald"]
 OPT_SERVICES = ["g98-facecap-wx1"]
 PUBLIC_HEALTH_URL = os.environ.get(
-    "G98_PUBLIC_HEALTH_URL", "https://sales-ck.kuaihuoyun.com/health"
+    "G98_PUBLIC_HEALTH_URL", "https://sales-ck1.kuaihuoyun.com/health"
 )
 
 

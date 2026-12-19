@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """在 OTA 服务器上给 /opt/workphone-ota/server.py 打上带 Basic 鉴权的 G98 相机代理。
 
-背景：公网 sales-ck.kuaihuoyun.com -> Kong -> prod:80(systemd-socket-proxyd) ->
+背景：公网 sales-ck1.kuaihuoyun.com -> Kong -> prod:80(systemd-socket-proxyd) ->
 127.0.0.1:3001 的 server.py；该机 nginx 处于 inactive，所以只能在 server.py 里做代理。
 板子经 SSH 反向隧道把两个端口映射到 prod 本机（见板子
 /etc/systemd/system/g98-cam-tunnel.service）：

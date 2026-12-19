@@ -14,7 +14,7 @@ PROD_PORT=32409
 PROD_USER=root
 PROD_KEY=/root/.ssh/g98_tunnel_ed25519
 REMOTE_DIR=/opt/workphone-ota/g98
-PUBLIC_BASE=https://sales-ck.kuaihuoyun.com/rom-ota/g98
+PUBLIC_BASE=https://sales-ck1.kuaihuoyun.com/rom-ota/g98
 WORK=/srv/g98-ota
 SIGNER_SHA256=07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
 
