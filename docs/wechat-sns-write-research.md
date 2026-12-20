@@ -79,3 +79,4 @@
 - Agent 新增独立动作 `com.salespartner.workphone.agent.action.SNS_COMMENT`，extras 为 `--el sns_id <long>`、`--es sns_text <text>`；`CapabilityRuntime.commentSnsPost(long, String)` 走 Probe 回调事务 `+31`：`interface token + protocol=3 + long snsId + String text`。`WorkPhoneAgentService` 用既有 `snsWriteThread` 串行化点赞与评论，日志只记录 `text_length`，不打印正文。
 - Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10、删除等未实现。
 - 构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`；签名证书 `07ead975...`。该版本为 WIP，不应被当作生产验收。
+- 离线契约回归 `android/common/tests/agent_probe_contract_test.py` 已覆盖 +30/+31、`ACTION_SNS_LIKE`/`ACTION_SNS_COMMENT`、`likeSnsPost`/`commentSnsPost` 签名、Probe 分支、`fk4.a` 调用、`text_length` 审计字段及“不记录评论正文”约束（提交 `a82bed2`）。
