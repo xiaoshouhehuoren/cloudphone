@@ -51,6 +51,8 @@
 
 - 写操作会改变真实微信账号数据（点赞/评论/发布不可静默回滚），在真机执行前必须得到用户明确授权并指定测试账号/朋友圈内容/文案。
 - 发布还涉及图片/视频上传与隐私范围，建议先做只读浏览分页，再做点赞（单一动作），最后评论、发布。
+- 浏览分页设计（待实现）：`+29` 事务仍先传 protocol=3，若 `dataAvail()>0` 再读 `offset`、`limit`（默认 0/20，limit 限制 1..20）；Probe 按 `ORDER BY createTime DESC, rowid DESC` 跳过 offset 后取 limit，返回 `offset/limit/has_more/returned_posts/total_posts`，保留总条数上限 5000、单页 20、单页正文 96KiB；旧调用不带额外字段仍走第 0 页。
+- Agent 侧新增 `readSnsSnapshot(offset, limit)` 重载和 `SnsCapabilitySnapshot.offset/limit/hasMore` 字段；`ACTION_SNS_READ_SNAPSHOT` 用 `sns_offset`/`sns_limit` extra 触发浏览页，默认仍记录原 `stage=read` 聚合日志。
 - 下一步：
   1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 以及 `h6`/`m4`/`r2` 调用点中定位 op 码与具体参数；
   2. 先补 `SnsCapabilitySnapshot` 解析/截断单元测试与浏览分页协议；
