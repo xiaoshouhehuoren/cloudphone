@@ -44,6 +44,7 @@
 - `SnsLikesTextView` 主要是渲染（`setLikedList`、`setCollapseibleLikeMap`、`setLikedTextTouchListener`、`setOpClickListener`）。
 - `SnsLikesTextView` 自身不包含提交网络请求的明确方法；点赞动作在列表 item 的点击监听器（`SnsTimelineImgBottomBar`、`ImproveSnsTimelineUI` 等）里。
 - 网络层已定位：`com.tencent.mm.plugin.sns.model.r2` = `NetSceneSnsObjectOp`，CGI `/cgi-bin/micromsg-bin/mmsnsobjectop`；构造重载包括 `(long snsId, int op)`、`(long, int, int, String)`、`(long, int, Object)`、`(long, int, nd5.jj6)`。`ui/listener/c` 的 `onSceneEnd` 明确处理 `r2`（如删除评论/点赞后的同步）。`r2` 的 op 码需继续从调用点映射（日志里可见 `op : 9`）。
+- 已确认点赞/取消赞 op：`ui/listener/f.smali` 中若 `storage.w2.e(snsId)` 为真（当前已赞）则构造 `r2(snsId, 6, jj6)`，否则构造 `r2(snsId, 4, jj6)`，随后通过 `modelbase.s1.g(scene)` 提交；即 **op=4 点赞，op=6 取消赞**。`ui/listener/m0` 还出现 op=8（带 Object 的扩展操作），`l0` 出现 op=0x65，需继续区分广告/收藏等非普通点赞。
 - 结论：下一步在 `ImproveSnsTimelineUI`/item 的 `OnClick` 链路找点赞 op 的 model 调用，或考虑更稳定的内部 SNS 逻辑类。
 
 ## 风险与下一步
