@@ -32,6 +32,7 @@
   - `com.tencent.mm.plugin.sns.model.p3` = 上传场景，CGI `/cgi-bin/micromsg-bin/mmsnsupload`，负责图片/媒体上传（`doScene`、`cancel`、`securityVerificationChecked`）。
   - 另外同包还有 `/cgi-bin/micromsg-bin/mmsnstimeline`、`/mmsnssync`、`/mmsnsbatchobjectdetail` 等时间线/同步接口。
 - 结论：发布不是单个静态方法可安全调用；需要理解 `model.y7`/`model.p4` 的加密上传、CDN、草稿、隐私可见范围与风控。未找到可复用的稳定外部 API。
+- 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求；发布能力仍未实现，也没有执行过测试发布。
 
 ### 评论
 
