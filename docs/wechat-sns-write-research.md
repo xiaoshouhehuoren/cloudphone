@@ -12,6 +12,7 @@
 - 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条待发且 `likeFlag` 仍为 0。**只证明进入微信异步队列，未证明服务端成功**。
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。**未发送任何真实评论**，需用户明确提供/授权测试文案后再做实机提交并抓微信回执。
 - 发布仍未实现；wx2 当前 Wi-Fi disabled，点赞队列/评论提交的真实网络结果尚待恢复 Wi-Fi 后确认。
+- 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。这仅证明字段链路可用；当前缓存没有任何已点赞帖，不能替代真实点赞成功验证。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt`。
 
 ## 静态反编译产物
 

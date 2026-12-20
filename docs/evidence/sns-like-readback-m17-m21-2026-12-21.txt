@@ -1,0 +1,41 @@
+SNS interaction readback — Agent 1.15.25-rt-m17 / Probe 1.11.28-rt-m21-probe
+Date: 2026-12-21 01:23–01:24 +08
+Scope: wx2 only; wx1 was not changed.
+
+Purpose
+- Expose WeChat's existing SnsInfo.likeFlag in the read-only SNS snapshot so a
+  future authorised like can be checked for local cache readback.
+- No like, comment or publish was issued in this verification.
+
+Source change
+- Probe WechatSnsSnapshotReader: SELECT now also reads SnsInfo.likeFlag; each
+  post JSON row gets "like_flag" and the aggregate snapshot reports
+  "liked_post_count" (count of rows with non-zero likeFlag in the current read
+  window). Selfcheck/log summary adds "liked_posts".
+- Agent SnsCapabilitySnapshot: parses "liked_post_count" and appends
+  "liked_post_count" -> "liked_posts" in the aggregate log summary.
+- No author name or post text is added to aggregate logs.
+
+Build / sign (WorkPhone certificate SHA-256 07ead975...)
+- Agent unsigned sha256 77f4043dea530adf78681e090bcc492c4e8230105b634ceaf9569a859a5c5edc
+- Agent signed   sha256 6e0403f448b36631c54c74fba2347ff4e6fad327a783df70e6fac63e776c1b5b
+- Probe unsigned sha256 79e5666811a5b20a71e04819acec78dd31f3b164c5912c2bc2d7d3f66e9b0c54
+- Probe signed   sha256 94b800e6aea002b39c9cc5594b9f1c286a9ac7fd063c7f805ddfbfb0b7422f3e
+- Installed versions: Agent 1.15.25-rt-m17 (versionCode 2000053), Probe
+  1.11.28-rt-m21-probe (versionCode 2000054); old wx2 m16/m20 backed up before
+  install under the board /root backup directory.
+
+Observation
+- After wx2 restart, Probe selfcheck (01:23:03):
+  state=ok sources=1 posts=26 authors=9 text_posts=15 liked_posts=0
+  content_bytes=72514 oldest_create_time=1634658914
+  newest_create_time=1797761461 readonly=true plaintext_output=false
+- Agent read-only triggers (existing pagination script, 01:23:46–01:23:56):
+  default read: state=ok returned_posts=20 total_posts=26 liked_posts=0
+  offset=0 limit=5: state=ok returned_posts=5 total_posts=26 liked_posts=0
+  offset=10 limit=5: state=ok returned_posts=5 total_posts=26 liked_posts=0
+  offset=50 limit=5: state=ok returned_posts=0 total_posts=26 liked_posts=0
+- All current cached rows report likeFlag 0, so this run verifies field
+  plumbing/read-only compatibility only; it does not prove a new like result.
+  Actual like/comment network verification remains pending user confirmation
+  to restore wx2 Wi-Fi and an explicit comment text.
