@@ -101,6 +101,8 @@
 
 - 2026-12-20 02:00–02:13 +08:00：修复 RTC 心跳误回收和控制台页面切后台断流。`rtc_reap_idle()` 不再按心跳超时回收已观看且存活的会话，只回收死管道或从未被观看的预热会话（`RTC_FIRST_VIEW` 默认25s）；桌面 PAGE 和移动 MPAGE 在 `document.hidden` 时继续发 `/api/rtc/ping`，`visibilitychange` 不再停流/重连，只有 `pagehide`、切换设备或移动端 WebRTC 最终降级才显式释放 `/api/rtc/stop`。新增 `tests/test_rtc_background_stream.py` 7项，WSL unittest 149项通过，Node PAGE/MPAGE语法检查通过。生产部署 `console3.py` SHA-256 `82d1c88e…`（旧版备份 `/root/console3.py.before-rtc-bg-20261220-020333`，`g98-dashboard` active、8099/8443监听、HTTP200）；wx5实测未观看预热33.3s被回收，观看后停止心跳62.1s仍保留、stop后清空；headless桌面页隐藏后12s RTC active、已收帧2→362、后端仍alive。证据见 `docs/evidence/rtc-background-stream-2026-12-20.txt`。
 
+- 2026-12-20 13:20–13:24 +08:00：微信朋友圈（SNS）可行性与微信 RT 只读实测。wx2 `SnsMicroMsg.db` 明文只读成功（`SnsInfo` 11 条、7 个作者、16 表），证明本地缓存读取可行；APK `com.tencent.mm.plugin.sns` 有 3589 classes/13089 methods，但现有 Agent/Probe/Binder 无 SNS 数据源，需新增只读 SNS 对象与存储适配后才能谈读取。wx1 `WorkPhoneReceiveProbe` 日志 0 条、无 `/data/local/g98/probe.apk`；wx2 probe 已加载但报 `no such table: rcontact` / `full_roster_unavailable` 的旧缺陷。本轮未发送、未加好友、未刷新朋友圈，结论与分阶段路径见 `docs/wechat-rt-readonly-baseline-2026-12-20.md`。
+
 ## 许可
 
 内部工程记录，按现状提供。

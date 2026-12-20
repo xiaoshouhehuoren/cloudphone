@@ -1,0 +1,83 @@
+WeChat RT 只读实测证据 — 2026-12-20 13:20–13:24 +08:00
+================================================================
+
+范围：只读查询（docker exec、/proc、文件列表、logcat -d、SQLite mode=ro、GET /api/v1/health/check）。
+未发送消息、未加好友、未调用任何发送/写入接口、未刷新朋友圈。
+
+A. 实例/登录态（/api/v1/instances?detail=1 摘要）
+------------------------------------------------
+wx1: wechat.logged_in=true  state=logged_in  versionName=8.0.79 versionCode=3200
+     agent.enrolled=false agent_version=1.15.13-rt-m5 probe_version=1.11.17-rt-m5-probe rt_mode=pure_rt_v2 api_base=null
+     top_activity=com.tencent.mm/.ui.LauncherUI
+wx2: wechat.logged_in=true  state=logged_in  versionName=8.0.79 versionCode=3200
+     agent 同上
+wx3: wechat.logged_in=false state=logged_out ; wx4 同上 ; wx5 同上
+所有五个实例：agent.enrolled=false
+
+B. 微信文件与数据库（/srv/vmdata/wxN 挂 /data）
+---------------------------------------------------
+wx1: MicroMsg hash=9780bcfbd8ffbe9a3196010896f4d6fb
+     EnMicroMsg.db 881664 bytes mtime 2026-12-15 18:08:35
+     SnsMicroMsg.db 159744 bytes mtime 2026-12-15 18:08:35
+     SnsInfo/SnsComment/SnsMedia 等均 0 行
+wx2: MicroMsg hash=d769ef035c739c86a5effb69efbd0195
+     EnMicroMsg.db 3120128 bytes mtime 2026-12-20 13:09:...
+     SnsMicroMsg.db 368640 bytes mtime 2026-12-20 01:09:53
+     SnsInfo (11,7,1663490827,1797697419)   # count, distinct userName, min createTime, max createTime
+     SnsComment 0; SnsMedia 0; snsExtInfo3 5; SnsWsFoldGroupDetail 4; adsnsinfo 1; SnsCover 1; AdPullRecordsInfo 1
+     SnsInfo type counts: (1,5),(3,4),(7,1),(28,1)
+     SnsInfo min/max time: 2022-09-18T16:47:07 -> 2026-12-20T00:23:39
+     16 tables: SnsInfo,SnsComment,SnsMedia,snsExtInfo3,SnsWsFoldGroupDetail,snsTagInfo2,...
+     SnsInfo columns include: snsId,userName,localFlag,createTime,type,content,attrBuf,postBuf,subType,...
+     content BLOB contains readable text/URLs (未做协议解码)
+
+打开方式与限制：
+  host python sqlite3 URI: file:<path SnsMicroMsg.db>?mode=ro  -> 成功（上述查询）
+  EnMicroMsg.db -> sqlite3.DatabaseError: file is not a database
+  docker exec wx1 sqlite3 -readonly EnMicroMsg.db -> 退出 134 core dumped
+  结论：EnMicroMsg.db 加密不可直接读；SnsMicroMsg.db 是独立明文库。
+
+C. RT Probe 日志摘要（logcat -d -v brief，grep）
+----------------------------------------------------
+wx1: SalesPartner-HookRuntime 120 条；WorkPhoneReceiveProbe 0 条
+     含: "package manager cannot see probe, trying staged copy"
+         "android.content.pm.PackageManager$NameNotFoundException: com.salespartner.workphone.wechatprobe"
+         "probe apk resolved: /product/app/WorkPhoneWechatProbe/WorkPhoneWechatProbe.apk"
+     /data/local/g98/probe.apk 不存在；/system_ext/etc/salespartner/rt.dex 存在 9924 bytes
+wx2: SalesPartner-HookRuntime 2047 条
+     roster_state=read_failed ... SQLiteException message=no such table: rcontact (code 1, errno 0)  1401 条
+     probe_state=degraded_transient reason=full_roster_unavailable                     186 条
+     binder_state=rebind_skipped reason=auth_required_roster                          186 条
+     roster_state=submit_unavailable reason=binder_not_authenticated                  186 条
+     /data/local/g98/probe.apk 168468 bytes md5 79fe080c54cbf881a3b57af4a1a95ab9
+     探针 package=com.salespartner.workphone.wechatprobe versionName 1.11.17-rt-m5-probe versionCode 2000038
+
+D. auth_info_key_prefs.xml（只报字段名/长度，不输出值）
+--------------------------------------------------------
+wx1: server_id (存在), _auth_key length 454
+wx2: server_id (存在), _auth_key length 450
+
+E. /api/v1/health/check 摘要
+------------------------------
+overall FAIL; fail_count 2; warn_count 2
+FAIL: host service:g98-cam-tunnel inactive
+WARN: host service_opt:g98-facecap-wx1 inactive
+PASS: g98-camd active, g98-dashboard active, g98-mediamtx active, g98-thermald active
+PASS: 各 wx1–wx5 container/boot_completed/wechat_pid/camera_devices2/sensors_*.
+
+F. APK 静态（微信 8.0.79 / 3200，apkanalyzer dex packages --defined-only）
+--------------------------------------------------------------------------
+com.tencent.mm.plugin.sns: 3589 classes, 13089 methods
+top subpackages: storage.AdLandingPagesStorage 378; ui.improve 233; ui.widget 215; ad.landingpage 200;
+                 ui.item 129; ad.widget 125; ui.listener 64; ui.wsfold 62
+keyword class hits: SnsInfo 17 (incl. storage.SnsInfo, storage.AdSnsInfo, ui.SnsInfoFlip),
+                    SnsComment 122; SnsMsg 6; SnsObject 2
+candidate classes: com.tencent.mm.plugin.sns.storage.SnsInfo, com.tencent.mm.plugin.sns.storage.AdSnsInfo,
+                   com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI, com.tencent.mm.plugin.sns.ui.SnsMsgUI,
+                   com.tencent.mm.plugin.sns.ui.SnsCommentFooter
+Sns-related protobuf: com.tencent.mm.protocal.protobuf.TimeLineObject
+
+G. 未执行
+----------
+未调用任何 WeChat 发送/写入/加好友/备注/文件接口；未打开或刷新朋友圈；未调用朋友圈 UI。
+一切写能力需单独授权后再评估。
