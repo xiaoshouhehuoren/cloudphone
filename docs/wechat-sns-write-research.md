@@ -5,9 +5,9 @@
 
 ## 当前已完成
 
-- Probe m16：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson()`。
-- Agent m13：`CapabilityRuntime.readSnsSnapshot()`、`SnsCapabilitySnapshot`、`SnsCapabilityRuntime`、`ACTION_SNS_READ_SNAPSHOT`。
-- wx2 真机验证 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`。
+- Probe m17：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson(offset, limit)`，支持 0/20 默认页和 offset/limit 分页。
+- Agent m14：`CapabilityRuntime.readSnsSnapshot(offset, limit)`、`SnsCapabilitySnapshot`（含 offset/limit/hasMore）、`SnsCapabilityRuntime.browse()`、`ACTION_SNS_READ_SNAPSHOT` 的 `sns_offset`/`sns_limit` extras。
+- wx2 真机验证 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`；分页 offset=0/10/50 均已验证。
 - 提交：app `8a445c4`；cloudphone 文档 `4adad0b`（本地待推）。
 
 ## 静态反编译产物
@@ -37,6 +37,8 @@
   - 大量代码是表情键盘、IME 能力、图片评论选择，真正的提交逻辑继续下沉到 obfuscated 类。
 - `SnsCommentDetailUI`、`SnsCommentUI`、`SnsCommentFooter`、`SnsCommentDetailUI$CommentListAdapter` 等负责列表/输入 UI。
 - 网络层已定位：`com.tencent.mm.plugin.sns.model.o2` = `NetSceneSnsComment`，CGI `/cgi-bin/micromsg-bin/mmsnscomment`，构造为 `(nd5.qi6, String, int)`；管理/重试类为 `model.h6`、`model.m4`，它们会创建并提交 `o2`。还有 `mmsnsadcomment`（广告评论）。
+- smali 请求字段（`/tmp/sns12smali/com/tencent/mm/plugin/sns/model/o2.smali:32-326`）：构造器创建 `modelbase.l`，请求为 `nd5.kj6`、响应为 `nd5.lj6`，路径 `/cgi-bin/micromsg-bin/mmsnscomment`，`modelbase.l` 的 scene/type/version 字段为 `0xd5 / 0x64 / 0x3b9aca64`；`kj6.d` 写 `nd5.qi6` feed/comment 上下文，`kj6.e` 写第二个 String 参数（评论正文），`o2.e` 也保存该正文，`o2.g=qi6`、`o2.f=qi6.f.pi6.h`（评论目标关联字段）、`o2.n=第三个 int`。`kj6.i` 写 `buildClientCtxReportBuffer` 生成的客户端上下文字符串，`kj6.g` 写 `SnsCopyStateSave/data.a1.i()` 派生的粘贴状态串，`kj6.f` 初始化为 `nd5.y46`（响应 SnsObject 在 `doScene/onGYNetEnd` 填写），`o2.m` 保存响应 `SnsObject`，`o2.i` 为 `SnsInfo`。第三个 int 在构造上下文中只映射为 `comment_scene` 上报值（0→1、1→2、否则 0），实际业务语义仍需继续追踪调用点。
+- 调用点：`model/h6.smali` 853-855、1636-1638、2116-2118 与 `model/m4.smali` 1106-1114、1732-1740 均 `new o2` 后构造 `(qi6, String, int)`；尚未把这四处映射到具体 UI 触发者和 reply-to 结构。
 - 结论：需继续跟踪 `SnsCommentFooter` 的 `vg`/`tu` 回调与 `SnsComment` 存储变更，区分普通文本评论与图片/表情评论。
 
 ### 点赞
@@ -56,6 +58,6 @@
 - 已构建并真机验证：Agent `1.15.22-rt-m14` versionCode 2000050 unsigned sha256 `c1ac21...` signed `8ed68c...`；Probe `1.11.24-rt-m17-probe` versionCode 2000050 unsigned `2cf72e...` signed `50848d...`；签名证书 `07ead975...`；契约测试通过。
 - wx2 真机验证（2026-12-20 20:41–20:42，wx1 保持 m13/m16 未动）：重装 Agent m14 + Probe m17 并重启，`probe_state=ready version=1.11.24-rt-m17-probe`，`sns_snapshot_selfcheck state=ok sources=1 posts=14 authors=7 text_posts=11 content_bytes=56264`。默认 `ACTION_SNS_READ_SNAPSHOT`：`stage=read returned_posts=14 total_posts=14 offset=0 limit=20 has_more=false truncated=false`；extras `offset=0 limit=5`：`stage=browse returned_posts=5 has_more=true truncated=true`；`offset=10 limit=5`：`returned_posts=4 has_more=false truncated=false`；`offset=50 limit=5`：`returned_posts=0 total_posts=14 has_more=false`。触发后 Agent `1.15.22-rt-m14`、Probe m17、微信进程仍在，无 FATAL；wx1 未改动。证据见 `docs/evidence/sns-capability-pagination-m14-m17-2026-12-20.txt`。
 - 下一步：
-  1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 以及 `h6`/`m4`/`r2` 调用点中定位 op 码与具体参数；
-  2. 先补 `SnsCapabilitySnapshot` 解析/截断单元测试与浏览分页协议；
-  3. 设计写操作 Agent 命令通道（确认、幂等、结果回执、审计），再逐步实现。
+  1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 调用点映射 `h6`/`m4`/`r2` 的具体触发参数（尤其是评论 reply-to 与发布媒体/可见范围）；
+  2. 现状：只读分页已可用；浏览原始正文经认证 Binder 返回但 Agent 尚未输出给调用方，写操作仍无 Agent 命令/确认/幂等/审计通道；
+  3. 设计写操作 Agent 命令通道（确认、幂等、结果回执、审计），获得用户指定账号/朋友圈/文案授权后先在 wx2 实施单一步骤验证。
