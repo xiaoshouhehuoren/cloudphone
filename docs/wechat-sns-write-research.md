@@ -24,6 +24,10 @@
   - 引用最多的 SNS model：`model.y7`（23 次）、`model.p4`（12 次）、`storage.c2`（6 次）、`model.i8`（4 次）。
   - 有 `Ksnsupload_appid`、`Ksnsupload_type`、`Ksnsupload_canvas_info`、`Ksnsupload_source`、`sns_upload_is_cancel_save_draft` 等 Intent/上报键；说明发布走 UI + 大量图片/草稿/上报逻辑。
   - 辅助类：`SnsUploadSayFooter`、`SnsUploadV2SayFooter`、`AbsSnsUploadSayFooter`、`SnsUploadV2EditText`、`SnsUploadConfigView`、`SnsUploadUI$14`（1290 bytes）、`SnsUploadUI$8` 等。
+- 网络层已定位：
+  - `com.tencent.mm.plugin.sns.model.s2` = `NetSceneSnsPost`，CGI `/cgi-bin/micromsg-bin/mmsnspost`；构造函数有 18 个参数（文字、可见范围、`TimeLineObject`、媒体列表、位置等）。
+  - `com.tencent.mm.plugin.sns.model.p3` = 上传场景，CGI `/cgi-bin/micromsg-bin/mmsnsupload`，负责图片/媒体上传（`doScene`、`cancel`、`securityVerificationChecked`）。
+  - 另外同包还有 `/cgi-bin/micromsg-bin/mmsnstimeline`、`/mmsnssync`、`/mmsnsbatchobjectdetail` 等时间线/同步接口。
 - 结论：发布不是单个静态方法可安全调用；需要理解 `model.y7`/`model.p4` 的加密上传、CDN、草稿、隐私可见范围与风控。未找到可复用的稳定外部 API。
 
 ### 评论
@@ -32,12 +36,14 @@
   - 入口 `public static J(Context,Object,boolean,String,int,String,long)`；内部引用 `ja6.f0`、`fk4.a`、`tu5.i`、`SnsCmt...` 表情/图片评论组件。
   - 大量代码是表情键盘、IME 能力、图片评论选择，真正的提交逻辑继续下沉到 obfuscated 类。
 - `SnsCommentDetailUI`、`SnsCommentUI`、`SnsCommentFooter`、`SnsCommentDetailUI$CommentListAdapter` 等负责列表/输入 UI。
+- 网络层已定位：`com.tencent.mm.plugin.sns.model.o2` = `NetSceneSnsComment`，CGI `/cgi-bin/micromsg-bin/mmsnscomment`，构造为 `(nd5.qi6, String, int)`；管理/重试类为 `model.h6`、`model.m4`，它们会创建并提交 `o2`。还有 `mmsnsadcomment`（广告评论）。
 - 结论：需继续跟踪 `SnsCommentFooter` 的 `vg`/`tu` 回调与 `SnsComment` 存储变更，区分普通文本评论与图片/表情评论。
 
 ### 点赞
 
 - `SnsLikesTextView` 主要是渲染（`setLikedList`、`setCollapseibleLikeMap`、`setLikedTextTouchListener`、`setOpClickListener`）。
 - `SnsLikesTextView` 自身不包含提交网络请求的明确方法；点赞动作在列表 item 的点击监听器（`SnsTimelineImgBottomBar`、`ImproveSnsTimelineUI` 等）里。
+- 网络层已定位：`com.tencent.mm.plugin.sns.model.r2` = `NetSceneSnsObjectOp`，CGI `/cgi-bin/micromsg-bin/mmsnsobjectop`；构造重载包括 `(long snsId, int op)`、`(long, int, int, String)`、`(long, int, Object)`、`(long, int, nd5.jj6)`。`ui/listener/c` 的 `onSceneEnd` 明确处理 `r2`（如删除评论/点赞后的同步）。`r2` 的 op 码需继续从调用点映射（日志里可见 `op : 9`）。
 - 结论：下一步在 `ImproveSnsTimelineUI`/item 的 `OnClick` 链路找点赞 op 的 model 调用，或考虑更稳定的内部 SNS 逻辑类。
 
 ## 风险与下一步
@@ -45,6 +51,6 @@
 - 写操作会改变真实微信账号数据（点赞/评论/发布不可静默回滚），在真机执行前必须得到用户明确授权并指定测试账号/朋友圈内容/文案。
 - 发布还涉及图片/视频上传与隐私范围，建议先做只读浏览分页，再做点赞（单一动作），最后评论、发布。
 - 下一步：
-  1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` smali 中定位 op 调用与 model 方法；
+  1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 以及 `h6`/`m4`/`r2` 调用点中定位 op 码与具体参数；
   2. 先补 `SnsCapabilitySnapshot` 解析/截断单元测试与浏览分页协议；
   3. 设计写操作 Agent 命令通道（确认、幂等、结果回执、审计），再逐步实现。
