@@ -13,6 +13,10 @@ IMG=${G98_IMAGE:-g98/redroid-panthor-rt:13-fuxi-v14}
 # product/build.prop/DT/proc/battery/camera/sensor metadata to the selected profile.
 PROFILE=${G98_DEVICE_PROFILE:-rubens}
 W=1080; H=2400; DPI=440; FPS=${G98_DISPLAY_FPS:-120}
+# Mesa panvk (vulkan.panfrost.so) deadlocks WeChat Flutter Impeller in
+# drmSyncobjTimelineWait; disable container Vulkan by default so Flutter falls
+# back cleanly to Panfrost GLES. Set G98_ENABLE_VULKAN=1 to re-enable.
+ENABLE_VULKAN=${G98_ENABLE_VULKAN:-0}
 MANUFACTURER=Xiaomi
 case "$PROFILE" in
   rubens|k50)
@@ -85,11 +89,15 @@ create() {
   # ro.boot.redroid_net_dns1 出现在 getprop 里，等于把容器引擎名暴露给任何能读属性的
   # App（风控 leak.strings 直接命中）。AOSP 的 DNS 由 DHCP/网络代理下发。
   # argv 是反斜杠续行的，续行中间不能插入注释行，否则命令会在此处断开。
+  local -a vk_args=()
+  if [ "$ENABLE_VULKAN" = "1" ]; then
+    vk_args=(ro.hardware.vulkan=mali)
+  fi
   docker run -d -e "G98_REQUIRE_RO=$image_locked" --name "$C" --hostname "$C" --privileged --security-opt label=disable --cap-add SYS_NICE --entrypoint /data/pivot-init --mac-address "$M" -v "${G98_SERVE_ROOT:-/srv/vmdata}/$C:/data" -v "/srv/rootfs/$C/rootfs.ext4:/root.img" -v /run/cam_ts:/data/local/tmp/.cam_ts:ro --device /dev/dri --memory 5632m --memory-swap 7680m "$IMG" \
     androidboot.hardware="$PLATFORM" \
     androidboot.display_width="$W" androidboot.display_height="$H" androidboot.display_dpi="$DPI" androidboot.display_fps="$FPS" \
     androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.veritymode=enforcing androidboot.selinux=enforcing \
-    ro.hardware.gralloc="$PLATFORM" ro.hardware.egl=mali ro.hardware.vulkan=mali ro.hw_timeout_multiplier=10 \
+    ro.hardware.gralloc="$PLATFORM" ro.hardware.egl=mali ${vk_args[@]+"${vk_args[@]}"} ro.hw_timeout_multiplier=10 \
     ro.product.model="$MODEL" ro.product.brand="$BRAND" ro.product.manufacturer="$MANUFACTURER" ro.product.device="$DEVICE" ro.product.name="$NAME" \
     ro.product.board="$DEVICE" ro.board.platform="$PLATFORM" \
     ro.build.flavor="$FLAVOR" ro.build.product="$DEVICE" ro.build.type=user ro.build.tags=release-keys \
