@@ -1,0 +1,54 @@
+wx2 SNS comment WIP — Agent m16 / Probe m20
+Captured 2026-12-21 00:55 +08:00
+
+Scope
+- Only wx2 was changed. wx1 stayed on its existing installation.
+- No non-empty comment was sent to WeChat. The only device call used an empty
+  sns_text and was rejected by Agent validation before reaching WeChat.
+- This is a WIP implementation record, not production acceptance of comment
+  publishing. wx2 virtual Wi-Fi was disabled and cannot confirm network delivery.
+
+Artifacts (built from app repo android/common)
+- Agent unsigned: workphone-agent-1.15.24-rt-m16-unsigned.apk
+  sha256 7e86e549fb78636fa2853502a6d4bd3c6c424b10f732c288ea537227ce78c145
+  versionCode=2000052 versionName=1.15.24-rt-m16
+- Agent workphone-signed: agent-1.15.24-rt-m16-workphone-signed.apk
+  sha256 a614527073c6da82c127f9c0781df8f19732a8516dcc90644b26a4814c573449
+- Probe unsigned: workphone-probe-1.11.27-rt-m20-probe-unsigned.apk
+  sha256 5cea9a5f16ed310f10f08f5ec30c4bf7f508756346b0a39a6c74cd9da0614b4e
+  versionCode=2000053 versionName=1.11.27-rt-m20-probe
+- Probe workphone-signed: probe-1.11.27-rt-m20-probe-workphone-signed.apk
+  sha256 7a29469772e948b696e65acff6cced04fe5f4ab269f541af3bbf22c08392fece
+- Signer certificate SHA-256:
+  07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+
+Install and startup (wx2)
+- Backed up previous Agent m15 and Probe m19 APKs under:
+  /root/backup-wx2-agent-m15-probe-m19-before-m16m20-20261221-0045
+- Installed signed Agent/Probe and copied Probe APK to /data/local/g98/probe.apk;
+  both package path and staged copy hashes were 7a29469772e948b696e65acff6cced04fe5f4ab269f541af3bbf22c08392fece.
+- After restart, boot_completed=1 and package versions:
+  Agent   versionCode=2000052 versionName=1.15.24-rt-m16
+  Probe   versionCode=2000053 versionName=1.11.27-rt-m20-probe
+- Probe startup log:
+  probe_build_marker=TS199-SR16K-B19
+  probe_state=ready version=1.11.27-rt-m20-probe build_marker=TS199-SR16K-B19
+  binder_protocol=3 wechat_build=8079_3200
+- Read-only selfcheck after startup:
+  sns_snapshot_selfcheck state=ok sources=1 posts=26 authors=9
+  text_posts=15 content_bytes=72514 readonly=true plaintext_output=false
+
+Agent-side invalid-request self-test
+- Trigger: am startservice -a com.salespartner.workphone.agent.action.SNS_COMMENT
+  with sns_id=-3374282455202852185 and no sns_text extra.
+- Log: WorkPhoneSns: sns_write_stage=rejected reason=invalid_sns_comment_request
+- wx2 WeChat process remained pid 2676.
+- wx2 snsAsyncQueue.data remained 63 bytes, mtime 2026-12-21 00:03:40
+  (the same 3 queued test likes; the invalid comment did not change it).
+
+Implementation surface
+- Agent: WorkPhoneAgentService.ACTION_SNS_COMMENT and requestSnsComment;
+  CapabilityRuntime.commentSnsPost / TRANSACTION_EXECUTE_SNS_COMMENT (+31).
+- Probe: AgentCommandCallbackBinder comment transaction; WechatSnsWriter.commentJson
+  / commentOnMain using fk4.a text carrier, h6.n type=2 and non-null jj6 as queued.
+- Source changes were not committed at capture time; see the subsequent repo commit.

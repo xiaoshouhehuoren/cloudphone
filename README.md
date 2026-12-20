@@ -107,6 +107,8 @@
 
 - 2026-12-20 20:07–20:16 +08:00：朋友圈只读能力接入 Agent 侧独立 SNS 通道（第一阶段）。新增 `TRANSACTION_QUERY_SNS_SNAPSHOT`（Binder +29），Probe m16 从微信进程只读返回 `sns.snapshot.v1` JSON（最多 20 条、正文约 96KiB 上限、日志不输出正文/作者）；Agent m13 新增 `SnsCapabilityRuntime`/`SnsCapabilitySnapshot` 和 `SNS_READ_SNAPSHOT` 触发动作。wx2 实测 `state=ok returned_posts=14 total_posts=14 authors=7 text_posts=11 content_bytes=56264 truncated=false`；wx1 Probe 空缓存 `posts=0`，wx1 Agent 未入网所以无 Agent 侧日志。尚未接 Channel/服务端，点赞、评论、发布等写能力尚未实现。证据见 `docs/evidence/wechat-sns-agent-channel-m13-2026-12-20.txt`。
 
+- 2026-12-21 00:39–00:55 +08:00：朋友圈评论 WIP 代码与自测。Agent m16（`1.15.24-rt-m16`，versionCode 2000052）/ Probe m20（`1.11.27-rt-m20-probe`，versionCode 2000053）新增 `ACTION_SNS_COMMENT`、Binder 回调 `+31`、`CapabilityRuntime.commentSnsPost` 与 `WechatSnsWriter.commentJson`（`fk4.a` 正文载体、`h6.n type=2`，以非空 `jj6` 判入队）；已安装 wx2，wx1 未动。只做了空文本无效请求自测（Agent 拒绝、未触达微信，snsAsyncQueue.data 未变），**未发送真实评论**；wx2 Wi-Fi 仍 disabled，点赞队列未获服务端确认。构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`，研究与后续步骤见 `docs/wechat-sns-write-research.md`。发布仍未实现。
+
 ## 许可
 
 内部工程记录，按现状提供。

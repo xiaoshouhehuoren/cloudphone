@@ -5,13 +5,13 @@
 
 ## 当前已完成
 
-- Probe m17：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson(offset, limit)`，支持 0/20 默认页和 offset/limit 分页。
-- Agent m14：`CapabilityRuntime.readSnsSnapshot(offset, limit)`、`SnsCapabilitySnapshot`（含 offset/limit/hasMore）、`SnsCapabilityRuntime.browse()`、`ACTION_SNS_READ_SNAPSHOT` 的 `sns_offset`/`sns_limit` extras。
-- wx2 真机验证 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`；分页 offset=0/10/50 均已验证。
-- 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`（本地待推）。
-- 点赞 WIP 提交：app `47f8509`（本地待推）；wx2 测试版本 Agent `1.15.23-rt-m15` / Probe `1.11.26-rt-m19-probe`。
-- 点赞（仅 wx2，2026-12-21）：Probe `1.11.26-rt-m19-probe` / Agent `1.15.23-rt-m15` 已装 wx2，wx1 未动；wx2 触发点赞返回 `sns_like state=submitted queued=true`，微信 `snsAsyncQueue.data` 有 3 条待发记录且 `likeFlag` 仍为 0。**只证明微信接受进本机异步队列，未证明服务端点赞成功**；wx2 当前 Wi-Fi disabled，无外网/DNS，Agent `UnknownHostException` 亦由此而来，需恢复 Wi-Fi 后重验。
-- 评论、发布仍未实现；wx2 的真实点赞结果尚待网络恢复后确认。
+- Probe m20：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson(offset, limit)`，支持 0/20 默认页和 offset/limit 分页；新增 +31 文字评论 WIP。
+- Agent m16：`CapabilityRuntime.readSnsSnapshot(offset, limit)`、`SnsCapabilitySnapshot`（含 offset/limit/hasMore）、`SnsCapabilityRuntime.browse()`、`ACTION_SNS_READ_SNAPSHOT` 的 `sns_offset`/`sns_limit` extras；新增 `ACTION_SNS_COMMENT` / `commentSnsPost` WIP。
+- wx2 真机只读验证：早期 m14/m17 为 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`，分页 offset=0/10/50 已验；m16/m20 重启后自检为 `state=ok sources=1 posts=26 authors=9 text_posts=15 content_bytes=72514`，后续评论测试须以实时 `SnsInfo` 目标为准。
+- 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`。
+- 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条待发且 `likeFlag` 仍为 0。**只证明进入微信异步队列，未证明服务端成功**。
+- 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`，队列文件未改变。**未发送任何真实评论**，需用户明确提供/授权测试文案后再做实机提交并抓微信回执。
+- 发布仍未实现；wx2 当前 Wi-Fi disabled，点赞队列/评论提交的真实网络结果尚待恢复 Wi-Fi 后确认。
 
 ## 静态反编译产物
 
@@ -73,3 +73,9 @@
 - 打开该联系人相册后，微信本地 `SnsMicroMsg.db` 快照更新为 25 条、8 个作者，其中 `wair56` 11 条；8 位作者含 `wair56`、`wxid_1lxq9djn37g922`、`lamwill`、`wxid_cwm1m5qkp1621`、`wxid_5kglzdh9hd9k22`、`wxid_6eg7mpu3hmja22`、`wxid_hytw4mbigkmy22`、`wxid_ltt63v8nwltx21`。写测试必须先按 `user_name = wair56` 定位目标，再按 `sns_id` 精确指定帖子。
 - 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。真实点赞/评论/发布尚未执行。
 - 临时 Agent `1.15.23-rt-m15` 仅用于本机只读别名定位，现已从备份恢复 wx2 到 `1.15.22-rt-m14`（Probe 保持 `1.11.24-rt-m17-probe`），app 工作区已还原为干净的 `d234619`；wx1 未改动（`m13/m16`）。正式写能力实现前不得重新安装该诊断版本。
+
+## 评论 WIP（2026-12-21）
+
+- Agent 新增独立动作 `com.salespartner.workphone.agent.action.SNS_COMMENT`，extras 为 `--el sns_id <long>`、`--es sns_text <text>`；`CapabilityRuntime.commentSnsPost(long, String)` 走 Probe 回调事务 `+31`：`interface token + protocol=3 + long snsId + String text`。`WorkPhoneAgentService` 用既有 `snsWriteThread` 串行化点赞与评论，日志只记录 `text_length`，不打印正文。
+- Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10、删除等未实现。
+- 构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`；签名证书 `07ead975...`。该版本为 WIP，不应被当作生产验收。
