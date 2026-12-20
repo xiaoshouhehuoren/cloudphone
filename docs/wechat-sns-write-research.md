@@ -1,4 +1,4 @@
-# 微信 8.0.79 朋友圈写能力静态分析（2026-12-20，WIP）
+# 微信 8.0.79 朋友圈写能力静态分析（2026-12-21，WIP）
 
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布。
 本文件只记录只读反编译结论，不构成写能力已完成。
@@ -8,7 +8,10 @@
 - Probe m17：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson(offset, limit)`，支持 0/20 默认页和 offset/limit 分页。
 - Agent m14：`CapabilityRuntime.readSnsSnapshot(offset, limit)`、`SnsCapabilitySnapshot`（含 offset/limit/hasMore）、`SnsCapabilityRuntime.browse()`、`ACTION_SNS_READ_SNAPSHOT` 的 `sns_offset`/`sns_limit` extras。
 - wx2 真机验证 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`；分页 offset=0/10/50 均已验证。
-- 提交：app `8a445c4`；cloudphone 文档 `4adad0b`（本地待推）。
+- 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`（本地待推）。
+- 点赞 WIP 提交：app `47f8509`（本地待推）；wx2 测试版本 Agent `1.15.23-rt-m15` / Probe `1.11.26-rt-m19-probe`。
+- 点赞（仅 wx2，2026-12-21）：Probe `1.11.26-rt-m19-probe` / Agent `1.15.23-rt-m15` 已装 wx2，wx1 未动；wx2 触发点赞返回 `sns_like state=submitted queued=true`，微信 `snsAsyncQueue.data` 有 3 条待发记录且 `likeFlag` 仍为 0。**只证明微信接受进本机异步队列，未证明服务端点赞成功**；wx2 当前 Wi-Fi disabled，无外网/DNS，Agent `UnknownHostException` 亦由此而来，需恢复 Wi-Fi 后重验。
+- 评论、发布仍未实现；wx2 的真实点赞结果尚待网络恢复后确认。
 
 ## 静态反编译产物
 
@@ -45,9 +48,10 @@
 
 - `SnsLikesTextView` 主要是渲染（`setLikedList`、`setCollapseibleLikeMap`、`setLikedTextTouchListener`、`setOpClickListener`）。
 - `SnsLikesTextView` 自身不包含提交网络请求的明确方法；点赞动作在列表 item 的点击监听器（`SnsTimelineImgBottomBar`、`ImproveSnsTimelineUI` 等）里。
-- 网络层已定位：`com.tencent.mm.plugin.sns.model.r2` = `NetSceneSnsObjectOp`，CGI `/cgi-bin/micromsg-bin/mmsnsobjectop`；构造重载包括 `(long snsId, int op)`、`(long, int, int, String)`、`(long, int, Object)`、`(long, int, nd5.jj6)`。`ui/listener/c` 的 `onSceneEnd` 明确处理 `r2`（如删除评论/点赞后的同步）。`r2` 的 op 码需继续从调用点映射（日志里可见 `op : 9`）。
-- 已确认点赞/取消赞 op：`ui/listener/f.smali` 中若 `storage.w2.e(snsId)` 为真（当前已赞）则构造 `r2(snsId, 6, jj6)`，否则构造 `r2(snsId, 4, jj6)`，随后通过 `modelbase.s1.g(scene)` 提交；即 **op=4 点赞，op=6 取消赞**。`ui/listener/m0` 还出现 op=8（带 Object 的扩展操作），`l0` 出现 op=0x65，需继续区分广告/收藏等非普通点赞。
-- 结论：下一步在 `ImproveSnsTimelineUI`/item 的 `OnClick` 链路找点赞 op 的 model 调用，或考虑更稳定的内部 SNS 逻辑类。
+- 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
+- 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
+- 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
+- 下一步：先恢复 wx2 的虚拟 Wi-Fi（当前 phy 缺失，需 `g98-wifi-rebuild.sh`，会短暂影响所有实例，需用户确认），再看 `snsAsyncQueue.data` 是否被消费、帖子 `likeFlag` 是否变 1 并抓服务端/微信回执；未验证前不得宣称点赞成功。评论、发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路。
 
 ## 风险与下一步
 
