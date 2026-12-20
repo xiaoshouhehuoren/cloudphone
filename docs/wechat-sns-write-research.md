@@ -61,3 +61,11 @@
   1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 调用点映射 `h6`/`m4`/`r2` 的具体触发参数（尤其是评论 reply-to 与发布媒体/可见范围）；
   2. 现状：只读分页已可用；浏览原始正文经认证 Binder 返回但 Agent 尚未输出给调用方，写操作仍无 Agent 命令/确认/幂等/审计通道；
   3. 设计写操作 Agent 命令通道（确认、幂等、结果回执、审计），获得用户指定账号/朋友圈/文案授权后先在 wx2 实施单一步骤验证。
+
+## wx2 目标联系人确认（2026-12-20）
+
+- 用户明确授权仅使用 wx2 的联系人 Rosetta（朋友圈界面显示名 `Rosetta`）测试其朋友圈操作；不得操作缓存里的其他七位作者。
+- 通过临时本机诊断（仅在 wx2 安装后已还原）对齐 wx2 加密通讯录与微信号：显示名/昵称 `Rosetta` → `wechatUsername=wair56`，资料页同时显示微信号 `wair56`、昵称 `Rosetta`（浙江杭州）。
+- 打开该联系人相册后，微信本地 `SnsMicroMsg.db` 快照更新为 25 条、8 个作者，其中 `wair56` 11 条；8 位作者含 `wair56`、`wxid_1lxq9djn37g922`、`lamwill`、`wxid_cwm1m5qkp1621`、`wxid_5kglzdh9hd9k22`、`wxid_6eg7mpu3hmja22`、`wxid_hytw4mbigkmy22`、`wxid_ltt63v8nwltx21`。写测试必须先按 `user_name = wair56` 定位目标，再按 `sns_id` 精确指定帖子。
+- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。真实点赞/评论/发布尚未执行。
+- 临时 Agent `1.15.23-rt-m15` 仅用于本机只读别名定位，现已从备份恢复 wx2 到 `1.15.22-rt-m14`（Probe 保持 `1.11.24-rt-m17-probe`），app 工作区已还原为干净的 `d234619`；wx1 未改动（`m13/m16`）。正式写能力实现前不得重新安装该诊断版本。
