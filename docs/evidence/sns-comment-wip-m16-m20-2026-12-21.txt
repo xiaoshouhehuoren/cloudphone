@@ -46,6 +46,17 @@ Agent-side invalid-request self-test
 - wx2 snsAsyncQueue.data remained 63 bytes, mtime 2026-12-21 00:03:40
   (the same 3 queued test likes; the invalid comment did not change it).
 
+Declared non-existent-post self-test (safe Binder/reflection probe)
+- Trigger: same action with sns_id=9223372036854775807 and a harmless probe text.
+- Probe log: sns_comment state=post_not_found sns_id=9223372036854775807
+  text_length=14 error_class=
+- Agent log: sns_write_comment stage=result sns_id=9223372036854775807
+  text_length=14 state=post_not_found queued=false error_class=
+- wx2 WeChat process stayed pid 2531 and snsAsyncQueue.data stayed 63 bytes with
+  the same mtime, proving the declared path reached f2.l2 but did not call h6.n.
+- The Agent/Probe contract, Binder transaction +31 and f2.l2 lookup are exercised;
+  the h6.n submit branch still requires explicit comment-text authorization.
+
 Implementation surface
 - Agent: WorkPhoneAgentService.ACTION_SNS_COMMENT and requestSnsComment;
   CapabilityRuntime.commentSnsPost / TRANSACTION_EXECUTE_SNS_COMMENT (+31).
