@@ -1,0 +1,36 @@
+2026-12-20 19:10–19:31 +08:00
+WorkPhone Probe 1.11.22-rt-m15-probe / 朋友圈 P0 只读本地缓存自检
+
+范围
+- 新增 WechatSnsContentDecoder：只读取 SnsInfo.content 顶层 field 5 的 UTF-8 正文；其它字段仅按 protobuf wire 跳读，不猜测业务含义。正文上限 64 KiB，截断/损坏返回空。
+- 新增 WechatSnsSnapshotReader：在微信进程内只读打开 MicroMsg/*/SnsMicroMsg.db，读取 SnsInfo 的 rowid/snsId/userName/createTime/type/content，聚合作者数、正文条数、内容字节数和时间范围；不写微信数据、不发消息、不上传。
+- WorkPhoneReceiveProbe 启动 10.5 秒后运行一次自检；日志仅输出聚合计数和时间，不输出正文、作者或账号目录。
+- 仍为 P0 进程内只读源，尚未接入 Agent/Channel 独立 SNS 能力通道，不包含任何 SNS 写操作。
+
+构建/签名
+- App repo: origin/main = 08b56bf (before this change)
+- Probe unsigned SHA-256: df036aea348837e3af136c4a0a3b968bd64cc2528af2ae46f481b15dbfcf4895
+- Probe signed SHA-256: af44003e96eb09f628c382957a732577cfac4657e2f7fb6f1bbd49ceb1c762e4
+- Probe mapping SHA-256: c90332597ee8514543133d039ec103e80eae1a2ed516e9f55791a968ed22a339
+- Signer cert SHA-256: 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+- 安装后 wx1/wx2 的 `/data/local/g98/probe.apk` 与包 APK 文件哈希均等于上述 signed 哈希。
+
+离线测试
+- `python3 android/common/tests/run_unit_tests.py` 现在首先运行 `WechatSnsContentDecoderTest`：
+  `Sns content wire decoder checks passed: 9`
+- 同一命令随后在基线已有的 `verify_delivery_failure` 失败：`Command.isMedia()` 不存在；本次未修改该 Agent 代码。
+
+真机验收（最终 m15 安装 + 重启后）
+wx1:
+- 19:30:43 probe_state=ready version=1.11.22-rt-m15-probe build_marker=TS199-SR16K-B19
+- 19:30:53 `sns_snapshot_selfcheck state=ok sources=1 posts=0 authors=0 text_posts=0 content_bytes=0 oldest_create_time=0 newest_create_time=0 readonly=true plaintext_output=false`
+wx2:
+- 19:30:57 probe_state=ready version=1.11.22-rt-m15-probe build_marker=TS199-SR16K-B19
+- 19:30:57 WorkPhoneAgent probe_hello_connected probe_version=1.11.22-rt-m15-probe
+- 19:30:59 roster_state=submitted entries=1336 revision_hash=343197ad84dcc6b5
+- 19:31:07 `sns_snapshot_selfcheck state=ok sources=1 posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 readonly=true plaintext_output=false`
+- 重启后日志计数：sns_lines=1、markersB19=2、submitted=1、verify_failed=0、heartbeat_failed=0（读取日志数不含重复补打；具体以日志原文行为准）。
+
+边界
+- 此证据只证明 Probe 在微信进程内只读缓存成功，不代表 Agent 已接收或 Channel 已可查询 SNS；更不代表支持朋友圈浏览、点赞、评论、发布。
+- 不读取/输出正文或作者原文到宿主日志，取证只保留计数和时间。

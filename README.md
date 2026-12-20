@@ -103,6 +103,8 @@
 
 - 2026-12-20 13:20–13:24 +08:00：微信朋友圈（SNS）可行性与微信 RT 只读实测。wx2 `SnsMicroMsg.db` 明文只读成功（`SnsInfo` 11 条、7 个作者、16 表），证明本地缓存读取可行；APK `com.tencent.mm.plugin.sns` 有 3589 classes/13089 methods，但现有 Agent/Probe/Binder 无 SNS 数据源，需新增只读 SNS 对象与存储适配后才能谈读取。wx1 `WorkPhoneReceiveProbe` 日志 0 条、无 `/data/local/g98/probe.apk`；wx2 probe 已加载但报 `no such table: rcontact` / `full_roster_unavailable` 的旧缺陷。本轮未发送、未加好友、未刷新朋友圈，结论与分阶段路径见 `docs/wechat-rt-readonly-baseline-2026-12-20.md`。
 
+- 2026-12-20 19:10–19:31 +08:00：朋友圈只读能力 P0 落到 Probe。新增只读 `WechatSnsContentDecoder` 与 `WechatSnsSnapshotReader`：在微信进程内只读打开最近修改的 `MicroMsg/*/SnsMicroMsg.db`，读取 `SnsInfo`，只解析已确认的顶层 field 5 UTF-8 正文并输出聚合计数；不写微信数据、不发消息、不上传。Probe 升至 `1.11.22-rt-m15-probe`（versionCode 2000048，marker B19），wx1/wx2 均安装并 staging 到 `/data/local/g98/probe.apk`，签名包 SHA-256 `af44003e…`。真机自检：wx2 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264 oldest=1663490827 newest=1797761461`，wx1 空缓存 `posts=0`；wx2 名册仍 `submitted entries=1336`，Agent m12 未变。离线 JVM 解码 9 项通过；完整 `run_unit_tests.py` 在首个基线已有的 `verify_delivery_failure`（`Command.isMedia` 不存在）处停止，与本轮改动无关。该 P0 尚未接入 Agent/Channel SNS 能力通道。证据见 `docs/evidence/wechat-sns-readonly-m15-2026-12-20.txt`。
+
 ## 许可
 
 内部工程记录，按现状提供。
