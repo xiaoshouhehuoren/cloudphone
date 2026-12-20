@@ -233,6 +233,7 @@ class ResetTests(unittest.TestCase):
         (stage / 'persona-registry.json').rename(self.root / 'persona-registry.json')
         self.running = True
         self.direct_starts = 0
+        self.commands = []
         self.info = dict(Id='abc', Name='/wx2', Config={'Image': 'redroid'},
                          Mounts=[dict(Destination='/data', Type='bind', Source=str(self.data)),
                                  dict(Destination='/root.img', Source='/srv/rootfs/wx2/rootfs.ext4')])
@@ -257,6 +258,9 @@ class ResetTests(unittest.TestCase):
             self.info['State'] = dict(Running=self.running,
                                       Status='running' if self.running else 'exited')
             return json.dumps([self.info])
+        self.commands.append(list(args))
+        if args == ['/bin/bash', '/root/g98-wifi-detach.sh', 'wx2']:
+            return ''
         if args == ['docker', 'stop', '-t', '30', 'abc']:
             self.running = False
         elif args == ['docker', 'rm', 'abc']:
@@ -296,6 +300,19 @@ class ResetTests(unittest.TestCase):
         self.reset()
         self.assertEqual(self.direct_starts, 0)
         self.assertTrue(self.running)
+        detach = ['/bin/bash', '/root/g98-wifi-detach.sh', 'wx2']
+        stop = ['docker', 'stop', '-t', '30', 'abc']
+        self.assertIn(detach, self.commands)
+        self.assertLess(self.commands.index(detach), self.commands.index(stop))
+
+    def test_deep_reset_detaches_wifi_before_stop_and_rm(self):
+        self.assertEqual(self.reset('deep'), 'def')
+        detach = ['/bin/bash', '/root/g98-wifi-detach.sh', 'wx2']
+        stop = ['docker', 'stop', '-t', '30', 'abc']
+        rm = ['docker', 'rm', 'abc']
+        self.assertIn(detach, self.commands)
+        self.assertLess(self.commands.index(detach), self.commands.index(stop))
+        self.assertLess(self.commands.index(stop), self.commands.index(rm))
 
     def test_never_restore_employee_after_failure(self):
         with patch.object(console, 'initialize_reset_phone', side_effect=RuntimeError('boot')):

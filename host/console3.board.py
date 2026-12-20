@@ -8692,7 +8692,9 @@ def factory_reset(name, progress, mode, expected, values):
         probe_apk = root / 'apk/g98-probe.apk'
         # 预检必须带上 Agent 与探针包：清空 /data 之后才发现缺包就来不及了。
         if not (root.samefile('/srv/redroid') and (root / 'wx-start.sh').is_file()
-                and Path('/root/g98-netup.sh').is_file() and apk.is_file() and apk.stat().st_size
+                and Path('/root/g98-netup.sh').is_file()
+                and Path('/root/g98-wifi-detach.sh').is_file()
+                and apk.is_file() and apk.stat().st_size
                 and agent_apk.is_file() and agent_apk.stat().st_size
                 and probe_apk.is_file() and probe_apk.stat().st_size):
             raise ValueError('缺少启动脚本、网络脚本或安装包 wechat879.apk / g98-agent.apk / g98-probe.apk')
@@ -8759,6 +8761,9 @@ def reset_transaction(name, progress, root, cid, running, apk, mode, values=None
             old_android = android_id(name)
         progress('正在停止实例')
         if running:
+            # 停容器前必须先把容器 netns 里的 hwsim 射频泊回宿主机，否则旧 netns
+            # 销毁时会连带丢失该实例的 mtk_wifiN，重启后 g98-wifi-attach 找不到 phy 断网。
+            reset_command(['/bin/bash', '/root/g98-wifi-detach.sh', name], timeout=60)
             reset_command(['docker', 'stop', '-t', '30', cid], timeout=50)
         if creating:
             require_empty(root, name)
