@@ -1,0 +1,25 @@
+SNS capability pagination live verification (2026-12-20 20:41-20:42 Asia/Shanghai)
+
+Device: wx2 only; wx1 remains Agent 1.15.21-rt-m13 / Probe 1.11.23-rt-m16-probe.
+Signed artifacts:
+  Agent 1.15.22-rt-m14 versionCode 2000050 signed sha256 8ed68cbcb8806f673951665814a685c3b901f99e86c119d251507ddfcd190e8d
+  Probe 1.11.24-rt-m17-probe versionCode 2000050 signed sha256 50848d9e1f2a1920ebfb60f7ab5870d05c092f4036d3580e7baf813d8ad56041
+  Probe installed APK and /data/local/g98/probe.apk both match signed sha256.
+
+After restart:
+  WorkPhoneProbeInstall probe_build_marker=TS199-SR16K-B19
+  WorkPhoneReceiveProbe probe_state=ready version=1.11.24-rt-m17-probe build_marker=TS199-SR16K-B19 binder_protocol=3
+  WorkPhoneReceiveProbe sns_snapshot_selfcheck state=ok sources=1 posts=14 authors=7 text_posts=11 content_bytes=56264
+
+Agent SNS trigger observations (logcat):
+  default:          sns_capability_stage=read   state=ok sources=1 returned_posts=14 total_posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 offset=0 limit=20 has_more=false truncated=false
+  offset=0 limit=5: sns_capability_stage=browse state=ok sources=1 returned_posts=5 total_posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 offset=0 limit=5 has_more=true truncated=true
+  offset=10 limit=5: sns_capability_stage=browse state=ok sources=1 returned_posts=4 total_posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 offset=10 limit=5 has_more=false truncated=false
+  offset=50 limit=5: sns_capability_stage=browse state=ok sources=1 returned_posts=0 total_posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 offset=50 limit=5 has_more=false truncated=false
+
+Stability after triggers:
+  wx2 dumpsys: Agent versionName=1.15.22-rt-m14 versionCode=2000050; Probe versionName=1.11.24-rt-m17-probe versionCode=2000050.
+  wx2 pidof: WeChat 2635, Agent 2609; no FATAL EXCEPTION in filtered logcat.
+  wx1 dumpsys: Agent versionName=1.15.21-rt-m13; Probe versionName=1.11.23-rt-m16-probe (unchanged).
+
+Scope: only read-only SNS snapshot pagination verified; no like/comment/publish writes executed.

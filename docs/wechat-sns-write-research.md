@@ -53,7 +53,8 @@
 - 发布还涉及图片/视频上传与隐私范围，建议先做只读浏览分页，再做点赞（单一动作），最后评论、发布。
 - 浏览分页已实现（Agent m14 / Probe m17）：`+29` 事务仍先传 protocol=3，若 `dataAvail()>0` 再读 `offset`、`limit`（默认 0/20，limit 限制 1..20）；Probe 按 `ORDER BY createTime DESC, rowid DESC` 跳过 offset 后取 limit，返回 `offset/limit/has_more/returned_posts/total_posts`，保留总条数上限 5000、单页 20、单页正文 96KiB；旧调用不带额外字段仍走第 0 页。
 - Agent 侧已新增 `readSnsSnapshot(offset, limit)` 重载和 `SnsCapabilitySnapshot.offset/limit/hasMore` 字段；`ACTION_SNS_READ_SNAPSHOT` 用 `sns_offset`/`sns_limit` extra 触发浏览页，默认仍记录原 `stage=read` 聚合日志，非默认分页记录 `stage=browse`；`WorkPhoneAgentService` 只允许单线程 SNS 读取。
-- 已构建：Agent `1.15.22-rt-m14` versionCode 2000050 unsigned sha256 `c1ac21...` signed `8ed68c...`；Probe `1.11.24-rt-m17-probe` versionCode 2000050 unsigned `2cf72e...` signed `50848d...`；签名证书 `07ead975...`；契约测试通过。尚未在生产 wx1/wx2 安装验证。
+- 已构建并真机验证：Agent `1.15.22-rt-m14` versionCode 2000050 unsigned sha256 `c1ac21...` signed `8ed68c...`；Probe `1.11.24-rt-m17-probe` versionCode 2000050 unsigned `2cf72e...` signed `50848d...`；签名证书 `07ead975...`；契约测试通过。
+- wx2 真机验证（2026-12-20 20:41–20:42，wx1 保持 m13/m16 未动）：重装 Agent m14 + Probe m17 并重启，`probe_state=ready version=1.11.24-rt-m17-probe`，`sns_snapshot_selfcheck state=ok sources=1 posts=14 authors=7 text_posts=11 content_bytes=56264`。默认 `ACTION_SNS_READ_SNAPSHOT`：`stage=read returned_posts=14 total_posts=14 offset=0 limit=20 has_more=false truncated=false`；extras `offset=0 limit=5`：`stage=browse returned_posts=5 has_more=true truncated=true`；`offset=10 limit=5`：`returned_posts=4 has_more=false truncated=false`；`offset=50 limit=5`：`returned_posts=0 total_posts=14 has_more=false`。触发后 Agent `1.15.22-rt-m14`、Probe m17、微信进程仍在，无 FATAL；wx1 未改动。证据见 `docs/evidence/sns-capability-pagination-m14-m17-2026-12-20.txt`。
 - 下一步：
   1. 在 `SnsUploadUI` / `SnsCommentFooter` / `ImproveSnsTimelineUI` 以及 `h6`/`m4`/`r2` 调用点中定位 op 码与具体参数；
   2. 先补 `SnsCapabilitySnapshot` 解析/截断单元测试与浏览分页协议；
