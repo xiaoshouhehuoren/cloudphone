@@ -1,0 +1,29 @@
+日期：2026-12-20 20:07–20:16 +08:00
+范围：Agent 侧独立 SNS 只读能力通道（第一阶段；写能力尚未实现）
+
+构建与签名
+- Agent: 1.15.21-rt-m13, versionCode 2000049
+  unsigned sha256: 4e01605ea6361ee4766731954d80cd60308a67b7dd63b75b230da28894ddbce2
+  workphone-signed sha256: aea317a04cb03d442069cc5412b4d901ad43db61aeb1104a2eebb7371ac490d4
+- Probe: 1.11.23-rt-m16-probe, versionCode 2000049
+  unsigned sha256: 80227a29ed650a3ea114e363f7ae49287c9701b38c8d520b3deaa9b56ca54b2f
+  workphone-signed sha256: 98eabc5596c4daf40678b1310484ecf349d9410b0b6c96caf9979da442c814a0
+- 签名证书：CN=WorkPhone, O=WorkPhone, C=CN；SHA-256 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+
+通道契约
+- Probe AgentCommandCallbackBinder: TRANSACTION_QUERY_SNS_SNAPSHOT = IBinder.FIRST_CALL_TRANSACTION + 29；沿用 CALLBACK_DESCRIPTOR 与 AgentCallerVerifier 签名校验。
+- 请求：writeInterfaceToken + protocol version=3，无其他参数；回复：readException + String(JSON sns.snapshot.v1)。
+- Agent 独立入口：SnsCapabilityRuntime → CapabilityRuntime.readSnsSnapshot() → SnsCapabilitySnapshot.parse()；动作 com.salespartner.workphone.agent.action.SNS_READ_SNAPSHOT。
+- Probe 只读 SnsMicroMsg.db；最多返回 20 条，正文 UTF-8 总量约 96KiB 上限，超限返回 truncated=true；日志只输出计数和时间，不输出正文或作者标识。
+- 仅使用已认证的 Agent↔Probe Binder；尚未接 Channel/服务端路由，尚未实现朋友圈浏览 UI、点赞、评论、发布。
+
+部署
+- 已上传并安装 wx1、wx2：Agent m13、Probe m16；/data/local/g98/probe.apk 与已安装 APK SHA-256 一致。
+- 重启 wx1/wx2 后 Probe m16 自检：wx1 posts=0；wx2 posts=14 authors=7 text_posts=11 content_bytes=56264。
+- Agent m13 在 wx2 上执行 SNS_READ_SNAPSHOT 成功（logcat）：
+  WorkPhoneSns: sns_capability_stage=read state=ok sources=1 returned_posts=14 total_posts=14 authors=7 text_posts=11 content_bytes=56264 oldest_create_time=1663490827 newest_create_time=1797761461 truncated=false observed_at_ms=1797768950046
+- wx1 的 Agent 尚未绑定/入网，故该触发动作在 wx1 上没有 Agent 侧 SNS 日志；wx1 Probe 自身只读自检仍正常（posts=0）。
+
+离线验证
+- android/common/tests/agent_probe_contract_test.py 通过：PASS Agent/Probe Binder contract (12 shared transactions), system-control actions, retry gate。
+- Agent/Probe 构建成功；git -c core.whitespace=cr-at-eol diff --check 通过。
