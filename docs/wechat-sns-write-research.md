@@ -81,7 +81,7 @@
 - 用户恢复 wx2 网络后（10:45 左右，wlan0 有默认路由且 `ping 223.5.5.5` 0% 丢包），于 10:53:42 通过 wx2 Agent m17 / Probe m21 对 `wair56` 的目标 `sns_id=-3374282455202852185` 重新触发点赞。
 - 微信 xlog 记录：10:53:42.849 `NetSceneSnsComment` `type:1` 提交（`from wx2 account to wair56`），请求进入 `model.o2` / scene 213 / CGI `mmsnscomment`；10:53:43.516 `onGYNetEnd netId:0, type:213, errType:0, errCode:0, isCancel:false`；10:53:43.519 `NetSceneSnsComment ... errType:0 errCode:0 errMsg:null`；10:53:43.578 `SnsInfoStorageLogic ... ext flag -3374282455202852185 extflag 1`。这是微信网络层的成功回执，不是仅本地入队。
 - 对照结果：10:52 触发前 `SnsInfo` 目标 `likeFlag=0`，只读快照 `liked_posts=0`；10:54 及之后目标 `likeFlag=1`，默认 read 与 offset 0/10/50 分页均 `state=ok`、`liked_posts=1`。目标 `SnsComment` 仍为 0 条，未发送评论。
-- 遗留：断网期间的 3 条旧点赞队列（`snsAsyncQueue.data` 63B）未被清除；10:59 打开朋友圈时出现的“点赞未发送”提示，xlog 对应 3 条旧 `SnsPostActionFailedHandler errorComment ... opTime=1797781995/1797782140/1797782620`，早于本次 10:53 的成功请求。不得把旧队列提示误判为本次点赞失败，也不得把 `snsAsyncQueue.data` 仍非空误判为本次请求未发送。
+- 遗留队列已清理：11:35 在停止微信后备份 `snsAsyncQueue.data`（63B，3 条旧失败记录，备份后缀 `.g98-before-clear-20261221-1133`），将队列文件清为 0B 并重启微信；11:38 只读验证 `liked_posts=1` 仍保留，11:39 打开朋友圈截图不再出现“点赞未发送”提示。10:59 的旧提示对应 `SnsPostActionFailedHandler errorComment ... opTime=1797781995/1797782140/1797782620`，早于本次 10:53 的成功请求；不得把旧队列提示误判为本次点赞失败。
 - 证据文件：`docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 
 ## 评论 WIP（2026-12-21）

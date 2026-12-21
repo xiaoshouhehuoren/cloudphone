@@ -31,6 +31,12 @@ Residual old queue
 - snsAsyncQueue.data remains 63 bytes (three old records), mtime 2026-12-21 10:53:43.519. They are not proof that the new network request failed.
 - At 10:59 opening Moments showed three "点赞未发送" toasts. Decoded xlog attributes these to old SnsPostActionFailedHandler errorComment entries with opTime=1797781995, 1797782140, 1797782620 (offline attempts around 00:03–00:17), not the 10:53:42 successful request.
 
+Old queue cleanup (11:34–11:39)
+- Backed up the 63-byte queue file on wx2 to snsAsyncQueue.data.g98-before-clear-20261221-1133.
+- Stopped WeChat, truncated only snsAsyncQueue.data to 0 bytes, restarted com.tencent.mm/.ui.LauncherUI; process pid 4591, foreground LauncherUI.
+- 11:38 after restart: default read state=ok returned_posts=20 total_posts=29 liked_posts=1; pages offset 0/10/50 all state=ok liked_posts=1. The successful like was retained.
+- 11:39 opened wx2 Moments; screenshot tmp/g98_wx2_moments_after_queue_cleanup.png shows the timeline without any "点赞未发送" toast.
+
 Provenance
 - Raw xlog pulled from wx2: /srv/vmdata/wx2/data/com.tencent.mm/files/xlog/MM_20261221.xlog (8,905,339 bytes); SHA-256 E00F917663C22FBF849140006765F0398D7F9E47509D7B176050CAE06082032C.
 - Decoded xlog was inspected locally for this evidence only; raw decoded log and TEA key are not committed.
