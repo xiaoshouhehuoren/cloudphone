@@ -1,0 +1,28 @@
+wx2 ChatV2 图片消息真机验证（2026-12-22）
+
+账号: oneplus9-prod-698cbbbf83ac6009e1e33d4c
+设备: wpdev_92baa404c9bd1be8a2f9fef7e29d6eb7afc9f24d4839d19a
+私聊 contact_hash: 9d46060767bce17819ac0d7d3969ec2630ecb64e02c203cf761287f835de9e94
+Agent: 1.15.29-rt-m21 (versionCode 2000058)
+Probe: 1.11.33-rt-m26-probe (versionCode 2000060)
+
+测试图片:
+tmp/g98_image_test.jpg，480x270 JPEG，9959 字节（服务端返回 byte_size）
+sha256: 64ca68534d8895f32581da72d4340afc161f5381fd074699355b25981295a4a8
+asset_id: 87e22349c67a478694775260d647ee13
+
+发送:
+POST /api/channel/workphone/chat/v2/accounts/{account}/messages
+message_kind=image, outbound_asset_id=87e22349c67a478694775260d647ee13
+command_id: 2015c4bed84f4facbaed3ad7d43b6870
+delivery:
+  status=server_acked, terminal=true, persisted=true, persisted_ack=true
+  local_msg_id=85
+  server_msg_id=5623268436464738568
+  message_type=3, wechat_status=2, is_send=1
+  media_mime_type=image/jpeg, media_byte_size=9959
+
+截图:
+- wx2-image-send-wx2-2026-12-22.png：Rosetta 对话 02:55 出现蓝色测试图片消息，图片内容为“wx2 image test 2026-12-22”，下方紧接 02:43 的视频消息。
+
+本次只改动 wx2；wx1 未动。
