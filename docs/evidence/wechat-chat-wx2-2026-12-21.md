@@ -40,6 +40,9 @@
 - 群列表返回“群聊测试群”，`contact_hash=2565c3be10ff35ae93666825591ccc066654d6e8afb2e2d34868ab5e1893a653`，`conversation_type=group`，`send_eligible=true`。
 - `POST .../messages?device_id={device}`，请求 `message_kind=text`、该 `contact_hash`、正文“wx2群聊测试 2026-12-21 18:54，请忽略”。
 - 命令 `a8e9d6815b234ebe93b1b9e31341c8ed`：回执 `status=server_acked`、`terminal=true`、`local_msg_id=68`、`server_msg_id=8881755202662862913`、`wechat_status=2`、`is_send=1`、`message_type=1`、`persisted=true`、`persisted_ack=true`；历史回读出现同一消息，wx2 群聊界面截图确认（`wx2-group-text-2026-12-21.png`）。
+- 群成员接口返回 7 人及 member_hash；`mention_member_hashes` 指向 Rosetta（`9d46060767bce17819ac0d7d3969ec2630ecb64e02c203cf761287f835de9e94`）。
+- 两次群 `@` 测试均被服务端确认并入库：第一次命令 `d96b3f7b97494527957aec4187ee0c3f`（`local_msg_id=71`、`server_msg_id=3186467679046916634`）；第二次正文带微信原生 `U+2005` 分隔符，命令 `49d12131776845f6a43b4a7c60168914`（`local_msg_id=72`、`server_msg_id=6604519991732079666`），均 `status=server_acked`、`wechat_status=2`、`is_send=1`、`persisted=true`。
+- 截图 `wx2-group-mention-u2005-2026-12-21.png` 显示两条消息气泡已发出，但 wx2 自己的发送气泡里 `@Rosetta` 仍为普通黑色文本，未见蓝色高亮；因此只能确认“带提醒元数据的消息已发送”，不能确认被提及成员收到 `@` 提醒，需要从 Rosetta 端核实。
 
 ## 好友申请（需注意）
 
@@ -53,5 +56,7 @@
 
 ## 尚未完成/未验证
 
-- 未读角标、入站消息、语音/视频、引用回复、撤回（后端与前端均未发现该能力入口）仍需逐项验证。
+- 未读角标、入站消息、语音/视频仍需逐项验证；入站消息尚未出现，`quote_eligible` 均为 false。
+- ChatV2 后端 `ChatSendIn` 已有 `quoted_event_id`（引用回复），但必须引用同一会话中 `quote_eligible=true` 的入站消息；目前只有出站消息，无法真机验证。群 `@` 提醒的后端/发送链路已跑通，但被提及方是否收到提醒仍待确认。
+- 撤回：后端与前端均未发现该能力入口。
 - 真正的“新好友申请→通过”尚未验证：给定手机号已是 wx2 好友，系统返回 `friend_already_exists`，没有发送好友申请。
