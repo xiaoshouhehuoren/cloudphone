@@ -34,6 +34,7 @@
   - 另外同包还有 `/cgi-bin/micromsg-bin/mmsnstimeline`、`/mmsnssync`、`/mmsnsbatchobjectdetail` 等时间线/同步接口。
 - 结论：发布不是单个静态方法可安全调用；需要理解 `model.y7`/`model.p4` 的加密上传、CDN、草稿、隐私可见范围与风控。未找到可复用的稳定外部 API。
 - 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求；发布能力仍未实现，也没有执行过测试发布。
+- 2026-12-21 继续追踪 `y7` 发布入口：`y7.a(y7,SnsInfo)`（`y7.smali:161`）是私有静态 `startPost`，唯一调用者是上传队列 `model/b8.run`（`b8.smali:680`）。它先从 `SnsInfo.getPostBuf()` 反序列化 `nd5.bs4`，把尝试次数 `n` 加一并经 `f2.C5(localid,SnsInfo)` 写回；随后做 `isTimeLimit` 检查，并进入 `canPost` 读取 `SnsInfo.getTimeLine().ContentObj.e`（内容样式）及各媒体/草稿状态，最后才构造 `s2`。因此发布必须由合法的本地 `SnsInfo`、`postBuf`、`TimeLineObject.ContentObj` 和上传队列驱动；直接反射调用 `s2` 或 `y7.a` 会绕过上传状态机，不能作为 Agent 的发布实现。当前仍无可安全复用的发布入口。
 
 ### 评论
 
