@@ -1801,10 +1801,6 @@ body.zoomwrap .scr img{max-width:none;width:100%;height:100%}
             <button class="kbtn" data-key="66">回车</button>
             <button class="kbtn" data-key="67">退格</button>
           </div>
-          <div class="trow">
-            <input id="txt" placeholder="输入文字后回车（支持中文 / 英文 / 数字）">
-            <button class="primary" id="send">发送</button>
-          </div>
         </div>
       </section>
     </div>
@@ -2722,23 +2718,6 @@ document.querySelectorAll('.kbtn').forEach(function(b){
     setTimeout(shot, 400);
   });
 });
-function sendTextValue(v){
-  if(!S.sel) return Promise.resolve(toast('先选一台实例'));
-  v=String(v||''); if(!v) return Promise.resolve();
-  return post('/api/text',{name:S.sel,text:v}).then(function(j){
-    if(!(j&&j.ok)) toast((j&&j.error)||'输入失败');
-    setTimeout(shot, 600);
-    return j;
-  });
-}
-function sendText(){
-  if(!S.sel) return toast('先选一台实例');
-  var v=el('txt').value; if(!v) return;
-  sendTextValue(v);
-  el('txt').value='';
-}
-el('send').addEventListener('click', sendText);
-el('txt').addEventListener('keydown', function(e){ if(e.key==='Enter') sendText(); });
 document.querySelectorAll('[data-act]').forEach(function(b){
   b.addEventListener('click', function(){
     if(!S.sel) return toast('先选一台实例');
@@ -2755,7 +2734,6 @@ function showReset(name){
   el('camqrbtn').disabled=busy;
   el('scrinner').style.visibility=busy?'hidden':'';
   if(busy){
-    el('txt').value='';
     el('qrimg').removeAttribute('src');
     el('qrmodal').classList.add('hide');
     el('livewrap').classList.add('hide');
@@ -2965,42 +2943,6 @@ el('qrmodal').addEventListener('click', function(e){ if(e.target === this) close
 document.addEventListener('keydown', function(e){
   if(e.key === 'Escape') closeCam();
   if(e.key === 'Escape' && !el('livewrap').classList.contains('hide')) closeLive();
-});
-
-// 远程画面操作时，直接敲物理键盘也能输入 ASCII。
-// 中文仍走底部输入框，因为浏览器在不可编辑区域拿不到 IME 组合串。
-var KBB = {buf:'', timer:null};
-function kbEditable(t){
-  var tag=((t&&t.tagName)||'').toLowerCase();
-  return tag==='input' || tag==='textarea' || tag==='select' || !!(t&&t.isContentEditable);
-}
-function kbFlush(){
-  if(KBB.timer){ clearTimeout(KBB.timer); KBB.timer=null; }
-  var s=KBB.buf; KBB.buf='';
-  if(s) sendTextValue(s);
-}
-function kbAdd(s){
-  KBB.buf += s;
-  if(KBB.timer) clearTimeout(KBB.timer);
-  KBB.timer = setTimeout(kbFlush, 180);
-}
-document.addEventListener('keydown', function(e){
-  if(!S.sel || kbEditable(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
-  if(el('pane-cam') && !el('pane-cam').classList.contains('hide')) return;
-  if(!el('livewrap').classList.contains('hide')) return;
-  if(e.isComposing) return;
-  if(e.key==='Enter'){
-    e.preventDefault();
-    if(KBB.timer){ clearTimeout(KBB.timer); KBB.timer=null; }
-    var s=KBB.buf; KBB.buf='';
-    var p = s ? sendTextValue(s) : Promise.resolve();
-    p.then(function(){ post('/api/key',{name:S.sel,code:66}); });
-    return;
-  }
-  if(e.key==='Backspace'){ e.preventDefault(); kbFlush(); post('/api/key',{name:S.sel,code:67}); return; }
-  if(e.key==='Tab'){ e.preventDefault(); post('/api/key',{name:S.sel,code:61}); return; }
-  if(e.key==='Escape'){ e.preventDefault(); post('/api/key',{name:S.sel,code:111}); return; }
-  if(e.key.length===1){ e.preventDefault(); kbAdd(e.key); }
 });
 
 var camWS = null, camVideo = null, camImg = null, camKind = 'video', camReady = false,
@@ -4205,11 +4147,6 @@ html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;backgrou
 #dock .db em{font-style:normal;color:#fff!important;-webkit-text-fill-color:#fff!important}
 #dock .db span{color:#fff!important;-webkit-text-fill-color:#fff!important}
 #dock .db:active{background:rgba(91,140,255,.24);border-color:rgba(91,140,255,.5)}
-#kbar{position:absolute;left:8px;right:8px;bottom:calc(75px + env(safe-area-inset-bottom));z-index:35;display:none;gap:6px;align-items:center;padding:7px;border-radius:14px;background:rgba(12,20,29,.96);border:1px solid #26394b;box-shadow:0 10px 30px rgba(0,0,0,.5)}
-#kbar.show{display:flex}
-#kinp{flex:1;min-width:0;height:40px;border:1px solid #2a3d50;border-radius:10px;background:#071019;color:#fff;padding:0 10px;font-size:16px;outline:none}
-#kbar button{height:40px;padding:0 10px;border-radius:10px;border:1px solid #2a3d50;background:#162433;color:#e8f2fc;font-size:12px;font-weight:600;white-space:nowrap}
-#kbar button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:40;display:none;flex-direction:column;padding:14px 14px calc(14px + env(safe-area-inset-bottom));background:#0c151e;border-top:1px solid #24384a;border-radius:18px 18px 0 0;box-shadow:0 -18px 50px rgba(0,0,0,.6);max-height:82dvh}
 .sheet.show{display:flex}
 /* 关掉弹窗不能把正在跑的东西停掉：display:none 会让浏览器把 iframe 里的定时器节流到
@@ -4269,18 +4206,16 @@ html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;backgrou
 .lbadge.warn{border-color:#7a5a12;background:#2a2210;color:#ffd76a}
 #toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(14px);z-index:60;max-width:86vw;padding:9px 14px;border-radius:10px;background:rgba(10,18,26,.96);border:1px solid #2a3d50;color:#eaf3fb;font-size:12px;opacity:0;pointer-events:none;transition:.18s;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-@media (orientation:landscape) and (max-height:520px){:root{--topbar-h:calc(46px + env(safe-area-inset-top));--dock-h:calc(58px + env(safe-area-inset-bottom))}#dock .db{height:44px}#dock .db span{font-size:15px}#dock .db em{display:none}#topbar{padding-top:calc(5px + env(safe-area-inset-top))}#kbar{bottom:calc(58px + env(safe-area-inset-bottom))}}
+@media (orientation:landscape) and (max-height:520px){:root{--topbar-h:calc(46px + env(safe-area-inset-top));--dock-h:calc(58px + env(safe-area-inset-bottom))}#dock .db{height:44px}#dock .db span{font-size:15px}#dock .db em{display:none}#topbar{padding-top:calc(5px + env(safe-area-inset-top))}}
 </style></head><body>
 <div id="stage">
 <video id="v" autoplay playsinline muted></video>
 <div id="veil"><div class="spin"></div><b id="vtitle">正在连接云手机</b><div id="vtext">wx1 · 低延迟画面</div></div>
 <div id="topbar"><div class="chip"><span id="dot"></span><b id="devname">wx1</b><span id="stat">连接中</span></div><div class="grow"></div><button class="iconbtn" id="full" title="全屏">⛶</button></div>
-<div id="kbar"><input id="kinp" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入文字，自动发送"><button id="ksend">发送</button><button id="kenter" class="primary">回车</button><button id="kclose">×</button></div>
 <div id="dock">
 <div class="db" data-key="4"><span>←</span><em>返回</em></div>
 <div class="db" data-key="3"><span>⌂</span><em>主页</em></div>
 <div class="db" data-key="187"><span>▣</span><em>任务</em></div>
-<div class="db" id="kbtn"><span>⌨</span><em>键盘</em></div>
 <div class="db" id="cambtn"><span>◉</span><em>相机</em><i class="bdg" id="camBdg"></i></div>
 <div class="db" id="locbtn"><span>◎</span><em>定位</em><i class="bdg" id="locBdg"></i></div>
 <div class="db" id="sensebtn"><span>⌁</span><em>传感器</em><i class="bdg" id="senBdg"></i></div>
@@ -4375,17 +4310,6 @@ V.addEventListener('pointermove',function(e){if(!T||e.pointerId!==T.id)return;e.
 function end(e){if(!T||e.pointerId!==T.id)return;e.preventDefault();clearTimeout(longT);var st=T;T=null;try{V.releasePointerCapture(e.pointerId)}catch(err){}clearTimeout(longT);if(st.started){var pe=norm(e,true);sendInput('u',pe.fx,pe.fy)}else if(st.long){post('/api/longpress',{name:DEV,fx:st.st.fx,fy:st.st.fy,dur:Math.max(450,Date.now()-st.t)}).then(function(j){if(!(j&&j.ok))toast((j&&j.error)||'长按失败')})}else{var p=norm(e,true);sendInput('t',p.fx,p.fy).then(function(j){if(j&&j.ok===false)post('/api/tap',{name:DEV,fx:p.fx,fy:p.fy})})}}
 V.addEventListener('pointerup',end);V.addEventListener('pointercancel',function(e){if(!T||e.pointerId!==T.id)return;clearTimeout(longT);var st=T;T=null;if(st.started)sendInput('u',st.lastP.fx,st.lastP.fy)});V.addEventListener('contextmenu',function(e){e.preventDefault()});
 document.querySelectorAll('#dock [data-key]').forEach(function(b){b.addEventListener('click',function(){sendKey(parseInt(b.getAttribute('data-key'),10))})});
-var kbar=document.getElementById('kbar'),kinp=document.getElementById('kinp'),kt=null,kbuf='';
-function kbShow(){kbar.classList.add('show');setTimeout(function(){kinp.focus()},30)}
-function kbFlush(){var v=kinp.value;if(!v)return Promise.resolve();kinp.value='';return post('/api/text',{name:DEV,text:v}).then(function(j){if(!(j&&j.ok))toast((j&&j.error)||'输入失败');return j})}
-document.getElementById('kbtn').addEventListener('click',function(){if(kbar.classList.contains('show')){kbar.classList.remove('show');kinp.blur()}else kbShow()});
-document.getElementById('kclose').addEventListener('click',function(){kbar.classList.remove('show');kinp.blur()});
-document.getElementById('ksend').addEventListener('click',function(){clearTimeout(kt);kbFlush().then(function(){kinp.focus()})});
-document.getElementById('kenter').addEventListener('click',function(){clearTimeout(kt);kbFlush().then(function(){setTimeout(function(){sendKey(66);kinp.focus()},160)})});
-kinp.addEventListener('input',function(e){if(e.isComposing)return;clearTimeout(kt);kt=setTimeout(kbFlush,260)});
-kinp.addEventListener('compositionend',function(){clearTimeout(kt);kt=setTimeout(kbFlush,120)});
-kinp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();clearTimeout(kt);kbFlush().then(function(){setTimeout(function(){sendKey(66)},140)})}else if(e.key==='Backspace'&&!kinp.value){e.preventDefault();sendKey(67)}});
-document.addEventListener('keydown',function(e){var t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;if(e.ctrlKey||e.altKey||e.metaKey)return;if(e.key==='Enter'){sendKey(66);return}if(e.key==='Backspace'){sendKey(67);return}if(e.key.length===1){kbuf+=e.key;clearTimeout(kt);kt=setTimeout(function(){var v=kbuf;kbuf='';if(v)post('/api/text',{name:DEV,text:v})},220)}});
 function openSheet(id){
   document.querySelectorAll('.sheet').forEach(function(s){
     if(s.id===id)return;
@@ -7321,16 +7245,11 @@ class Handler(BaseHTTPRequestHandler):
                     code = int(msg.get("code") or 0)
                     if not touch_send(name, "K %d" % code):
                         cshell_run(name, "input keyevent %d" % code, timeout=8)
-                    if code in (3, 4, 66):
-                        probe_ime_async(0.50)
                     continue
                 if a == "x":
-                    txt = str(msg.get("text") or "")
-                    if txt:
-                        threading.Thread(target=type_text, args=(name, txt), daemon=True).start()
+                    # External text input is disabled; use Sogou on the phone screen.
                     continue
                 if a == "i":
-                    probe_ime_async(0.05)
                     continue
                 m = {"d": "D", "m": "M", "u": "U", "t": "T"}.get(a)
                 if not m:
@@ -7354,8 +7273,6 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=cshell_run,
                                      args=(name, "input tap %d %d" % (lx, ly)),
                                      kwargs={"timeout": 8}, daemon=True).start()
-                if m in ("U", "T"):
-                    probe_ime_async(0.28)
         except Exception:  # noqa: BLE001
             pass
         finally:
@@ -7920,11 +7837,7 @@ class Handler(BaseHTTPRequestHandler):
             rc, out, err = dexec(name, ["input", "keyevent", str(code)], timeout=15)
             return self._json({"ok": rc == 0, "error": (out + err).strip()[:160] or None})
         if p == "/api/text":
-            text = str(body.get("text") or "")
-            if not text:
-                return self._json({"error": "empty"}, 400)
-            ok, msg = type_text(name, text)
-            return self._json({"ok": ok, "error": None if ok else (msg or "输入失败"), "info": msg})
+            return self._json({"ok": False, "error": "外部文本输入已停用，请在云手机屏幕内使用搜狗输入法"}, 410)
         if p in ("/api/location", "/api/location/manual"):
             try:
                 lat = float(body.get("lat")); lon = float(body.get("lon"))

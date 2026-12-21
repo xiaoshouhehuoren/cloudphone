@@ -73,6 +73,23 @@ class SystemdDropinTests(unittest.TestCase):
         self.assertIn("127.0.0.1:18107", text)
         self.assertIn("--wait 12.5", text)
 
+    def test_render_without_clipboard_helper_omits_helper_flags(self):
+        text = sd.render_dropin(2, clipboard_helper=False)
+        lines = text.splitlines()
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 /srv/redroid/wx-touchd.py %i "
+            "--tcp 127.0.0.1:18102 --uinput-script /srv/redroid/uinput_bridge.py "
+            "--backend uinput --uinput-device-suffix= "
+            "--ready-file /run/g98/wx-touch-2.ready", lines)
+        self.assertIn(
+            "ExecStartPost=/usr/bin/python3 /srv/redroid/uinput_provision.py up %i "
+            "--device-suffix= --state-dir /var/lib/g98/uinput-provision --wait 30 "
+            "--ready-file /run/g98/wx-touch-2.ready", lines)
+        self.assertNotIn("--clipboard-helper", text)
+        self.assertNotIn("--clipboard-token-file", text)
+        self.assertNotIn("--helper-apk", text)
+        self.assertNotIn("--client-dex", text)
+
     def test_render_isolated_unit_template_socket_and_tcp_port(self):
         text = sd.render_dropin(
             10, unit_template="g98-uinput-poc@%i.service",

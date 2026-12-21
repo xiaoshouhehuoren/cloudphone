@@ -44,7 +44,7 @@ REMOTE_TOKEN_USES = 2
 REMOTE_SESSION_TTL = 1800
 REMOTE_MAX_SESSIONS = 3
 PORTAL_DENY = ('/api/cam/file', '/api/cam/files', '/api/cam/qr')
-PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key', '/api/text',
+PORTAL_API_EXACT = ('/api/tap', '/api/swipe', '/api/key',
                     '/api/longpress', '/api/touch', '/api/snapshot',
                     '/api/cam/state', '/api/sensors/live', '/api/rtc/stop')
 PORTAL_WS_ALLOW = ('/ws/screen', '/ws/cam_push', '/ws/input', '/ws/sensor')

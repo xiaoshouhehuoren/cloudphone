@@ -100,15 +100,17 @@ def render_dropin(
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
     ready_file: Optional[str] = None,
+    clipboard_helper: bool = True,
 ) -> str:
     """Return the drop-in text without writing or touching systemd."""
     instance = _instance(instance)
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
     python = _abs_path(python, "python")
-    helper_apk = _abs_path(helper_apk or install_dir + "/g98-texthelper.apk", "helper APK")
-    client_dex = _abs_path(
-        client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
-        "helper client dex")
+    if clipboard_helper:
+        helper_apk = _abs_path(helper_apk or install_dir + "/g98-texthelper.apk", "helper APK")
+        client_dex = _abs_path(
+            client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
+            "helper client dex")
     state_dir = _abs_path(state_dir.rstrip("/") or "/", "state dir")
     touchd = _abs_path(touchd or install_dir + "/wx-touchd.py", "touchd path")
     bridge = _abs_path(bridge or install_dir + "/uinput_bridge.py", "bridge path")
@@ -129,11 +131,35 @@ def render_dropin(
         ready_file = ((socket + ".ready") if socket is not None
                       else "/run/g98/wx-touch-%d.ready" % instance)
     ready_file = _abs_path(ready_file, "ready file")
-    token_file = _abs_path(
-        str(Path(state_dir) / ("wx%d.token" % instance)), "helper token file")
     suffix_arg = "--device-suffix=%s" % device_suffix
     uinput_suffix_arg = "--uinput-device-suffix=%s" % device_suffix
     tcp = "127.0.0.1:%d" % port
+    if clipboard_helper:
+        token_file = _abs_path(
+            str(Path(state_dir) / ("wx%d.token" % instance)), "helper token file")
+        exec_start = (
+            "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput "
+            "--clipboard-helper --clipboard-token-file %s %s --ready-file %s"
+            % (python, touchd, tcp, socket_arg, bridge, token_file,
+               uinput_suffix_arg, ready_file)
+        )
+        exec_start_post = (
+            "ExecStartPost=%s %s up %%i %s --helper-apk %s --client-dex %s "
+            "--state-dir %s --wait %s --ready-file %s"
+            % (python, provision, suffix_arg, helper_apk, client_dex,
+               state_dir, ("%g" % wait), ready_file)
+        )
+    else:
+        exec_start = (
+            "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput "
+            "%s --ready-file %s"
+            % (python, touchd, tcp, socket_arg, bridge,
+               uinput_suffix_arg, ready_file)
+        )
+        exec_start_post = (
+            "ExecStartPost=%s %s up %%i %s --state-dir %s --wait %s --ready-file %s"
+            % (python, provision, suffix_arg, state_dir, ("%g" % wait), ready_file)
+        )
     lines = [
         "# Managed by G98 uinput_systemd.py for %s. Do not edit by hand." % unit_name,
         "[Unit]",
@@ -144,10 +170,8 @@ def render_dropin(
         "",
         "[Service]",
         "ExecStart=",
-        "ExecStart=%s %s %%i --tcp %s%s --uinput-script %s --backend uinput --clipboard-helper --clipboard-token-file %s %s --ready-file %s" % (
-            python, touchd, tcp, socket_arg, bridge, token_file, uinput_suffix_arg, ready_file),
-        "ExecStartPost=%s %s up %%i %s --helper-apk %s --client-dex %s --state-dir %s --wait %s --ready-file %s" % (
-            python, provision, suffix_arg, helper_apk, client_dex, state_dir, ("%g" % wait), ready_file),
+        exec_start,
+        exec_start_post,
         "ExecStopPost=%s %s down %%i %s --state-dir %s --ready-file %s" % (
             python, provision, suffix_arg, state_dir, ready_file),
         "TimeoutStartSec=180",
@@ -163,14 +187,17 @@ def _require_file(path: str, label: str) -> None:
 
 
 def _require_inputs(
-    *, touchd: str, bridge: str, provision: str, helper_apk: str,
-    client_dex: str,
+    *, touchd: str, bridge: str, provision: str,
+    helper_apk: Optional[str] = None,
+    client_dex: Optional[str] = None,
 ) -> None:
     _require_file(touchd, "wx-touchd.py")
     _require_file(bridge, "uinput_bridge.py")
     _require_file(provision, "uinput_provision.py")
-    _require_file(helper_apk, "helper APK")
-    _require_file(client_dex, "helper client dex")
+    if helper_apk is not None:
+        _require_file(helper_apk, "helper APK")
+    if client_dex is not None:
+        _require_file(client_dex, "helper client dex")
 
 
 def _paths(
@@ -235,28 +262,31 @@ def install_dropin(
     socket: Optional[str] = None,
     tcp_port: Optional[int] = None,
     ready_file: Optional[str] = None,
+    clipboard_helper: bool = True,
 ) -> Dict[str, object]:
     """Install one managed drop-in, refusing unmanaged or modified files."""
     install_dir = _abs_path(install_dir.rstrip("/") or "/", "install dir")
     paths = dict(
-        helper_apk=_abs_path(helper_apk or install_dir + "/g98-texthelper.apk", "helper APK"),
-        client_dex=_abs_path(
-            client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
-            "helper client dex"),
         touchd=_abs_path(install_dir + "/wx-touchd.py", "touchd path"),
         bridge=_abs_path(install_dir + "/uinput_bridge.py", "bridge path"),
         provision=_abs_path(install_dir + "/uinput_provision.py", "provision path"),
     )
+    if clipboard_helper:
+        paths["helper_apk"] = _abs_path(
+            helper_apk or install_dir + "/g98-texthelper.apk", "helper APK")
+        paths["client_dex"] = _abs_path(
+            client_dex or install_dir + "/" + DEFAULT_CLIENT_DEX_NAME,
+            "helper client dex")
     _require_inputs(**paths)
     content = render_dropin(
-        instance, install_dir=install_dir, helper_apk=paths["helper_apk"],
-        client_dex=paths["client_dex"],
+        instance, install_dir=install_dir, helper_apk=paths.get("helper_apk"),
+        client_dex=paths.get("client_dex"),
         state_dir=state_dir, python=python, touchd=paths["touchd"],
         bridge=paths["bridge"], provision=paths["provision"],
         device_suffix=device_suffix, wait=wait,
         unit_template=unit_template, container_unit_template=container_unit_template,
         socket=socket, tcp_port=tcp_port,
-        ready_file=ready_file).encode("utf-8")
+        ready_file=ready_file, clipboard_helper=clipboard_helper).encode("utf-8")
     digest = _digest(content)
     directory, conf, sidecar = _paths(
         systemd_dir, _instance(instance), unit_template)
@@ -377,6 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="replace a changed drop-in only if its marker verifies")
     parser.add_argument("--no-reload", action="store_true",
                         help="do not run systemctl daemon-reload")
+    parser.add_argument("--no-clipboard-helper", action="store_true",
+                        help="disable external clipboard/text helper and helper APK provisioning")
     return parser
 
 
@@ -392,7 +424,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 wait=args.wait, unit_template=args.unit_template,
                 container_unit_template=args.container_unit_template,
                 socket=args.socket or None, tcp_port=args.tcp_port,
-                ready_file=args.ready_file or None), end="")
+                ready_file=args.ready_file or None,
+                clipboard_helper=not args.no_clipboard_helper), end="")
         elif args.action == "install":
             result = install_dropin(
                 args.instance, systemd_dir=args.systemd_dir,
@@ -403,7 +436,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 replace=args.replace, reload=not args.no_reload,
                 unit_template=args.unit_template, socket=args.socket or None,
                 container_unit_template=args.container_unit_template,
-                tcp_port=args.tcp_port, ready_file=args.ready_file or None)
+                tcp_port=args.tcp_port, ready_file=args.ready_file or None,
+                clipboard_helper=not args.no_clipboard_helper)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         elif args.action == "uninstall":
             result = uninstall_dropin(

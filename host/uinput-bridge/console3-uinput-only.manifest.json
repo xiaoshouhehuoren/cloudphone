@@ -23,9 +23,9 @@
     "py_compile": "passed"
   },
   "repo_console3_reference": {
-    "sha256": "bb152fc9418bc3400507fd4c2cf221080bb7e3552760e1cc4b2ade4505f3e623",
-    "bytes": 459430,
-    "line_count": 8992,
+    "sha256": "30b4b5893362a4cc0057c8b1122b10d408762c5e4aa3850be9466c9d96c0fa4d",
+    "bytes": 453588,
+    "line_count": 8905,
     "path": "host/console3.board.py"
   },
   "excluded_repo_changes": {
