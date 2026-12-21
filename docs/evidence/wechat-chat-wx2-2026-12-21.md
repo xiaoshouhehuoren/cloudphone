@@ -52,11 +52,22 @@
 
 ## 会话动作（部分）
 
-- `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；由于 Rosetta 仅有出站消息，列表 `unread_count` 仍为 0，因此不能据此宣称“未读角标”已真机验证。
+- `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；随后 `pin` 返回 `is_pinned=true`、`unpin` 返回 `false`。由于 Rosetta 仅有出站消息，列表 `unread_count` 仍为 0；这些动作只修改服务端会话状态，不能据此宣称“微信原生未读角标/置顶”已真机验证。
+
+## 群 @ 提醒核验边界
+
+- 静态复核原生 `f61.s1.h` 的消费者 `h61/o`：发送路径会把 HashMap 中的 `atuserlist` 拼为 `<atuserlist><![CDATA[wxid...]]></atuserlist>` 写入 `<msgsource>`；Probe 的 `WechatTextSender` 已按此构造。两次带提醒元数据的消息均 `server_acked`，但历史 API 不返回 msgsource，且 wx2 自己气泡的 `@Rosetta` 仍为黑色，不能确认 Rosetta 收到提醒。
+- 已导出并尝试解析 `MM_20261221.xlog`：mmap 头/块长度正常，但标准解码器与 keyhunt 的 3 个 TEA 候选均未解出 zstd 块，因此日志侧也未形成确认。
+
+## 撤回：仅完成静态路径定位（未实现）
+
+- 后端/ChatV2 未发现撤回入口；微信原生实现线索在 classes8 的 `com.tencent.mm.modelsimple.d1`（`NetSceneRevokeMsg`，网络类型 `0x252`）。`a00.q2` 的 `revoke_message` 先取已发送的 `storage.e9` 消息，再构造 `d1(e9, 提示文案, "")` 并通过 `pp0.i1.e().h(d1, 0)` 发送。
+- `d1.H(e9)` 只允许消息类型 `1`、`0x1000031`、`0x31000031`、`0x30000031`、`0x42000031`；还需进一步确定目标 `e9` 的查询接口与成功回执处理，才能实现 Probe 事务、Agent 接口和测试。当前不宣称支持撤回。
 
 ## 尚未完成/未验证
 
 - 未读角标、入站消息、语音/视频仍需逐项验证；入站消息尚未出现，`quote_eligible` 均为 false。
 - ChatV2 后端 `ChatSendIn` 已有 `quoted_event_id`（引用回复），但必须引用同一会话中 `quote_eligible=true` 的入站消息；目前只有出站消息，无法真机验证。群 `@` 提醒的后端/发送链路已跑通，但被提及方是否收到提醒仍待确认。
-- 撤回：后端与前端均未发现该能力入口。
+- 撤回：仅定位到微信原生 `NetSceneRevokeMsg`（`modelsimple.d1`）路径，尚未实现。
+- 引用回复、原生未读/置顶仍缺入站消息或原生状态验证；@ 提醒收端未确认。
 - 真正的“新好友申请→通过”尚未验证：给定手机号已是 wx2 好友，系统返回 `friend_already_exists`，没有发送好友申请。
