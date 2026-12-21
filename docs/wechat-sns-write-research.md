@@ -10,8 +10,8 @@
 - wx2 真机只读验证：早期 m14/m17 为 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`，分页 offset=0/10/50 已验；m16/m20 重启后自检为 `state=ok sources=1 posts=26 authors=9 text_posts=15 content_bytes=72514`，后续评论测试须以实时 `SnsInfo` 目标为准。
 - 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`。
 - 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 在断网期间曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条旧待发且 `likeFlag` 仍为 0。**仅凭 `queued=true` 不能证明服务端成功**。2026-12-21 用户恢复网络后，对同一目标重新执行点赞，微信 xlog 回执 `errType=0 errCode=0`，`likeFlag` 由 0 变为 1；详见下方“点赞真实网络回执”。
-- 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。**未发送任何真实评论**，需用户明确提供/授权测试文案后再做实机提交并抓微信回执。
-- 发布仍未实现；wx2 已恢复网络并完成一次真实点赞回执验证，真实评论仍缺用户指定文案，发布尚未执行。
+- 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。随后用户 m32305 明确选择测试文案“测试一下”，已于 11:50:05 通过 wx2 真实提交一次评论并收到微信网络成功回执；详见下方“评论真实网络回执”。
+- 发布仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证，发布尚未执行。
 - 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 
 ## 静态反编译产物
@@ -73,7 +73,7 @@
 - 用户明确授权仅使用 wx2 的联系人 Rosetta（朋友圈界面显示名 `Rosetta`）测试其朋友圈操作；不得操作缓存里的其他七位作者。
 - 通过临时本机诊断（仅在 wx2 安装后已还原）对齐 wx2 加密通讯录与微信号：显示名/昵称 `Rosetta` → `wechatUsername=wair56`，资料页同时显示微信号 `wair56`、昵称 `Rosetta`（浙江杭州）。
 - 打开该联系人相册后，微信本地 `SnsMicroMsg.db` 快照更新为 25 条、8 个作者，其中 `wair56` 11 条；8 位作者含 `wair56`、`wxid_1lxq9djn37g922`、`lamwill`、`wxid_cwm1m5qkp1621`、`wxid_5kglzdh9hd9k22`、`wxid_6eg7mpu3hmja22`、`wxid_hytw4mbigkmy22`、`wxid_ltt63v8nwltx21`。写测试必须先按 `user_name = wair56` 定位目标，再按 `sns_id` 精确指定帖子。
-- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。2026-12-21 10:53 已对这条目标执行一次真实点赞并收到微信网络成功回执；真实评论和发布尚未执行。
+- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。2026-12-21 10:53 已对这条目标执行一次真实点赞并收到微信网络成功回执；11:50 按用户指定文案“测试一下”执行一次真实评论并收到微信网络成功回执，评论已写入目标 `SnsInfo.attrBuf`；发布尚未执行。
 - 临时 Agent `1.15.23-rt-m15` 仅用于本机只读别名定位，现已从备份恢复 wx2 到 `1.15.22-rt-m14`（Probe 保持 `1.11.24-rt-m17-probe`），app 工作区已还原为干净的 `d234619`；wx1 未改动（`m13/m16`）。正式写能力实现前不得重新安装该诊断版本。
 
 ## 点赞真实网络回执（2026-12-21）
@@ -90,3 +90,12 @@
 - Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10、删除等未实现。
 - 构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`；签名证书 `07ead975...`。该版本为 WIP，不应被当作生产验收。
 - 离线契约回归 `android/common/tests/agent_probe_contract_test.py` 已覆盖 +30/+31、`ACTION_SNS_LIKE`/`ACTION_SNS_COMMENT`、`likeSnsPost`/`commentSnsPost` 签名、Probe 分支、`fk4.a` 调用、`text_length` 审计字段及“不记录评论正文”约束（提交 `a82bed2`）。
+
+## 评论真实网络回执（2026-12-21）
+
+- 用户通过选项明确提供测试文案“测试一下”（m32305）；仅对 wx2 的目标 Rosetta（`wair56`）帖子 `sns_id=-3374282455202852185`（rowid 15）提交一次，未对其他帖子/账号执行。
+- 触发前：目标 `SnsInfo.attrBuf` 248 字节、`likeFlag=1`、`SnsComment` 表 0 行。11:50:05 经 Agent m17 / Probe m21 的 `ACTION_SNS_COMMENT` 提交；Agent 日志 `sns_comment state=submitted ... text_length=4`，Probe 日志 `sns_write_comment stage=result ... state=submitted queued=true`，`snsAsyncQueue.data` 保持 0 字节。
+- 微信 xlog：11:50:05.617 `NetSceneSnsComment from:wxid_6eg7mpu3hmja22 to:wair56 type:2`，请求进入 `model.o2` / scene 213 / CGI `mmsnscomment`；11:50:06.420 `RemoteOnGYNetEnd ... type:213, errType:0, errCode:0, isCancel:false`；11:50:06.421 `NetSceneSnsComment ... errCode: 0`；11:50:06.470 `snsComment:15072461618506699431 1 1`；11:50:06.479 `SnsInfoStorageLogic hasChange id:15072461618506699431 listSize 1`；11:50:06.572 `SnsCommentSceneEnd ... errType:0, errCode:0`。
+- 落库对照：目标 `SnsInfo.attrBuf` 由 248 字节增至 342 字节，UTF-8 评论正文“测试一下”位于 attrBuf 偏移 174；`localFlag=2`、`likeFlag=1`。`SnsComment` 独立表仍为 0 行，说明 8.0.79 本次把新评论合并进 `SnsInfo.attrBuf` 的评论列表而不是写入该表。重启微信（pid 28168）后同样验证。
+- 11:50 触发后只读快照曾仍读到旧缓存；12:09 重新打开 Rosetta 相册触发刷新后，12:13/12:20 数据库确认评论存在。重启后 12:20:25 只读快照 `state=ok total_posts=30 authors=10 text_posts=19 liked_posts=1 content_bytes=90872`，`snsAsyncQueue.data` 未新增记录。
+- 证据文件：`docs/evidence/sns-comment-network-success-m17-m21-2026-12-21.txt`。

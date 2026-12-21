@@ -1,0 +1,42 @@
+SNS comment network acknowledgement — wx2 — 2026-12-21
+
+Scope and authorization
+- Instance: wx2 only; wx1 unchanged.
+- Installed versions at verification: Agent 1.15.25-rt-m17 (2000053), Probe 1.11.28-rt-m21-probe (2000054).
+- Authorized target: Rosetta (wechat username wair56), sns_id=-3374282455202852185, local rowid 15, create_time=1796777441.
+- User-provided test text: "测试一下" (m32305). One real comment submitted through Agent ACTION_SNS_COMMENT; no like, publish, or other post was written in this step.
+
+Before sending
+- Target SnsInfo: rowid=15, userName='wair56', createTime=1796777441, localFlag=2, likeFlag=1, attrBuf length=248.
+- SnsComment table: 0 rows total; the target had no comment item in attrBuf.
+- snsAsyncQueue.data: 0 bytes (old offline like queue had already been backed up and cleared).
+
+Trigger (11:50:05 +0800)
+- Agent log: sns_comment state=submitted sns_id=-3374282455202852185 text_length=4 error_class=
+- Probe log: sns_write_comment stage=result sns_id=-3374282455202852185 text_length=4 state=submitted queued=true error_class=
+- snsAsyncQueue.data stayed 0 bytes after trigger.
+
+WeChat network acknowledgement (decoded wx2 xlog)
+- 11:50:05.617 MicroMsg.NetSceneSnsComment: from:wxid_6eg7mpu3hmja22 to:wair56 type:2; model.o2 init; h6:n; scene 213 / CGI mmsnscomment.
+- 11:50:05.621 MicroMsg.NetSceneTracker: onDispatchNetScene Req(1701, 213-mmsnscomment)@222119192.
+- 11:50:06.420 MicroMsg.RemoteOnGYNetEnd: onGYNetEnd netId:0, type:213, errType:0, errCode:0, isCancel:false, hash[222119192,248226263].
+- 11:50:06.421 MicroMsg.NetSceneSnsComment: netId : 0 errType :0 errCode: 0 errMsg :null.
+- 11:50:06.470 MicroMsg.NetSceneSnsComment: snsComment:15072461618506699431 1 1.
+- 11:50:06.479 MicroMsg.SnsInfoStorageLogic: hasChange id:15072461618506699431 listSize 1 Stringid 15072461618506699431.
+- 11:50:06.484 MicroMsg.SnsInfoStorageLogic: ext flag -3374282455202852185  extflag 1.
+- 11:50:06.572 MicroMsg.SnsCommentSceneEnd: snsUploadSceneEnd, errType:0, errCode:0, errMsg:null.
+
+Persisted result
+- After reopening Rosetta's album to refresh, target SnsInfo.attrBuf grew from 248 to 342 bytes.
+- The UTF-8 bytes for "测试一下" are present inside the new comment item in attrBuf at offset 174 (protobuf nested item contains talker wxid_6eg7mpu3hmja22, display name "moist 朱飞", type 2, and the text). The target row remains localFlag=2, likeFlag=1.
+- SnsComment table remains 0 rows total; in this 8.0.79 flow the new comment was merged into SnsInfo.attrBuf rather than inserted into the standalone SnsComment table.
+- Read-only Agent snapshot after a clean WeChat restart (12:20:25): state=ok sources=1 returned_posts=20 total_posts=30 authors=10 text_posts=19 liked_posts=1 content_bytes=90872 oldest_create_time=1634658914 newest_create_time=1797824850 offset=0 limit=20 has_more=true truncated=true.
+- WeChat process after restart: pid 28168; Agent 1.15.25-rt-m17 / Probe 1.11.28-rt-m21-probe still installed.
+
+Notes
+- Immediately after sending, the local snapshot still returned the old cached view; reopening the album triggered the SnsInfo refresh that exposed the comment in attrBuf. This is a local read-model timing detail, not a failed network send.
+- During UI capture, WeChat briefly showed an ANR dialog; Wait was chosen and then WeChat was force-stopped/restarted. The persisted comment and read-only snapshot were verified again after that restart.
+
+Provenance
+- Raw xlog snapshot pulled from wx2 at 11:54 +0800: /srv/vmdata/wx2/data/com.tencent.mm/files/xlog/MM_20261221.xlog, 11,594,276 bytes, SHA-256 16BEB551999D917473EB4BA31BB02763AE76573DDF2E5D08420E91D0819F955F.
+- Decoded xlog was inspected locally for this evidence only; raw decoded log and TEA key are not committed.
