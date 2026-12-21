@@ -54,6 +54,7 @@
 
 - `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；随后 `pin` 返回 `is_pinned=true`、`unpin` 返回 `false`。这些 API 动作本身只修改服务端会话状态。
 - 原生 UI 真机验证（wx2，Rosetta 会话，`docker exec wx2 sh -c ...` 直接调用 Android `input`/`screencap`，避开 netns adb guard）：长按 Rosetta 会话 → 点“标为未读”，会话出现红色未读角标 `1`，顶部“微信(2)”；截图 `wx2-native-rosetta-unread-2026-12-21.png`。再长按 → 点“置顶该聊天”，Rosetta 会话固定到列表首位并呈置顶底色，截图 `wx2-native-rosetta-pinned-2026-12-21.png`。随后打开 Rosetta 会话再返回，Rosetta 的红色 `1` 消失，顶部变为“微信(1)”（仅剩杨帆的未读），截图 `wx2-native-rosetta-read-cleared-2026-12-21.png`；置顶仍保留。因此原生未读标记→打开清除、置顶 UI 均已实测；但这不证明 API `mark_unread` 会驱动原生状态。
+- 反向验证：原生清除未读后调用 Chat API `mark_unread` 返回 `200 ok=true`，等待 3 秒截图 Rosetta 仍无红色角标、顶部仍“微信(1)”，见 `wx2-after-api-mark-unread-no-native-badge-2026-12-21.png`；同时 API 返回 `is_pinned=false`，而原生会话仍置顶。结论：Chat API 的 `mark_unread`/`pin` 当前只写服务端会话状态，不会同步到微信原生未读角标/置顶。随后已调用 `mark_read` 恢复服务端已读状态。
 
 ## 群 @ 提醒核验边界
 
