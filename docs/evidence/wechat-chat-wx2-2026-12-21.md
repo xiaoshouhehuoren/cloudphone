@@ -61,16 +61,17 @@
 - 静态复核原生 `f61.s1.h` 的消费者 `h61/o`：发送路径会把 HashMap 中的 `atuserlist` 拼为 `<atuserlist><![CDATA[wxid...]]></atuserlist>` 写入 `<msgsource>`；Probe 的 `WechatTextSender` 已按此构造。两次带提醒元数据的消息均 `server_acked`，但历史 API 不返回 msgsource，且 wx2 自己气泡的 `@Rosetta` 仍为黑色，不能确认 Rosetta 收到提醒。
 - 已导出并尝试解析 `MM_20261221.xlog`：mmap 头/块长度正常，但标准解码器与 keyhunt 的 3 个 TEA 候选均未解出 zstd 块，因此日志侧也未形成确认。
 
-## 撤回：仅完成静态路径定位（未实现）
+## 撤回（wx2 真机验证成功）
 
-- 后端/ChatV2 未发现撤回入口；微信原生实现线索在 classes8 的 `com.tencent.mm.modelsimple.d1`（`NetSceneRevokeMsg`，网络类型 `0x252`）。`a00.q2` 的 `revoke_message` 先取已发送的 `storage.e9` 消息，再构造 `d1(e9, 提示文案, "")` 并通过 `pp0.i1.e().h(d1, 0)` 发送。
-- `a00.q2` 取消息的调用是 `ox0.k0.d1.k(talker, svrId)`（返回 `storage.e9`），并先检查 `getMsgId()>0`、`z0()==1`（自己发送）、非已撤回；Probe 实现需要按 wx2 的原始会话 username 和 `server_msg_id` 查到目标消息对象，并确认成功回执后再更新本地消息状态。
-- `d1.H(e9)` 只允许消息类型 `1`、`0x1000031`、`0x31000031`、`0x30000031`、`0x42000031`；还需进一步确定目标 `e9` 的查询接口与成功回执处理，才能实现 Probe 事务、Agent 接口和测试。当前不宣称支持撤回。
+- 微信 8.0.79 原生实现位于 `com.tencent.mm.modelsimple.d1`（`NetSceneRevokeMsg`，网络类型 `0x252`）。Agent/Probe 已新增本机撤回通道：Probe `WechatChatRecall`，Agent 动作 `com.salespartner.workphone.agent.action.CHAT_RECALL`；提交 `92a950e`。
+- Agent 只持有会话 hash，无法直接获得 raw talker；撤回参数 `talker` 允许为空，Probe 按 `local_msg_id` 通过 `WechatMessageStore.readMessage` 反查 talker，校验 `isSend == 1` 后再调用微信 `ox0.k0.d1.k(talker, localMsgId)`，并用 `modelsimple.d1` 交给 `pp0.i1.e().h(d1, 0)`。该链路只撤回过期窗口内、当前账号自己发送且未撤回的允许类型消息。
+- 实测版本：Agent `1.15.29-rt-m21` / Probe `1.11.31-rt-m24-probe`（versionCode `2000058`）。wx2 对 Rosetta 的消息 `local_msg_id=79` 在 `23:33:03` 本地创建并 `server_acked`，`23:34:55` 触发撤回，Agent 日志 `state=submitted queued=true submitted=true`。`23:37` 真机截图显示“你撤回了一条消息 重新编辑”，同时较早的 23:06/23:12 消息仍在；会话列表摘要也显示“你撤回了一条消息”。
+- 证据：`wechat-chat-recall-2026-12-21.txt`、`wx2-chat-recall-result-2026-12-21.png`、`wx2-chat-recall-home-2026-12-21.png`。撤回仅验证本机原生路径，ChatV2 服务端 API 暂无独立撤回入口；`submitted` 单独不作为成功依据，需以原生界面/状态为准。
 
 ## 尚未完成/未验证
 
 - 未读角标、入站消息、语音/视频仍需逐项验证；入站消息尚未出现，`quote_eligible` 均为 false。
 - ChatV2 后端 `ChatSendIn` 已有 `quoted_event_id`（引用回复），但必须引用同一会话中 `quote_eligible=true` 的入站消息；目前只有出站消息，无法真机验证。群 `@` 提醒的后端/发送链路已跑通，但被提及方是否收到提醒仍待确认。
-- 撤回：仅定位到微信原生 `NetSceneRevokeMsg`（`modelsimple.d1`）路径，尚未实现。
+- 撤回：wx2 对 Rosetta 的新鲜文本消息已真机验证成功；跨设备/过期窗口/其他消息类型未逐一验证。
 - 引用回复、原生未读/置顶仍缺入站消息或原生状态验证；@ 提醒收端未确认。
 - 真正的“新好友申请→通过”尚未验证：给定手机号已是 wx2 好友，系统返回 `friend_already_exists`，没有发送好友申请。

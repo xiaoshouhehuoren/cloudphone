@@ -1,0 +1,27 @@
+# wx2 聊天消息撤回实测证据（2026-12-21）
+
+## 版本与构建
+
+- Agent：`1.15.29-rt-m21`，versionCode `2000058`，WorkPhone 签名 APK sha256 `5192a17664d03b77be6a6a5e65bd60ee8b80e97fafd8bd06ddd1bf828488d1a0`。
+- Probe：`1.11.31-rt-m24-probe`，versionCode `2000058`，WorkPhone 签名 APK sha256 `e115df5e032ab770d44f1e950556bccbb2c062cc521eba624048ffb85a718bb6`。
+- 代码提交：`92a950e feat(chat): add wx2 message recall capability`。
+- 契约测试：`PASS: Agent/Probe Binder contract (12 shared transactions), system-control actions, retry gate`；Agent/Probe 构建脚本 `bash -n` 通过。
+
+## 实现要点
+
+- Probe 新增 `WechatChatRecall`，使用微信 8.0.79 原生 `modelsimple.d1` 撤回路径（`NetSceneRevokeMsg`）；Agent 新增 `ACTION_CHAT_RECALL` 本机验收动作。
+- Agent 只持有会话原始 hash，没有 raw talker；撤回时 talker 允许为空，Probe 用 `WechatMessageStore.readMessage(database, localMsgId)` 按本地消息 id 反查 `talker`，并校验 `isSend == 1`，再调用微信 `j0.k(talker, localMsgId)`。这样避免误撤回其他会话消息，也避免在 Agent/服务端日志中暴露 wxid。
+- 空 talker 反查后成功触发微信撤回队列；返回 `state=submitted queued=true submitted=true` 表示微信接受入队。
+
+## 实测过程
+
+1. 首次新鲜消息：命令 `359f3c53a42b4d1ba049b903eda58826`，`local_msg_id=77`，于 `23:12:16` 服务端确认；因定位日志耗时，`23:14:40` 才触发撤回，超过 2 分钟窗口，最终界面未撤回。
+2. 第二次新鲜消息：命令 `a58f88759023476da33f7ce92eb72a76`，`local_msg_id=79`，于 `23:33:03` 在 wx2 本地创建并 `server_acked`；`23:34:55` 通过 Agent 动作 `com.salespartner.workphone.agent.action.CHAT_RECALL` 仅传 `local_msg_id=79` 触发撤回。
+3. Agent 日志：`23:34:55.634 ... WorkPhoneChat: chat_recall_stage=result local_msg_id=79 state=submitted queued=true submitted=true error_class=`。
+4. Probe 日志：`23:34:55.633 ... chat_recall state=submitted local_msg_id=79 error_class=`。
+5. 真机界面：`23:37` 截图 `wx2-chat-recall-result-2026-12-21.png` 显示 23:33 处为“你撤回了一条消息 重新编辑”，23:06 和 23:12 两条旧测试消息仍在，说明本次仅撤回了目标消息。会话列表截图 `wx2-chat-recall-home-2026-12-21.png` 显示 Rosetta 会话摘要为“你撤回了一条消息”。
+
+## 结论与边界
+
+- wx2 对 Rosetta 的新鲜文本消息撤回已真机验证成功；此前 23:06/23:12 的消息因撤回触发晚于 2 分钟窗口而保留。
+- 本能力为微信本机撤回路径；服务端 ChatV2 API 目前没有独立撤回接口，撤回结果以微信原生界面为准，`submitted` 本身不单独作为成功依据。
