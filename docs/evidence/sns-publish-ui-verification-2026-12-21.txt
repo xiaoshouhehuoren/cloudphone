@@ -1,0 +1,37 @@
+wx2 SNS 纯文字私密发布真机验证（手工 UI）
+时间：2026-12-21 13:09（Asia/Shanghai）
+
+授权与边界
+- 用户明确选择：在 wx2 发布纯文字朋友圈，文案“测试发布”，可见范围“仅自己可见”。
+- 仅操作 wx2 自己的朋友圈编辑页；wx1 未改动，未操作其他账号或其他人的朋友圈。
+- 本次是微信 UI 手工验证，不经过 Agent/Probe 的发布命令；Agent/Probe 的发布能力仍未实现。
+
+执行过程
+- 通过 adb 在 wx2 打开朋友圈 -> 长按相机 -> “发表文字”编辑页。
+- 在微信编辑页用搜狗输入法选择候选词“测试发布”，并将“谁可以看”设置为“私密（仅自己可见）”。
+- 发布前截图：g98_wx2_publish_step23.png，页面显示正文“测试发布”、“谁可以看 私密”、右上按钮“私密发表”。
+- 点击“私密发表”后回到朋友圈时间线；截图 g98_wx2_publish_step24.png。
+- 截图 SHA-256：step23=18664aa235943f7d3b3185bf25c0e814dd1241fee23a58e3541a43171db83cbb；step24=6ae7e65f8b37dc8d60064a215000e619107b33b99bdfdd3dd8df442648494c85。
+
+SnsMicroMsg.db 对照（wx2）
+- 发布前 SnsInfo 共 31 行；发布后 32 行。
+- 新行 rowid=32，snsId=-3365454728365993312，userName=wxid_6eg7mpu3hmja22，createTime=1797829786（2026-12-21 13:09:46 +08）。
+- 新行 localFlag=2，localPrivate=1，pravited=1，likeFlag=0，type=2，sourceType=68，stringSeq=0000015081289345343558304。
+- 新行 content BLOB 为 372 字节，包含 UTF-8 正文“测试发布”；attrBuf 123 字节，postBuf 105 字节。
+
+微信 xlog 回执（从 wx2 当前进程内存恢复的 TEA key 解密）
+- 13:09:47.931 MicroMsg.NetSceneSnsPost：contentLength:1391, skbLength:1399。
+- 13:09:47.931 MicroMsg.NetSceneSnsPost：SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE。
+- 13:09:48.107 NetSceneQueueTracker：#wrapOnGYNetEnd ... (209-mmsnspost)。
+- 13:09:48.882 MicroMsg.NetSceneSnsPost：post netId : 0 errType :0 errCode: 0 errMsg :null。
+- 13:09:48.895 MicroMsg.NetSceneSnsPost：onGYNetEnd snsObj Id=-3365454728365993312。
+- 13:09:48.905 MicroMsg.NetSceneSnsPost：update local snsInfo localId:32, snsInfo.snsId:-3365454728365993312。
+- 13:09:48.946 MicroMsg.SnsPostSceneEnd：snsPostSceneEnd, errType:0, errCode:0。
+
+Agent 只读快照对照
+- 13:11:55 WorkPhoneSns：sns_capability_stage=read state=ok sources=1 returned_posts=20 total_posts=32 authors=10 text_posts=21 liked_posts=1 content_bytes=97732 newest_create_time=1797829786 offset=0 limit=20 has_more=true truncated=true。
+- 计数由发布前 total_posts=31 增至 32，与数据库新增行一致。
+
+结论
+- 已通过 wx2 微信 UI 成功发布一条“仅自己可见”的纯文字朋友圈，文案为“测试发布”；数据库、微信网络回执和只读快照三方一致。
+- 该结果只证明用户界面手工发布可行；Agent/Probe 发布能力、上传队列/草稿/媒体与可见范围参数化仍未实现。

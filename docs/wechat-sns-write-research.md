@@ -11,7 +11,7 @@
 - 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`。
 - 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 在断网期间曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条旧待发且 `likeFlag` 仍为 0。**仅凭 `queued=true` 不能证明服务端成功**。2026-12-21 用户恢复网络后，对同一目标重新执行点赞，微信 xlog 回执 `errType=0 errCode=0`，`likeFlag` 由 0 变为 1；详见下方“点赞真实网络回执”。
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。随后用户 m32305 明确选择测试文案“测试一下”，已于 11:50:05 通过 wx2 真实提交一次评论并收到微信网络成功回执；详见下方“评论真实网络回执”。
-- 发布仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证，发布尚未执行。
+- 发布产品能力仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证。2026-12-21 13:09 又在用户明确授权下，通过 wx2 微信 UI 手工完成一次纯文字私密发布真机验证（“测试发布”，仅自己可见）；该验证不经过 Agent/Probe 发布实现，证据见 `docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
 - 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 
 ## 静态反编译产物
@@ -33,7 +33,7 @@
   - `com.tencent.mm.plugin.sns.model.p3` = 上传场景，CGI `/cgi-bin/micromsg-bin/mmsnsupload`，负责图片/媒体上传（`doScene`、`cancel`、`securityVerificationChecked`）。
   - 另外同包还有 `/cgi-bin/micromsg-bin/mmsnstimeline`、`/mmsnssync`、`/mmsnsbatchobjectdetail` 等时间线/同步接口。
 - 结论：发布不是单个静态方法可安全调用；需要理解 `model.y7`/`model.p4` 的加密上传、CDN、草稿、隐私可见范围与风控。未找到可复用的稳定外部 API。
-- 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求；发布能力仍未实现，也没有执行过测试发布。
+- 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求；发布能力仍未实现。Agent/Probe 发布链路尚未执行过；只有用户授权下通过微信 UI 手工发布的一次真机验证，详见“发布 UI 手工验证”。
 - 2026-12-21 继续追踪 `y7` 发布入口：`y7.a(y7,SnsInfo)`（`y7.smali:161`）是私有静态 `startPost`，唯一调用者是上传队列 `model/b8.run`（`b8.smali:680`）。它先从 `SnsInfo.getPostBuf()` 反序列化 `nd5.bs4`，把尝试次数 `n` 加一并经 `f2.C5(localid,SnsInfo)` 写回；随后做 `isTimeLimit` 检查，并进入 `canPost` 读取 `SnsInfo.getTimeLine().ContentObj.e`（内容样式）及各媒体/草稿状态，最后才构造 `s2`。因此发布必须由合法的本地 `SnsInfo`、`postBuf`、`TimeLineObject.ContentObj` 和上传队列驱动；直接反射调用 `s2` 或 `y7.a` 会绕过上传状态机，不能作为 Agent 的发布实现。当前仍无可安全复用的发布入口。
 
 ### 评论
@@ -54,7 +54,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；但 `snsAsyncQueue.data` 的 3 条断网期间旧失败记录仍保留，打开朋友圈时仍可能触发“点赞未发送”提示，与本次成功请求不是同一次操作。评论需用户给出明确测试文案后再走真实提交；发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路，不能用本次手工 UI 发布代替 Agent/Probe 发布能力。
 
 ## 风险与下一步
 
@@ -74,7 +74,7 @@
 - 用户明确授权仅使用 wx2 的联系人 Rosetta（朋友圈界面显示名 `Rosetta`）测试其朋友圈操作；不得操作缓存里的其他七位作者。
 - 通过临时本机诊断（仅在 wx2 安装后已还原）对齐 wx2 加密通讯录与微信号：显示名/昵称 `Rosetta` → `wechatUsername=wair56`，资料页同时显示微信号 `wair56`、昵称 `Rosetta`（浙江杭州）。
 - 打开该联系人相册后，微信本地 `SnsMicroMsg.db` 快照更新为 25 条、8 个作者，其中 `wair56` 11 条；8 位作者含 `wair56`、`wxid_1lxq9djn37g922`、`lamwill`、`wxid_cwm1m5qkp1621`、`wxid_5kglzdh9hd9k22`、`wxid_6eg7mpu3hmja22`、`wxid_hytw4mbigkmy22`、`wxid_ltt63v8nwltx21`。写测试必须先按 `user_name = wair56` 定位目标，再按 `sns_id` 精确指定帖子。
-- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。2026-12-21 10:53 已对这条目标执行一次真实点赞并收到微信网络成功回执；11:50 按用户指定文案“测试一下”执行一次真实评论并收到微信网络成功回执，评论已写入目标 `SnsInfo.attrBuf`；发布尚未执行。
+- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。2026-12-21 10:53 已对这条目标执行一次真实点赞并收到微信网络成功回执；11:50 按用户指定文案“测试一下”执行一次真实评论并收到微信网络成功回执，评论已写入目标 `SnsInfo.attrBuf`；13:09 通过微信 UI 手工完成一次仅自己可见的“测试发布”纯文字发布，详见“发布 UI 手工验证”。
 - 临时 Agent `1.15.23-rt-m15` 仅用于本机只读别名定位，现已从备份恢复 wx2 到 `1.15.22-rt-m14`（Probe 保持 `1.11.24-rt-m17-probe`），app 工作区已还原为干净的 `d234619`；wx1 未改动（`m13/m16`）。正式写能力实现前不得重新安装该诊断版本。
 
 ## 点赞真实网络回执（2026-12-21）
@@ -100,3 +100,13 @@
 - 落库对照：目标 `SnsInfo.attrBuf` 由 248 字节增至 342 字节，UTF-8 评论正文“测试一下”位于 attrBuf 偏移 174；`localFlag=2`、`likeFlag=1`。`SnsComment` 独立表仍为 0 行，说明 8.0.79 本次把新评论合并进 `SnsInfo.attrBuf` 的评论列表而不是写入该表。重启微信（pid 28168）后同样验证。
 - 11:50 触发后只读快照曾仍读到旧缓存；12:09 重新打开 Rosetta 相册触发刷新后，12:13/12:20 数据库确认评论存在。重启后 12:20:25 只读快照 `state=ok total_posts=30 authors=10 text_posts=19 liked_posts=1 content_bytes=90872`，`snsAsyncQueue.data` 未新增记录。
 - 证据文件：`docs/evidence/sns-comment-network-success-m17-m21-2026-12-21.txt`。
+
+## 发布 UI 手工验证（2026-12-21）
+
+- 用户在发布授权选项中选择：在 wx2 发布纯文字朋友圈，文案“测试发布”，可见范围“仅自己可见”。
+- 通过 wx2 微信 UI 完成：朋友圈相机入口 -> “发表文字” -> 搜狗候选“测试发布” -> “谁可以看”选“私密（仅自己可见）” -> “私密发表”。未操作其他账号/朋友圈；wx1 未改动。
+- 发布后 `SnsMicroMsg.db.SnsInfo` 由 31 行增至 32 行；新行 rowid=32、snsId=-3365454728365993312、userName=wxid_6eg7mpu3hmja22、createTime=1797829786（13:09:46 +08）、localFlag=2、localPrivate=1、pravited=1、likeFlag=0、content BLOB 含 UTF-8 正文“测试发布”。
+- 微信 xlog：13:09:47.931 `NetSceneSnsPost` 组装 `mmsnspost` 请求并记录 `visibilityType: SNS_VISIBILITY_PRIVATE`；13:09:48.882 `post ... errType:0 errCode: 0`；13:09:48.905 更新本地 snsInfo localId:32；13:09:48.946 `snsPostSceneEnd ... errType:0 errCode:0`。
+- 只读快照 13:11:55：`state=ok total_posts=32 authors=10 text_posts=21 liked_posts=1 content_bytes=97732 newest_create_time=1797829786`。
+- 结论：微信 UI 手工私密发布成功，数据库、xlog 和只读快照一致；Agent/Probe 发布能力仍未实现，发布测试只能作为链路与隐私参数验证，不替代发布实现。
+- 证据文件：`docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
