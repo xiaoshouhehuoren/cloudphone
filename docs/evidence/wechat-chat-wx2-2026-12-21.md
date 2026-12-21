@@ -6,13 +6,13 @@
 - 设备：`wpdev_92baa404c9bd1be8a2f9fef7e29d6eb7afc9f24d4839d19a`。
 - 微信账号：`oneplus9-prod-698cbbbf83ac6009e1e33d4c`（moist 朱飞），设备在线、Agent 在线。
 - 会话：Rosetta，`contact_hash=9d46060767bce17819ac0d7d3969ec2630ecb64e02c203cf761287f835de9e94`。
-- 全部写操作只针对已获授权的 wx2/Rosetta 会话。
+- 写操作仅针对已获授权的 wx2（单聊及用户指定的群聊测试群）。
 
 ## 会话/历史读取
 
 - `GET /api/channel/workphone/chat/v2/accounts/{account}/messages?limit=100&q=Rosetta` 返回 Rosetta 会话，`send_eligible=true`。
 - `GET .../messages?contact_hash=...&limit=20` 返回历史消息、`direction`、`message_kind`、`local_msg_id`、`created_at`、`delivery_status`。
-- 群列表 `GET .../contacts?limit=100&conversation_type=group` 可返回群会话（如“垚垚垚”），本轮仅做只读验证，未向群发送。
+- 群列表 `GET .../contacts?limit=100&conversation_type=group` 可返回群会话（如“垚垚垚”）；群聊测试群也已出现在列表中。
 
 ## 文本发送
 
@@ -28,11 +28,30 @@
 - 回执：`status=server_acked`、`local_msg_id=63`、`server_msg_id=9014023130274775865`、`wechat_status=2`、`is_send=1`、`message_type=3`、`persisted=true`。
 - 历史回读：出现 `message_kind=image`、`wechat_type=3`、`delivery_status=server_acked`、`media_asset_id=cb9ad7dc89bf4a7e8d44ff50aad56dd9` 的消息。
 
+## 文件发送
+
+- 首次用 23B 的 `wx2_chat_file_test.csv`（`text/csv`）发送时，Agent 校验响应 `Content-Type` 为 `text/csv; charset=utf-8`，与命令的 `text/csv` 严格字符串比较不匹配，3 次下载重试后失败。
+- Agent 修复 `AgentOutboundMediaResponse.sameMediaType`，比较媒体类型时忽略 `;` 后的参数并忽略大小写；补充 7 项单测，全量单测通过，提交 `8daa44c`。构建并安装 Agent `1.15.27-rt-m19` 后重试。
+- 重新上传并发送 CSV：asset `1e3ef22230554e32827bda1f9e642a6d`，命令 `a838a3db8c924ef0a5cb5dad8f909f72`；回执 `status=server_acked`、`terminal=true`、`persisted=true`、`persisted_ack=true`、`local_msg_id=67`、`server_msg_id=4610434387307174396`、`wechat_status=2`、`is_send=1`。wx2 首页 Rosetta 会话显示 `[文件] wx2_chat_file_test.csv`（`wx2-file-sent-home-2026-12-21.png`）。
+- `.txt` 上传曾被服务端以 `file_extension_unsupported` 拒绝；本次可用文件为 `.csv`。
+
+## 群聊发送
+
+- 群列表返回“群聊测试群”，`contact_hash=2565c3be10ff35ae93666825591ccc066654d6e8afb2e2d34868ab5e1893a653`，`conversation_type=group`，`send_eligible=true`。
+- `POST .../messages?device_id={device}`，请求 `message_kind=text`、该 `contact_hash`、正文“wx2群聊测试 2026-12-21 18:54，请忽略”。
+- 命令 `a8e9d6815b234ebe93b1b9e31341c8ed`：回执 `status=server_acked`、`terminal=true`、`local_msg_id=68`、`server_msg_id=8881755202662862913`、`wechat_status=2`、`is_send=1`、`message_type=1`、`persisted=true`、`persisted_ack=true`；历史回读出现同一消息，wx2 群聊界面截图确认（`wx2-group-text-2026-12-21.png`）。
+
+## 好友申请（需注意）
+
+- 此前对目标手机号创建的 CRM 好友任务虽显示 `status=success`，但生产 `workphone_phone_add_commands` 回执实际为 `status=friend_already_exists`、`failure_code=contact_read:contact_is_friend`，`submitted_at` 为空；即 wx2 当时已经是该手机号好友，并未发出新的好友申请。任务只是设置了备注，不能算“加好友成功”。
+- 生产 `friend_add_tasks` 中该任务 `accepted_at=2026-12-21T09:32:36Z` 来自 `friend_already_exists` 终态，不是新好友通过；ChatV2 联系人可查到“微信加好友测试-1868-测试联系人”（昵称“甜甜”）。
+- 要验证真正的加好友流程，需要一个当前不是 wx2 好友的测试手机号/微信账号。
+
 ## 会话动作（部分）
 
 - `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；由于 Rosetta 仅有出站消息，列表 `unread_count` 仍为 0，因此不能据此宣称“未读角标”已真机验证。
 
 ## 尚未完成/未验证
 
-- 未读角标、入站消息、群聊发送、语音/文件/视频、引用回复、撤回（后端与前端均未发现该能力入口）、好友申请与通过流程仍需逐项验证。
-- 本轮未改动 App/Channel 代码；以上为生产 API + wx2 真机的实测证据。
+- 未读角标、入站消息、语音/视频、引用回复、撤回（后端与前端均未发现该能力入口）仍需逐项验证。
+- 真正的“新好友申请→通过”尚未验证：给定手机号已是 wx2 好友，系统返回 `friend_already_exists`，没有发送好友申请。
