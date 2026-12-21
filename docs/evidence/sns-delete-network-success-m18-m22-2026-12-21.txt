@@ -1,0 +1,44 @@
+SNS delete network acknowledgement — wx2 — 2026-12-21
+
+Scope and authorization
+- Instance: wx2 only; wx1 unchanged.
+- Installed versions at verification: Agent 1.15.26-rt-m18 (2000055), Probe 1.11.29-rt-m22-probe (2000056).
+- User asked to test SNS delete (m33213–m33214, m33471). The target was a temporary private text post created by wx2 itself through the WeChat UI, not another author's post.
+- Temporary post: text "deletetestd", visibility private (仅自己可见), created 15:33:30 +0800; UI screenshot before publishing: docs/evidence/sns-delete-before-private-post-2026-12-21.png.
+
+Before deleting
+- SnsInfo row: rowid=32, snsId=-3365382389022125401, userName=wxid_6eg7mpu3hmja22, createTime=1797838410 (2026-12-21 15:33:30 +08), localFlag=2, likeFlag=0, pravited=1, localPrivate=1, type=2, sourceType=68, content BLOB contains "deletetestd", postBuf length=105 bytes.
+- Table total before delete: 33 rows (including one other post received after publishing).
+
+Trigger (15:35:03 +0800)
+- Command: am startservice -a com.salespartner.workphone.agent.action.SNS_DELETE -n com.salespartner.workphone.agent/.WorkPhoneAgentService --el sns_id -3365382389022125401.
+- Agent log: WorkPhoneSns: sns_write_delete stage=result sns_id=-3365382389022125401 state=submitted queued=true submitted=true error_class=
+- Probe log: sns_delete state=submitted sns_id=-3365382389022125401 error_class=
+- snsAsyncQueue.data became 0 bytes immediately after the trigger.
+
+WeChat network acknowledgement (decoded wx2 xlog)
+- 15:35:03.031 MicroMsg.NetSceneSnsObjectOp: snsId : -3365382389022125401 op : 1; getSnsObjectOp 1.
+- 15:35:03.218 MicroMsg.NetSceneSnsObjectOp: snsId:-3365382389022125401 type:1; model.r2.<init>; scene 218 / CGI mmsnsobjectop.
+- 15:35:03.227 MicroMsg.NetSceneQueueTracker: #onDispatched ... (218-mmsnsobjectop), netId=0.
+- 15:35:03.916 MicroMsg.RemoteOnGYNetEnd: onGYNetEnd netId:0, type:218, errType:0, errCode:0, isCancel:false, hash[241902001,149812740].
+- 15:35:03.959 MicroMsg.NetSceneSnsObjectOp: netId : 0 errType :0 errCode: 0 errMsg :null.
+- 15:35:03.959 MicroMsg.SnsInfoStorage: delete snsId:-3365382389022125401 (called from plugin.sns.storage.f2:delete / plugin.sns.model.r2:onGYNetEnd).
+- 15:35:03.991 MicroMsg.SnsStarSnsInfoStorage: deleteStarSnsInfo >> -3365382389022125401 result: 0.
+
+Persisted result
+- SnsInfo total after delete: 32 rows.
+- Target rowid=32 / snsId=-3365382389022125401 is absent.
+- Full-table search for "deletetest": 0 rows.
+- Read-only behavior and data for wx1 were not touched.
+
+Screenshots
+- Before (private publish composer): docs/evidence/sns-delete-before-private-post-2026-12-21.png; SHA-256 DCAA388103C8E569E14E585D11B33A92C60FF7BC1D3C653524E97AFA33A373E7.
+- After (wx2 own Moments album at 15:39; temporary post is not shown): docs/evidence/sns-delete-after-2026-12-21.png; SHA-256 700F752EFDB57E84BF7660883BB14909FCF37140380563F38A23F7B0CCC866AC.
+
+Provenance
+- Raw wx2 xlog copy: tmp/_wx2_after_delete.xlog, 24,186,609 bytes, SHA-256 45EECE65909FB821BAD12A8E0BC3750242FAF62AB44550D3ADD944846CADD922.
+- Decoded local inspection copy: tmp/_wx2_after_delete.decoded.log, 17,867,618 bytes, SHA-256 1BA07ED3FF28B6E450353D6DCFE95E89C5E3CD43E72752DE4E63773B51BB0E2D. The decoded log and TEA key are not committed.
+
+Implementation commit
+- App: 1e98d45 feat(sns): add wx2 Moments delete path.
+- Adds Agent transaction +32 / ACTION_SNS_DELETE and Probe WechatSnsWriter.deleteJson -> m4.c(snsId) queue registration + r2(snsId, 1) op1 submission. `queued=true` means WeChat accepted the queue registration; the xlog/DB evidence above confirms the server-side network acknowledgement and persisted deletion.

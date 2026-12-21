@@ -1,7 +1,7 @@
 # 微信 8.0.79 朋友圈写能力静态分析（2026-12-21，WIP）
 
-目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布。
-本文件只记录只读反编译结论，不构成写能力已完成。
+目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
+本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
 ## 当前已完成
 
@@ -13,6 +13,7 @@
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。随后用户 m32305 明确选择测试文案“测试一下”，已于 11:50:05 通过 wx2 真实提交一次评论并收到微信网络成功回执；详见下方“评论真实网络回执”。
 - 发布产品能力仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证。2026-12-21 13:09 又在用户明确授权下，通过 wx2 微信 UI 手工完成一次纯文字私密发布真机验证（“测试发布”，仅自己可见）；该验证不经过 Agent/Probe 发布实现，证据见 `docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
 - 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
+- 删除已完成真机验收（2026-12-21）：Agent m18 `1.15.26-rt-m18` (2000055) / Probe m22 `1.11.29-rt-m22-probe` (2000056) 新增 `ACTION_SNS_DELETE` 与独立事务 `+32`；`WechatSnsWriter.deleteJson` 先 `m4.c(snsId)` 登记待删队列，再构造 `r2(snsId, 1)` 提交 `mmsnsobjectop`。wx2 对一条临时私密帖（`deletetestd`，`snsId=-3365382389022125401`）执行一次，xlog `errType=0 errCode=0`、`SnsInfoStorage delete`，数据库该行删除、全文 `deletetest` 0 行；wx1 未动。证据见 `docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt` 与 before/after 截图。
 
 ## 静态反编译产物
 
@@ -54,7 +55,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路，不能用本次手工 UI 发布代替 Agent/Probe 发布能力。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；发布仍需继续追踪 `y7`/`bs4` 发布上传链路，不能用本次手工 UI 发布代替 Agent/Probe 发布能力。
 
 ## 风险与下一步
 
@@ -88,7 +89,7 @@
 ## 评论 WIP（2026-12-21）
 
 - Agent 新增独立动作 `com.salespartner.workphone.agent.action.SNS_COMMENT`，extras 为 `--el sns_id <long>`、`--es sns_text <text>`；`CapabilityRuntime.commentSnsPost(long, String)` 走 Probe 回调事务 `+31`：`interface token + protocol=3 + long snsId + String text`。`WorkPhoneAgentService` 用既有 `snsWriteThread` 串行化点赞与评论，日志只记录 `text_length`，不打印正文。
-- Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10、删除等未实现。
+- Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10 未实现；帖子删除已另行实现并验证（见下）。
 - 构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`；签名证书 `07ead975...`。该版本为 WIP，不应被当作生产验收。
 - 离线契约回归 `android/common/tests/agent_probe_contract_test.py` 已覆盖 +30/+31、`ACTION_SNS_LIKE`/`ACTION_SNS_COMMENT`、`likeSnsPost`/`commentSnsPost` 签名、Probe 分支、`fk4.a` 调用、`text_length` 审计字段及“不记录评论正文”约束（提交 `a82bed2`）。
 
@@ -100,6 +101,14 @@
 - 落库对照：目标 `SnsInfo.attrBuf` 由 248 字节增至 342 字节，UTF-8 评论正文“测试一下”位于 attrBuf 偏移 174；`localFlag=2`、`likeFlag=1`。`SnsComment` 独立表仍为 0 行，说明 8.0.79 本次把新评论合并进 `SnsInfo.attrBuf` 的评论列表而不是写入该表。重启微信（pid 28168）后同样验证。
 - 11:50 触发后只读快照曾仍读到旧缓存；12:09 重新打开 Rosetta 相册触发刷新后，12:13/12:20 数据库确认评论存在。重启后 12:20:25 只读快照 `state=ok total_posts=30 authors=10 text_posts=19 liked_posts=1 content_bytes=90872`，`snsAsyncQueue.data` 未新增记录。
 - 证据文件：`docs/evidence/sns-comment-network-success-m17-m21-2026-12-21.txt`。
+
+## 帖子删除实现与真机验收（2026-12-21）
+
+- 用户要求测试删除（m33213–m33214、m33471）。Agent 新增 `ACTION_SNS_DELETE`，extra `sns_id`；`CapabilityRuntime.deleteSnsPost(long)` 经 Probe 回调事务 `+32`（interface token + protocol=3 + long snsId）调用 `WechatSnsWriter.deleteJson`。Agent 仍用 `snsWriteThread` 串行化 SNS 写操作，日志不输出帖子正文。
+- Probe `WechatSnsWriter.deleteJson` 在微信主线程按 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`；对 `isWaitPost`/`isDieItem` 的帖子返回 `post_not_deletable`；否则按 8.0.79 删除 UI 路径调用 `m4.c(snsId)` 登记本地待删队列，并构造 `r2(snsId, 1)` 经 `pp0.i1.q().b` 队列提交 `mmsnsobjectop`（op1）。`queued=true` 只表示微信接受本地/网络队列，必须另查 xlog 和数据库确认服务端成功。
+- wx2 验证：Agent `1.15.26-rt-m18` (2000055) / Probe `1.11.29-rt-m22-probe` (2000056)；先在 wx2 微信 UI 手工发表一条仅自己可见的临时文字帖 `deletetestd`（snsId=-3365382389022125401，rowid=32，createTime=1797838410），15:35:03 通过 `ACTION_SNS_DELETE` 删除一次。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp snsId:... op:1`、`onGYNetEnd type:218 errType:0 errCode:0`、`SnsInfoStorage delete snsId:...`；`SnsInfo` 总数 33→32、目标行不存在、全文 `deletetest` 0 行；wx1 未改动。
+- 离线契约回归已覆盖 `+32`、`ACTION_SNS_DELETE`、`deleteSnsPost`/`deleteJson` 及 `m4.c`/`r2(snsId,1)` 调用（`agent_probe_contract_test.py` PASS）。证据：`docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt`、`docs/evidence/sns-delete-before-private-post-2026-12-21.png`、`docs/evidence/sns-delete-after-2026-12-21.png`。
+- 仍待做：发布能力尚未实现（当前只有微信 UI 手工发布验证）；删除、点赞、评论和只读浏览已完成真机验收。
 
 ## 发布 UI 手工验证（2026-12-21）
 
