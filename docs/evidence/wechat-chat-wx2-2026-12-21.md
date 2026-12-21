@@ -62,6 +62,7 @@
 ## 撤回：仅完成静态路径定位（未实现）
 
 - 后端/ChatV2 未发现撤回入口；微信原生实现线索在 classes8 的 `com.tencent.mm.modelsimple.d1`（`NetSceneRevokeMsg`，网络类型 `0x252`）。`a00.q2` 的 `revoke_message` 先取已发送的 `storage.e9` 消息，再构造 `d1(e9, 提示文案, "")` 并通过 `pp0.i1.e().h(d1, 0)` 发送。
+- `a00.q2` 取消息的调用是 `ox0.k0.d1.k(talker, svrId)`（返回 `storage.e9`），并先检查 `getMsgId()>0`、`z0()==1`（自己发送）、非已撤回；Probe 实现需要按 wx2 的原始会话 username 和 `server_msg_id` 查到目标消息对象，并确认成功回执后再更新本地消息状态。
 - `d1.H(e9)` 只允许消息类型 `1`、`0x1000031`、`0x31000031`、`0x30000031`、`0x42000031`；还需进一步确定目标 `e9` 的查询接口与成功回执处理，才能实现 Probe 事务、Agent 接口和测试。当前不宣称支持撤回。
 
 ## 尚未完成/未验证
