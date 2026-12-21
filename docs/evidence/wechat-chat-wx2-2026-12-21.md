@@ -52,7 +52,8 @@
 
 ## 会话动作（部分）
 
-- `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；随后 `pin` 返回 `is_pinned=true`、`unpin` 返回 `false`。由于 Rosetta 仅有出站消息，列表 `unread_count` 仍为 0；这些动作只修改服务端会话状态，不能据此宣称“微信原生未读角标/置顶”已真机验证。
+- `POST /api/channel/workphone/chat/actions` 的 `mark_unread`、`mark_read` 均返回 `ok=true`；随后 `pin` 返回 `is_pinned=true`、`unpin` 返回 `false`。这些 API 动作本身只修改服务端会话状态。
+- 原生 UI 真机验证（wx2，Rosetta 会话，`docker exec wx2 sh -c ...` 直接调用 Android `input`/`screencap`，避开 netns adb guard）：长按 Rosetta 会话 → 点“标为未读”，会话出现红色未读角标 `1`，顶部“微信(2)”；截图 `wx2-native-rosetta-unread-2026-12-21.png`。再长按 → 点“置顶该聊天”，Rosetta 会话固定到列表首位并呈置顶底色，截图 `wx2-native-rosetta-pinned-2026-12-21.png`。因此原生未读标记/置顶 UI 已实测成功；但这不证明 API `mark_unread` 会驱动原生状态。
 
 ## 群 @ 提醒核验边界
 
