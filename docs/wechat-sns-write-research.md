@@ -9,10 +9,10 @@
 - Agent m16：`CapabilityRuntime.readSnsSnapshot(offset, limit)`、`SnsCapabilitySnapshot`（含 offset/limit/hasMore）、`SnsCapabilityRuntime.browse()`、`ACTION_SNS_READ_SNAPSHOT` 的 `sns_offset`/`sns_limit` extras；新增 `ACTION_SNS_COMMENT` / `commentSnsPost` WIP。
 - wx2 真机只读验证：早期 m14/m17 为 `state=ok posts=14 authors=7 text_posts=11 content_bytes=56264`，分页 offset=0/10/50 已验；m16/m20 重启后自检为 `state=ok sources=1 posts=26 authors=9 text_posts=15 content_bytes=72514`，后续评论测试须以实时 `SnsInfo` 目标为准。
 - 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`。
-- 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条待发且 `likeFlag` 仍为 0。**只证明进入微信异步队列，未证明服务端成功**。
+- 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 在断网期间曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条旧待发且 `likeFlag` 仍为 0。**仅凭 `queued=true` 不能证明服务端成功**。2026-12-21 用户恢复网络后，对同一目标重新执行点赞，微信 xlog 回执 `errType=0 errCode=0`，`likeFlag` 由 0 变为 1；详见下方“点赞真实网络回执”。
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。**未发送任何真实评论**，需用户明确提供/授权测试文案后再做实机提交并抓微信回执。
-- 发布仍未实现；wx2 当前 Wi-Fi disabled，点赞队列/评论提交的真实网络结果尚待恢复 Wi-Fi 后确认。
-- 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。这仅证明字段链路可用；当前缓存没有任何已点赞帖，不能替代真实点赞成功验证。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt`。
+- 发布仍未实现；wx2 已恢复网络并完成一次真实点赞回执验证，真实评论仍缺用户指定文案，发布尚未执行。
+- 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 
 ## 静态反编译产物
 
@@ -53,7 +53,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：先恢复 wx2 的虚拟 Wi-Fi（当前 phy 缺失，需 `g98-wifi-rebuild.sh`，会短暂影响所有实例，需用户确认），再看 `snsAsyncQueue.data` 是否被消费、帖子 `likeFlag` 是否变 1 并抓服务端/微信回执；未验证前不得宣称点赞成功。评论、发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；但 `snsAsyncQueue.data` 的 3 条断网期间旧失败记录仍保留，打开朋友圈时仍可能触发“点赞未发送”提示，与本次成功请求不是同一次操作。评论需用户给出明确测试文案后再走真实提交；发布仍需继续追踪 `h6.n` 的 `fk4.a` 构造和发布上传链路。
 
 ## 风险与下一步
 
@@ -73,8 +73,16 @@
 - 用户明确授权仅使用 wx2 的联系人 Rosetta（朋友圈界面显示名 `Rosetta`）测试其朋友圈操作；不得操作缓存里的其他七位作者。
 - 通过临时本机诊断（仅在 wx2 安装后已还原）对齐 wx2 加密通讯录与微信号：显示名/昵称 `Rosetta` → `wechatUsername=wair56`，资料页同时显示微信号 `wair56`、昵称 `Rosetta`（浙江杭州）。
 - 打开该联系人相册后，微信本地 `SnsMicroMsg.db` 快照更新为 25 条、8 个作者，其中 `wair56` 11 条；8 位作者含 `wair56`、`wxid_1lxq9djn37g922`、`lamwill`、`wxid_cwm1m5qkp1621`、`wxid_5kglzdh9hd9k22`、`wxid_6eg7mpu3hmja22`、`wxid_hytw4mbigkmy22`、`wxid_ltt63v8nwltx21`。写测试必须先按 `user_name = wair56` 定位目标，再按 `sns_id` 精确指定帖子。
-- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。真实点赞/评论/发布尚未执行。
+- 授权时 wx2 的 `SnsInfo` 11 条 `wair56` 帖子 `likeFlag` 均为 0、评论数均为 0；最新一条 `sns_id=-3374282455202852185`（`create_time=1796777441`，12 月 9 日）。2026-12-21 10:53 已对这条目标执行一次真实点赞并收到微信网络成功回执；真实评论和发布尚未执行。
 - 临时 Agent `1.15.23-rt-m15` 仅用于本机只读别名定位，现已从备份恢复 wx2 到 `1.15.22-rt-m14`（Probe 保持 `1.11.24-rt-m17-probe`），app 工作区已还原为干净的 `d234619`；wx1 未改动（`m13/m16`）。正式写能力实现前不得重新安装该诊断版本。
+
+## 点赞真实网络回执（2026-12-21）
+
+- 用户恢复 wx2 网络后（10:45 左右，wlan0 有默认路由且 `ping 223.5.5.5` 0% 丢包），于 10:53:42 通过 wx2 Agent m17 / Probe m21 对 `wair56` 的目标 `sns_id=-3374282455202852185` 重新触发点赞。
+- 微信 xlog 记录：10:53:42.849 `NetSceneSnsComment` `type:1` 提交（`from wx2 account to wair56`），请求进入 `model.o2` / scene 213 / CGI `mmsnscomment`；10:53:43.516 `onGYNetEnd netId:0, type:213, errType:0, errCode:0, isCancel:false`；10:53:43.519 `NetSceneSnsComment ... errType:0 errCode:0 errMsg:null`；10:53:43.578 `SnsInfoStorageLogic ... ext flag -3374282455202852185 extflag 1`。这是微信网络层的成功回执，不是仅本地入队。
+- 对照结果：10:52 触发前 `SnsInfo` 目标 `likeFlag=0`，只读快照 `liked_posts=0`；10:54 及之后目标 `likeFlag=1`，默认 read 与 offset 0/10/50 分页均 `state=ok`、`liked_posts=1`。目标 `SnsComment` 仍为 0 条，未发送评论。
+- 遗留：断网期间的 3 条旧点赞队列（`snsAsyncQueue.data` 63B）未被清除；10:59 打开朋友圈时出现的“点赞未发送”提示，xlog 对应 3 条旧 `SnsPostActionFailedHandler errorComment ... opTime=1797781995/1797782140/1797782620`，早于本次 10:53 的成功请求。不得把旧队列提示误判为本次点赞失败，也不得把 `snsAsyncQueue.data` 仍非空误判为本次请求未发送。
+- 证据文件：`docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 
 ## 评论 WIP（2026-12-21）
 

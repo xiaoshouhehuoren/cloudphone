@@ -1,0 +1,36 @@
+SNS like network acknowledgement — wx2 — 2026-12-21
+
+Scope and authorization
+- Instance: wx2 only; wx1 unchanged.
+- Installed versions at verification: Agent 1.15.25-rt-m17 (2000053), Probe 1.11.28-rt-m21-probe (2000054).
+- Authorized target: Rosetta (wechat username wair56), sns_id=-3374282455202852185, local rowid 15, create_time=1796777441.
+- Action: one real like submitted through Agent ACTION_SNS_LIKE; no comment or publish was sent.
+
+Before network-restored like
+- 10:52 snapshot: state=ok returned_posts=20 total_posts=29 authors=10 text_posts=18 liked_posts=0; offset 0/10/50 pagination state=ok, liked_posts=0.
+- Read-only SnsInfo row: snsId=-3374282455202852185, likeFlag=0, SnsComment count=0.
+- Old snsAsyncQueue.data: 63 bytes, mtime 2026-12-21 00:03:40 (three records created during offline attempts).
+
+Trigger (10:53:42 +0800)
+- Agent log: sns_write_like stage=result sns_id=-3374282455202852185 state=submitted queued=true error_class=
+- Probe log: WorkPhoneReceiveProbe sns_like state=submitted sns_id=-3374282455202852185
+
+WeChat network acknowledgement (decoded wx2 xlog)
+- 10:53:42.849 MicroMsg.NetSceneSnsComment: from wx2 account to wair56, type:1; model.o2 init; h6:n; scene 213 / CGI mmsnscomment.
+- 10:53:43.516 MicroMsg.RemoteOnGYNetEnd: onGYNetEnd netId:0, type:213, errType:0, errCode:0, isCancel:false, hash[135955301,28635361].
+- 10:53:43.519 MicroMsg.NetSceneSnsComment: netId : 0 errType :0 errCode: 0 errMsg :null.
+- 10:53:43.578 MicroMsg.SnsInfoStorageLogic: ext flag -3374282455202852185  extflag 1.
+- 10:53:43.699 NetSceneTracker: onDequeueNetScene Req(1670, 213-mmsnscomment)@135955301.
+
+After result
+- 10:54:18 read: sns_capability_stage=read state=ok returned_posts=20 total_posts=29 authors=10 text_posts=18 liked_posts=1 content_bytes=89513; has_more=true.
+- 10:54:21/24/28 browse pages offset=0/10/50: state=ok, liked_posts=1; offset=50 returned_posts=0 has_more=false.
+- Read-only SnsInfo row after action: rowid=15 snsId=-3374282455202852185 likeFlag=1, comments=0.
+
+Residual old queue
+- snsAsyncQueue.data remains 63 bytes (three old records), mtime 2026-12-21 10:53:43.519. They are not proof that the new network request failed.
+- At 10:59 opening Moments showed three "点赞未发送" toasts. Decoded xlog attributes these to old SnsPostActionFailedHandler errorComment entries with opTime=1797781995, 1797782140, 1797782620 (offline attempts around 00:03–00:17), not the 10:53:42 successful request.
+
+Provenance
+- Raw xlog pulled from wx2: /srv/vmdata/wx2/data/com.tencent.mm/files/xlog/MM_20261221.xlog (8,905,339 bytes); SHA-256 E00F917663C22FBF849140006765F0398D7F9E47509D7B176050CAE06082032C.
+- Decoded xlog was inspected locally for this evidence only; raw decoded log and TEA key are not committed.
