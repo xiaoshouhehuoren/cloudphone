@@ -70,6 +70,8 @@
 
 ## 尚未完成/未验证
 
+> 2026-12-22 更新：入站消息、私聊引用回复、群聊入站引用已实测，见文末“2026-12-22 更新”一节；以下保留 12-21 当时的未完成清单。
+
 - 未读角标、入站消息、语音/视频仍需逐项验证；入站消息尚未出现，`quote_eligible` 均为 false。
 - ChatV2 后端 `ChatSendIn` 已有 `quoted_event_id`（引用回复），但必须引用同一会话中 `quote_eligible=true` 的入站消息；目前只有出站消息，无法真机验证。群 `@` 提醒的后端/发送链路已跑通，但被提及方是否收到提醒仍待确认。
 - 撤回：wx2 对 Rosetta 的新鲜文本消息已真机验证成功；跨设备/过期窗口/其他消息类型未逐一验证。
@@ -82,3 +84,10 @@
 - 任务最初因账号默认执行窗口为 `09:00–12:00 / 14:00–18:00` 而在 00:15 仍 `queued`；生产 channel 的 tick 每约 1 秒运行，返回 `dispatched=0`，scopes=2。为验证流程，临时把该测试账号的 morning 窗口改为 `00:00–01:00`（规则 revision 1→2），等待 5 秒后已恢复原窗口（revision 3，已回读确认）。
 - 00:21:51 任务实际派发，命令 `wpfa_b9bd63b56833451fb5707e69836a12e8`；00:22:00 回执失败，`error_code=search:native_callback_4_-24`，阶段 `search`，`accepted_at=null`。wx2 logcat 同时间出现 `phone_add_fact=probe_failed` 与 `phone_add_stage=risk_circuit_opened ... reason=search:native_callback_4_-24 cooldown_ms=1800000`；Agent 的 `PHONE_ADD_RISK_COOLDOWN_MS` 为 30 分钟，注释明确 4_-24 / 4_-100 为微信账号安全风控/登录态失效。
 - 因此本次新手机号**没有加好友成功**，且命中本地风控熔断。未尝试绕过冷却/重启清除状态；需等冷却结束并确认微信账号状态后再决定是否重试。临时窗口已恢复。
+
+## 2026-12-22 更新：入站消息、引用回复与群 @ 回执
+
+- 生产修复 `conversation_storage_id` 后，Rosetta 入站消息（`local_msg_id=73` 文本 `6%6`、`local_msg_id=74` 语音）已可在 ChatV2 历史 API 读到；`direction=inbound`、`ingress_status=ready`，文本 `quote_eligible=true`。
+- 私聊引用回复：以 `wpin:803c307dfc7c873352eef0e41fe36ff496d1c137f05decf6d2399144e12e66ad` 为 `quoted_event_id` 发送“wx2 引用回复测试 0141”，POST 200；命令 `b1170198d6cd4547be0a02f2a2b30ed5`，回执 `status=server_acked`、`local_msg_id=83`、`server_msg_id=154113151182649949`、`wechat_status=2`、`is_send=1`、`persisted=true`、`persisted_ack=true`。历史回读 `message_kind=quote`、`wechat_type=822083633`、`wechat_subtype=57`，raw `<refermsg>` 引用 `svrid=5935665921221751510`、`fromusr=wair56`、`content=6%6`。wx2 截图确认绿色气泡下显示引用卡片 `Rosetta: 6%6`（`wx2-quote-reply-private-2026-12-22.png`）。
+- 群聊入站：Rosetta 在 00:38:36 回复群消息“哦哦哦”（`local_msg_id=81`、event `wpin:9a2c6608bb3bdd316dad635b05ca3496da79318e048fcd68abcf7e06e412feee`、`direction=inbound`、`message_kind=quote`、`quote_eligible=true`），raw `<refermsg>` 引用 `svrid=3186467679046916634`、`chatusr=wxid_6eg7mpu3hmja22`、`displayname=moist 朱飞`、`content=wx2群聊@提醒测试，请忽略 @Rosetta`。截图 `wx2-group-inbound-quote-2026-12-22.png` 显示 Rosetta 的白色气泡“哦哦哦”带引用卡片。该事实证明带 @ 的消息已送达 Rosetta 并被引用回复；仍不单凭此证明系统级 `@` 提醒/通知一定触发。
+- 引用回复结论：部署版本 `1.6.4` / `dd00e0d` 已满足当前引用回复；此前一次 409 未在真实 `event_id` 重试中复现，没有证据需要改动 scoped 会话引用查询。误判的本地补丁已回滚，生产代码未变。

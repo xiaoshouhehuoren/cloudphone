@@ -1,0 +1,32 @@
+wx2 ChatV2 入站与引用回复真机证据（2026-12-22）
+
+账号: oneplus9-prod-698cbbbf83ac6009e1e33d4c
+设备: wpdev_92baa404c9bd1be8a2f9fef7e29d6eb7afc9f24d4839d19a
+私聊 contact_hash: 9d46060767bce17819ac0d7d3969ec2630ecb64e02c203cf761287f835de9e94
+群聊 contact_hash: 2565c3be10ff35ae93666825591ccc066654d6e8afb2e2d34868ab5e1893a653
+部署: sales-partner-workphone-channel:1.6.4 / revision dd00e0d631c3ef8ed50eff4e4d7cbdec92863189
+
+1) 私聊引用回复
+POST /api/channel/workphone/chat/v2/accounts/{account}/messages?device_id={device}
+quoted_event_id=wpin:803c307dfc7c873352eef0e41fe36ff496d1c137f05decf6d2399144e12e66ad
+text=wx2 引用回复测试 0141
+POST 200; command_id=b1170198d6cd4547be0a02f2a2b30ed5
+delivery: status=server_acked, terminal=true, local_msg_id=83, server_msg_id=154113151182649949,
+          wechat_status=2, is_send=1, persisted=true, persisted_ack=true
+history: message_kind=quote, wechat_type=822083633, wechat_subtype=57,
+         direction=outbound, delivery_status=server_acked, quote_eligible=false
+raw refermsg: svrid=5935665921221751510, fromusr=wair56, chatusr=wair56,
+              displayname=Rosetta, content=6%6, createtime=1797859113
+screenshot: wx2-quote-reply-private-2026-12-22.png（绿色气泡下方显示“Rosetta：6%6”引用卡片）
+
+2) 群聊入站引用
+history: event_id=wpin:9a2c6608bb3bdd316dad635b05ca3496da79318e048fcd68abcf7e06e412feee,
+         local_msg_id=81, direction=inbound, message_kind=quote, quote_eligible=true,
+         content=哦哦哦, wechat_type=822083633, wechat_subtype=57, ingress_status=ready,
+         timestamp_ms=1797871116000
+sender: Rosetta（wair56）
+raw refermsg: type=1, svrid=3186467679046916634, fromusr=43736864245@chatroom,
+              chatusr=wxid_6eg7mpu3hmja22, displayname=moist 朱飞,
+              content=wx2群聊@提醒测试，请忽略 @Rosetta, createtime=1797852072
+screenshot: wx2-group-inbound-quote-2026-12-22.png（Rosetta 白色气泡“哦哦哦”带引用卡片）
+说明: 证明该带 @ 消息已送达 Rosetta 并被其引用回复；不单凭此证明系统级 @ 通知/提醒一定触发。
