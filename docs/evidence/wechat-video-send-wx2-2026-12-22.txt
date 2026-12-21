@@ -1,0 +1,40 @@
+wx2 ChatV2 视频消息真机验证（2026-12-22）
+
+账号: oneplus9-prod-698cbbbf83ac6009e1e33d4c
+设备: wpdev_92baa404c9bd1be8a2f9fef7e29d6eb7afc9f24d4839d19a
+私聊 contact_hash: 9d46060767bce17819ac0d7d3969ec2630ecb64e02c203cf761287f835de9e94
+Agent: 1.15.29-rt-m21 (versionCode 2000058)
+Probe: 1.11.33-rt-m26-probe (versionCode 2000060)
+生产 channel: sales-partner-workphone-channel:1.6.5 (revision dd00e0d，完整运行时镜像含 ffmpeg/ffprobe)
+
+问题定位:
+1. 生产 channel 1.6.4 的 default 运行镜像没有 ffmpeg/ffprobe，视频 prepare 返回 020503。
+2. 换成含 ffmpeg/ffprobe 的 1.6.5 完整镜像后，上传资产为 ready，但 wx2 logcat:
+   StagefrightMetadataRetriever: all codecs failed to extract frame.
+   MetadataRetrieverClient: failed to capture a video frame
+   MediaMetadataRetrieverJNI: getFrameAtTime: videoFrame is a NULL pointer
+   [WorkPhoneReceiveProbe] outbound_media_fact_tracking=discarded reason=probe_media_payload_rejected
+3. Probe m25 将 WechatVideo8079.prepareThumbnail 的 setDataSource(path) 改为 FileInputStream FD，
+   仍出现相同 Stagefright/codec 失败，证明不是 0700 目录权限问题。
+4. Probe m26 在 WechatVideo8079.prepareThumbnail 保留取帧尝试，并在失败时生成 320x180 深色播放图标
+   JPEG 占位缩略图；原视频文件不变。
+
+本次发送:
+源文件: tmp/g98_video_test2.mp4，214418 字节，480x272，H.264 yuv420p + AAC，约 3 秒
+POST /api/channel/workphone/chat/v2/accounts/{account}/messages
+asset_id: e326357f64eb4206967d323a8de0f06d
+asset sha256: 002bc75e3ba99810952550835ec9a742bddb8d605742059e4f16736b57d9f21b
+command_id: b44f3e7779fa4c03a977389b54bfea2e
+delivery:
+  status=server_acked, terminal=true, persisted=true, persisted_ack=true
+  local_msg_id=84
+  server_msg_id=7000422155966476714
+  message_type=43, wechat_status=2, is_send=1
+  media_mime_type=video/mp4, media_byte_size=214418
+
+截图:
+- wx2-video-send-wx2-2026-12-22.png：Rosetta 对话 02:43 绿色视频气泡，时长 0:03，显示占位播放图标。
+- wx2-video-playback-wx2-2026-12-22.png：点击气泡后实际播放原始彩条测试视频（00:00 / 0:03）。
+
+说明: 缩略图是 Probe 生成的占位播放图标，不是视频实际首帧；实际视频已发送并可正常播放。
+本次只改动 wx2；wx1 未动。
