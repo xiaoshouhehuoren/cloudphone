@@ -1,0 +1,38 @@
+SNS 私密文字发布：Agent m22 / Probe m32 真机验收（2026-12-22，wx2）
+
+目标账号：wx2（moist 朱飞，wxid_6eg7mpu3hmja22）
+授权范围：用户 m32734 选择“测试发布，仅自己可见”；仅 wx2 写入，wx1 未改动。
+最终正文：今天天气不错
+
+构建与安装
+- Agent 1.15.30-rt-m22 (versionCode 2000059), signed sha256 f4e5c1df264802dd4fec35e58fd2204b97fd1c08cf16b77ed5e822b08c00275a
+- Probe 1.11.39-rt-m32-probe (versionCode 2000066), signed sha256 b46fb3a619d5a149aa17213096e9af02bf7c4744f3136c953812501ebb7b0453
+- 签名证书 SHA-256 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+- android/common/tests/agent_probe_contract_test.py PASS
+- wx2 Probe m32 安装后 probe_state=ready；安装重启后 Wi-Fi 用 /root/g98-wifi-rebuild.sh + _wx2_wifi_restore.sh 恢复，wlan0 10.88.0.197/24 validated=OK。
+
+触发（2026-12-22 05:57:09 +08）
+am startservice -a com.salespartner.workphone.agent.action.SNS_PUBLISH -n com.salespartner.workphone.agent/.WorkPhoneAgentService --es sns_text '今天天气不错'
+- Agent m22 / Probe m32 日志：sns_publish state=ui_submitted text_length=6 visibility=private error_class=；sns_write_publish stage=result ... state=ui_submitted queued=true。
+- 说明：仅改 Ksnsupload_type=9（Probe m31）仍可能停在普通分享路径；最终 Probe m32 加 KSnsPostManu=true，匹配微信“发表文字”手动入口。
+
+微信网络回执（Decoded xlog）
+- [2026-12-22 +8.0 05:57:16.142] NetSceneSnsPost contentLength:1393
+- [2026-12-22 +8.0 05:57:16.142] SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE includeFriendsNum: 0 excludeFriendNum: 0
+- [2026-12-22 +8.0 05:57:17.088] NetSceneSnsPost post netId : 0 errType :0 errCode: 0 errMsg :null
+- [2026-12-22 +8.0 05:57:17.123] SnsInfo setCreateTime currentCreateTime: 1797890237, localId: 46
+- [2026-12-22 +8.0 05:57:17.124] NetSceneSnsPost onGYNetEnd snsObj Id=-3364947651421728099, ExtFlag=1
+- [2026-12-22 +8.0 05:57:17.186] NetSceneSnsPost onGYNEnd, update local snsInfo localId:46, snsInfo.snsId:-3364947651421728099
+- [2026-12-22 +8.0 05:57:17.234] SnsPostSceneEnd snsPostSceneEnd, errType:0, errCode:0, errMsg:null
+原始日志：tmp/_wx2_after_m32.xlog（sha256 a60d0272fb40339203abd83dd76033ebcf21faab14badd14346684bc37a6ae1f），解码临时副本 tmp/_test_m32_3f17a0f66359c78f44a52de1247e237f.log。
+
+数据库落库（WAL inclusive）
+- 重启前 SnsMicroMsg.db + SnsMicroMsg.db-wal 副本：count=46；新增 rowid=46, snsId=-3364947651421728099, createTime=1797890236, localFlag=2, localPrivate=1, pravited=1, type=2, sourceType=4, content含“今天天气不错” (336 chars); 另 rowid=47（同内容）localFlag=2。
+- 旧失败行 rowid=44、45 仍 localFlag=48、snsId=0（此前 m30 服务端 -2 拒绝）。成功行是 rowid=46，不是把旧行误读成成功。
+- 重启 wx2 微信后（06:16），Agent 只读快照：sns_capability_stage=read state=ok sources=1 returned_posts=20 total_posts=46 authors=14 text_posts=33 liked_posts=1 content_bytes=129503 oldest_create_time=1634658914 newest_create_time=1797890236 offset=0 limit=20 has_more=true truncated=true。
+- 重启后 sqlite SnsInfo count=46；最新为 row47 和 row46（snsId=-3364947651421728099, createTime 1797890236, localFlag=2, likeFlag=0）。
+- 备注：用 mode=ro 的直接 sqlite 连接读 main db 曾只看到 44 行（未合并 WAL），一度误判为失败；WAL-inclusive 副本与重启后的快照/数据库一致确认成功。后续读取需要 checkpoint 或连同 WAL。
+
+用户可见结果
+- wx2 微信“我 → 朋友圈 → 前往朋友圈”打开自己的朋友圈主页，截图显示两条带锁图标的“今天天气不错”私密帖（对应 m31/m32 两次成功）。截图：docs/evidence/wx2-sns-publish-agent-m22-m32-2026-12-22.png（原 tmp/g98_wx2_moments_own_m32.png）。
+- 结论：Agent m22 + Probe m32 的纯文字、仅自己可见朋友圈发布链路，已通过微信网络层 errCode=0、SnsInfo localFlag=2、重启后快照与用户可见时间线四重验证。其他可见范围/富媒体发布未验收。

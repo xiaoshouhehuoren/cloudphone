@@ -55,7 +55,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；发布仍需继续追踪 `y7`/`bs4` 发布上传链路，不能用本次手工 UI 发布代替 Agent/Probe 发布能力。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；纯文字仅自己可见的发布已通过 Agent m22 / Probe m32 实测（见下），图片/视频等富媒体发布尚未实现。
 
 ## 风险与下一步
 
@@ -108,7 +108,7 @@
 - Probe `WechatSnsWriter.deleteJson` 在微信主线程按 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`；对 `isWaitPost`/`isDieItem` 的帖子返回 `post_not_deletable`；否则按 8.0.79 删除 UI 路径调用 `m4.c(snsId)` 登记本地待删队列，并构造 `r2(snsId, 1)` 经 `pp0.i1.q().b` 队列提交 `mmsnsobjectop`（op1）。`queued=true` 只表示微信接受本地/网络队列，必须另查 xlog 和数据库确认服务端成功。
 - wx2 验证：Agent `1.15.26-rt-m18` (2000055) / Probe `1.11.29-rt-m22-probe` (2000056)；先在 wx2 微信 UI 手工发表一条仅自己可见的临时文字帖 `deletetestd`（snsId=-3365382389022125401，rowid=32，createTime=1797838410），15:35:03 通过 `ACTION_SNS_DELETE` 删除一次。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp snsId:... op:1`、`onGYNetEnd type:218 errType:0 errCode:0`、`SnsInfoStorage delete snsId:...`；`SnsInfo` 总数 33→32、目标行不存在、全文 `deletetest` 0 行；wx1 未改动。
 - 离线契约回归已覆盖 `+32`、`ACTION_SNS_DELETE`、`deleteSnsPost`/`deleteJson` 及 `m4.c`/`r2(snsId,1)` 调用（`agent_probe_contract_test.py` PASS）。证据：`docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt`、`docs/evidence/sns-delete-before-private-post-2026-12-21.png`、`docs/evidence/sns-delete-after-2026-12-21.png`。
-- 仍待做：发布能力尚未实现（当前只有微信 UI 手工发布验证）；删除、点赞、评论和只读浏览已完成真机验收。
+- 已完成：纯文字仅自己可见发布已实现并真机验证（Agent m22 / Probe m32，见下）；点赞、评论、删除和只读浏览亦已完成真机验收。图片/视频等富媒体发布仍待实现。
 
 ## 发布 UI 手工验证（2026-12-21）
 
@@ -119,3 +119,13 @@
 - 只读快照 13:11:55：`state=ok total_posts=32 authors=10 text_posts=21 liked_posts=1 content_bytes=97732 newest_create_time=1797829786`。
 - 结论：微信 UI 手工私密发布成功，数据库、xlog 和只读快照一致；Agent/Probe 发布能力仍未实现，发布测试只能作为链路与隐私参数验证，不替代发布实现。
 - 证据文件：`docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
+
+## 发布 WIP 与 Agent/Probe 真机验收（2026-12-22）
+
+- Agent 新增 `ACTION_SNS_PUBLISH`（extra `sns_text`）、`CapabilityRuntime.publishSnsText(String)` 与独立 SNS 写队列 `workphone-sns-publish`，经 Probe 回调事务 `+34`（interface token + protocol=3 + String text）调用。仅支持纯文字且可见范围固定为“仅自己可见”，正文不写入日志。
+- Probe 新增 `WechatSnsPublisher`：反射进入 `SnsUploadUI`，写入文字编辑器与私密可见范围，使用微信自己的提交按钮完成发布。关键修复：`Ksnsupload_type=10` 会进入非纯文字编辑器并被服务端拒绝（errType=4、errCode=-2）；改为 `Ksnsupload_type=9` 并补充 `KSnsPostManu=true`，以匹配微信“发表文字”手动入口。
+- 构建：Agent `1.15.30-rt-m22`（versionCode 2000059）signed sha256 `f4e5c1df264802dd4fec35e58fd2204b97fd1c08cf16b77ed5e822b08c00275a`；Probe `1.11.39-rt-m32-probe`（versionCode 2000066）signed sha256 `b46fb3a619d5a149aa17213096e9af02bf7c4744f3136c953812501ebb7b0453`；签名证书 `07ead975...`；离线契约测试 PASS。仅安装 wx2，wx1 未改动。
+- wx2 实测：05:57:09 触发 `ACTION_SNS_PUBLISH`，正文“今天天气不错”，仅自己可见。Probe 日志 `sns_publish state=ui_submitted visibility=private queued=true`；xlog 05:57:16.142 `NetSceneSnsPost ... SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE`，05:57:17.088 `post netId : 0 errType :0 errCode: 0`，随后 `onGYNetEnd snsObj Id=-3364947651421728099`、`update local snsInfo localId:46`、`snsPostSceneEnd errType:0 errCode:0`。这是微信网络层成功回执，不是仅 UI 入队。
+- 落库与重启对照：WAL-inclusive 的 SNS 数据库副本显示 row46 为 `snsId=-3364947651421728099, createTime=1797890236, localFlag=2, localPrivate=1, pravited=1, type=2, sourceType=4`，content 含正文“今天天气不错”；另有 row47 为 `localFlag=2` 的真实私密文字帖。重启微信后 Agent 只读快照 `state=ok total_posts=46 authors=14 text_posts=33 liked_posts=1 content_bytes=129503 newest_create_time=1797890236`，SnsInfo 计数 46，确认发布落库并跨重启保留。此前通过 SQLite 只读连接读 main db 曾误报 count=44/45，实际新行还在 WAL 中，必须连同 WAL 或重启 checkpoint 后核对。
+- 微信“我→朋友圈”时间线截图显示两条带锁的“今天天气不错”私密帖；`tmp/g98_wx2_moments_own_m32.png` 已归档为 `docs/evidence/wx2-sns-publish-agent-m22-m32-2026-12-22.png`。
+- 证据文件：`docs/evidence/sns-publish-agent-m22-m32-2026-12-22.txt`。当前仅验收文字私密发布；其他可见范围、图片/视频/链接等仍未实现。
