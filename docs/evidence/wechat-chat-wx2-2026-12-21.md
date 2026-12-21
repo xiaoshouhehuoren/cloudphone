@@ -75,3 +75,10 @@
 - 撤回：wx2 对 Rosetta 的新鲜文本消息已真机验证成功；跨设备/过期窗口/其他消息类型未逐一验证。
 - 引用回复、原生未读/置顶仍缺入站消息或原生状态验证；@ 提醒收端未确认。
 - 真正的“新好友申请→通过”尚未验证：给定手机号已是 wx2 好友，系统返回 `friend_already_exists`，没有发送好友申请。
+
+## 新手机号加好友尝试（命中微信风控，未成功）
+
+- 用户于 2026-12-21 提供新测试手机号 `15158136837`。创建 CRM 客户 `47859`、联系人 `57471`，preflight 通过后提交好友任务 `wpfat_0fdfb0a65ebf254c5ada6c6520cb7320b275a6810c8caf27`（submission `wpfas_d8d8894098994efbb2bc95261090c798`）。
+- 任务最初因账号默认执行窗口为 `09:00–12:00 / 14:00–18:00` 而在 00:15 仍 `queued`；生产 channel 的 tick 每约 1 秒运行，返回 `dispatched=0`，scopes=2。为验证流程，临时把该测试账号的 morning 窗口改为 `00:00–01:00`（规则 revision 1→2），等待 5 秒后已恢复原窗口（revision 3，已回读确认）。
+- 00:21:51 任务实际派发，命令 `wpfa_b9bd63b56833451fb5707e69836a12e8`；00:22:00 回执失败，`error_code=search:native_callback_4_-24`，阶段 `search`，`accepted_at=null`。wx2 logcat 同时间出现 `phone_add_fact=probe_failed` 与 `phone_add_stage=risk_circuit_opened ... reason=search:native_callback_4_-24 cooldown_ms=1800000`；Agent 的 `PHONE_ADD_RISK_COOLDOWN_MS` 为 30 分钟，注释明确 4_-24 / 4_-100 为微信账号安全风控/登录态失效。
+- 因此本次新手机号**没有加好友成功**，且命中本地风控熔断。未尝试绕过冷却/重启清除状态；需等冷却结束并确认微信账号状态后再决定是否重试。临时窗口已恢复。
