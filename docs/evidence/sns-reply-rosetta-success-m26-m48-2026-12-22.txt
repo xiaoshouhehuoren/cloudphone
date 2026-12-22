@@ -1,0 +1,58 @@
+微信 8.0.79 朋友圈指定评论回复真机验收（wx2）
+日期：2026-12-22 21:36（Asia/Shanghai）
+运行版本：Agent 1.15.36-rt-m28 (versionCode 2000065) / Probe 1.11.57-rt-m50-probe (versionCode 2000084)
+实现来源：Agent m26 / Probe m48（app commit 7c89e0e feat-sns-comment-reply-delete，现包含在 m28/m50）
+
+一、测试目标
+- wx2 发布的公开视频帖 rowid=62，snsId=-3364492381785812318，作者 wxid_6eg7mpu3hmja22。
+- Rosetta 于 21:33 在该帖下评论：“2233”。
+- 通过 SnsMicroMsg.db attrBuf 的 CommentList 解析到 Rosetta 评论：author=wair56，cid=1，reply=0，time=1797946407，text=2233。
+
+二、触发
+adb/am 启动 Agent 服务动作：
+  action  com.salespartner.workphone.agent.action.SNS_REPLY_COMMENT
+  extra   sns_id=-3364492381785812318
+  extra   comment_id=1
+  extra   sns_text=回复Rosetta测试1222E（16 字）
+
+三、Agent/Probe 日志（logcat）
+21:36:14.404  SalesPartner-HookRuntime: [WorkPhoneReceiveProbe] sns_reply_comment state=submitted sns_id=-3364492381785812318 reply_to_comment_id=1 text_length=16 error_class=
+21:36:14.404  WorkPhoneSns: sns_write_reply_comment stage=result sns_id=-3364492381785812318 reply_to_comment_id=1 text_length=16 state=submitted queued=true comment_id=0 comment_long_id=0 error_class=
+- 注意：h6.n 返回的 jj6 不带真实评论 ID，因此日志中的 comment_id=0 不代表失败；真实新评论 ID 以 attrBuf 为准。
+- snsAsyncQueue.data 大小 0（21:36:14.841），无待重试队列。
+
+四、xlog 网络回执（已解码）
+源文件：tmp/wx2_after_rosetta_reply.xlog
+  size=84,867,614 B
+  sha256=2ad11e7888e8c19e57c390abd0aaceff3354ff3fb434c46dcbfdd000954f9229
+解码文件：tmp/wx2_after_rosetta_reply.decoded.log
+  size=23,638,627 B
+  sha256=f1a9e70d6c2eb46d4fa3fd23b1c531b165d433eabf7e909f3ca2f9d4de935647
+  key=ddec38a7d5fe031addd8f00dc36b52d4（解码器对历史旧块输出了 zstd 告警，但 21:36 关键块已正常解码）
+关键行：
+[I][2026-12-22 +8.0 21:36:14.403][2488, 2*][MicroMsg.NetSceneSnsComment][:2488, ][from:wxid_6eg7mpu3hmja22 to:wxid_6eg7mpu3hmja22 type:2  [.plugin.sns.model.o2:<init>(310)][.plugin.sns.model.h6:n(702)]
+[I][2026-12-22 +8.0 21:36:14.426][2488, 226][MicroMsg.NetSceneQueueTracker][:2616, ][#onDispatched: com.tencent.mm.plugin.sns.model.o2@263037245(213-mmsnscomment), callbacks=(204|110934773), counters=(1|0|0), netId=0
+[I][2026-12-22 +8.0 21:36:14.843][2488, 425][MicroMsg.RemoteOnGYNetEnd][:3457, ][onGYNetEnd netId:0, type:213, errType:0, errCode:0, isCancel:false, hash[263037245,167310336]
+[I][2026-12-22 +8.0 21:36:14.843][2488, 226][MicroMsg.NetSceneSnsComment][:2616, ][netId : 0 errType :0 errCode: 0 errMsg :null
+[I][2026-12-22 +8.0 21:36:14.845][2488, 226][MicroMsg.NetSceneSnsComment][:2616, ][snsComment:15082251691923739298 0 2
+[I][2026-12-22 +8.0 21:36:14.858][2488, 2*][MicroMsg.SnsCommentSceneEnd][:2488, ][snsUploadSceneEnd, errType:0, errCode:0, errMsg:null, hashCode:209180132
+结论：mmsnscomment scene 213 返回 errType=0 errCode=0，网络层发送成功。
+
+五、数据库回读
+目标 SnsInfo：rowid=62, snsId=-3364492381785812318, likeFlag=0, localFlag=2, attrBuf=368 bytes（触发前 262 bytes，增加一条评论）。
+CommentList 解析（`_wx2_sns_scan_comments.sh`）：
+  POST 62 -3364492381785812318 wxid_6eg7mpu3hmja22 1797944505 n=2
+    'wair56' cid=1 reply=0 time=1797946407 text='2233'
+    'wxid_6eg7mpu3hmja22' cid=33 reply=1 time=1797946574 text='回复Rosetta测试1222E'
+结论：新回复评论 cid=33，reply_to=1（Rosetta 评论），作者 wx2；本地落库与网络回执一致。
+
+六、界面与截图
+wx2 先打开“与我的互动消息”显示 Rosetta 的“2233 21:33”，点击该条进入 SnsCommentDetailUI。
+截图：docs/evidence/wx2-sns-reply-rosetta-success-2026-12-22.png
+  size=273,289 B，sha256=f28ab704d1ff83f26b507d29ec16a08d46788300cb675751a071acdc1c09cd89
+  图中帖子为“moist 朱飞”的 G98 视频测试帖，评论显示 Rosetta 21:33 “2233”，其下 wx2 21:36 “回复Rosetta: 回复Rosetta测试1222E”。
+
+七、结论与边界
+- 指定评论回复链路（SNS_REPLY_COMMENT -> CapabilityRuntime.replySnsComment -> Probe +37 -> WechatSnsWriter.replyCommentJson -> h6.n -> NetSceneSnsComment）已真机验收成功。
+- 此前 18:36/18:40 两次以 cid=33 回复 wx2 自己的评论被服务端 errType=4 errCode=-2 拒绝；本次回复他人（Rosetta）评论成功，确认失败与“回复自己评论”有关（或至少他人评论路径可用）。
+- 仅验证文字回复指定评论；图片/表情回复、回复广告评论未验证。
