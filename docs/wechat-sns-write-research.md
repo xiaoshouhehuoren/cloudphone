@@ -3,7 +3,7 @@
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
 本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
-> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.34-rt-m26`（versionCode `2000063`）/ Probe `1.11.55-rt-m48-probe`（versionCode `2000082`）。相较下方 m24/m46 取消点赞验收，m25/m47 增加评论回复/删除通道；m26/m48 增加评论结果日志并完成评论删除真机验收；指定评论回复被服务端 `errCode=-2` 拒绝，仍未成功。m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
+> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.35-rt-m27`（versionCode `2000064`）/ Probe `1.11.56-rt-m49-probe`（versionCode `2000083`）。相较 m24/m46 取消点赞验收，m25/m47 增加评论回复/删除通道；m26/m48 增加评论结果日志并完成评论删除真机验收；m27/m49 新增公开可见单图朋友圈发布通道并完成真机验收。指定评论回复被服务端 `errCode=-2` 拒绝，仍未成功；视频发布尚未实现。m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
 
 ## 当前已完成
 
@@ -58,7 +58,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；纯文字仅自己可见的发布已通过 Agent m22 / Probe m32 实测（见下），图片/视频等富媒体发布尚未实现。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；纯文字仅自己可见/公开可见发布已通过 Agent m22 / Probe m32/m33 实测；公开单图发布已通过 Agent m27 / Probe m49 实测（见下）；视频发布仍未实现。
 
 ## 风险与下一步
 
@@ -112,7 +112,7 @@
 - wx2 验证：Agent `1.15.26-rt-m18` (2000055) / Probe `1.11.29-rt-m22-probe` (2000056)；先在 wx2 微信 UI 手工发表一条仅自己可见的临时文字帖 `deletetestd`（snsId=-3365382389022125401，rowid=32，createTime=1797838410），15:35:03 通过 `ACTION_SNS_DELETE` 删除一次。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp snsId:... op:1`、`onGYNetEnd type:218 errType:0 errCode:0`、`SnsInfoStorage delete snsId:...`；`SnsInfo` 总数 33→32、目标行不存在、全文 `deletetest` 0 行；wx1 未改动。
 - 离线契约回归已覆盖 `+32`、`ACTION_SNS_DELETE`、`deleteSnsPost`/`deleteJson` 及 `m4.c`/`r2(snsId,1)` 调用（`agent_probe_contract_test.py` PASS）。证据：`docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt`、`docs/evidence/sns-delete-before-private-post-2026-12-21.png`、`docs/evidence/sns-delete-after-2026-12-21.png`。
 - 当前版本回归（2026-12-22，Agent m24 / Probe m46）：通过 `ACTION_SNS_PUBLISH` 准备公开临时文字帖 `G98-DELREG-20261222-1625`（snsId=-3364629945822080345，rowid=56，SnsInfo 共 51 条），随后执行 `ACTION_SNS_DELETE`。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp op:1 errType:0 errCode:0`、`SnsInfoStorage delete snsId:-3364629945822080345`；SnsInfo 51→50、目标行与 rowid 56 均不存在、待删队列 0 字节、快照 `total_posts=50`。本轮无代码改动；证据 `docs/evidence/sns-delete-regression-m24-m46-2026-12-22.txt`。
-- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（验收版本 Agent m22 / Probe m32/m33，见下；当前 wx2 运行 Agent m23 / Probe m43）；点赞、评论、删除和只读浏览亦已完成真机验收。Agent/Probe 的图片/视频等富媒体发布仍待实现；图片发布的手工 UI 验证见文末。
+- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（验收版本 Agent m22 / Probe m32/m33）；公开单图发布已由 Agent m27 / Probe m49 实现并真机验收（见文末）；点赞、评论、删除和只读浏览亦已完成真机验收。视频发布仍待实现；早期手工 UI 验证见文末。
 
 ## 发布 UI 手工验证（2026-12-21）
 
@@ -143,7 +143,7 @@
 
 ## 公开可见图片朋友圈手工 UI 验证（2026-12-22，wx2）
 
-- 用户 m41388 要求用 wx2 发一条公开可见的图片。本轮是微信 UI 手工验证；Agent/Probe 图片发布尚未实现（验收版本 m22/m33 与当前运行版本 m23/m43 均只支持纯文字）。
+- 用户 m41388 要求用 wx2 发一条公开可见的图片。本轮是微信 UI 手工验证；当时 Agent/Probe 图片发布尚未实现（验收版本 m22/m33 与当时运行版本 m23/m43 均只支持纯文字；m27/m49 后来已实现，见文末）。
 - 测试图 `tmp/wx2_sns_image_test_20261222.jpg`（1080x1440 JPEG，124961B，sha256 `5e544fb608963fb901f2ecf59e3f07b34ddbb585889f78c4120b882f59c0873d`）经 `/storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg` 注入 wx2 相册。UI 从手机相册选择图片，保留草稿文案“G98 private-only publish test 2026-12-22 03:24”（尝试清空但未聚焦成功），可见范围保持“公开”，09:20:09 点击发表。
 - xlog（`wx2_after_image.decoded.log`，源 `MM_20261222.xlog` 25,354,918B，sha256 `bfe705f42cb67c7f32af0dc518486291777d6c7df9031c8da11231d78292460e`）确认：09:20:10.839 `NetSceneSnsUpload upload ok`（CDN retCode 0）；09:20:11.893 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；09:20:11.894 `post add mediaInfo ... MediaType: 2`、`post mediaCount: 1`；09:20:12.672 `post netId : 0 errType :0 errCode: 0 errMsg :null`；09:20:12.710 `onGYNetEnd snsObj Id=-3364845514559843688`；09:20:12.719 `update local snsInfo localId:49`；09:20:12.738 `snsPostSceneEnd errType:0 errCode:0`。
 - WAL-inclusive `SnsMicroMsg.db`：`SnsInfo count=48`，新 rowid=49，`snsId=-3364845514559843688, createTime=1797902409 (09:20:09 +08), localFlag=2, likeFlag=0, type=1, sourceType=70, localPrivate=0, pravited=0, content_len=855, postBuf=152`。
@@ -153,10 +153,19 @@
 
 ## 私密图片朋友圈手工 UI 验证（2026-12-22 19:33，wx2）
 
-- 用 wx2 shell 直接启动微信图片分享入口 `com.tencent.mm/.ui.tools.ShareToTimeLineUI`（`ACTION_SEND`、`image/jpeg`、`EXTRA_STREAM=file:///sdcard/Pictures/WeiXin/wp_sns_image_test_20261222.jpg`、`Kdescription='G98 image share test 2026-12-22'`），`SnsUploadUI` 自动带入图片与文案；在 `NewSnsLabelUI` 选择“私密 仅自己可见”并完成，界面显示“私密发表”，19:33:32 点击发表。这是手工 UI 验证；Agent/Probe 富媒体发布尚未实现。
+- 用 wx2 shell 直接启动微信图片分享入口 `com.tencent.mm/.ui.tools.ShareToTimeLineUI`（`ACTION_SEND`、`image/jpeg`、`EXTRA_STREAM=file:///sdcard/Pictures/WeiXin/wp_sns_image_test_20261222.jpg`、`Kdescription='G98 image share test 2026-12-22'`），`SnsUploadUI` 自动带入图片与文案；在 `NewSnsLabelUI` 选择“私密 仅自己可见”并完成，界面显示“私密发表”，19:33:32 点击发表。这是手工 UI 验证；当时 Agent/Probe 富媒体发布尚未实现。
 - xlog（`tmp/wx2_after_image_share.xlog`，74,579,606B，sha256 `0014ce3275b5e3adf13a010d3f9c667508048525a6e3a97f5a08619b866d14f3`；解码文件 `tmp/wx2_after_image_share_2021fec967312ba855608f43b35f3d6f.decoded.log`）确认：19:33:32.700 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE`；19:33:32.704 `post add mediaInfo ... MediaType: 2`；19:33:32.705 `post mediaCount: 1`；19:33:34.315 `NetSceneSnsPost post netId : 0 errType :0 errCode: 0 errMsg :null`；19:33:34.402 `onGYNetEnd snsObj Id=-3364536801249062240`；19:33:34.701 `update local snsInfo localId:58`；19:33:34.938 `needUploadData:1`。
 - WAL-inclusive `SnsMicroMsg.db`：`SnsInfo count=55`，rowid=58 为 `snsId=-3364536801249062240, createTime=1797939210, localFlag=2, likeFlag=0, type=1, sourceType=68, attrBuf_len=123, localPrivate=1, pravited=1, postBuf_len=152`。提交后截图仍有旧的“评论未发送/内容未发表”toast（`docs/evidence/wx2-sns-share-image-private-2026-12-22.png`），但 xlog 回执与 `localPrivate=1` 证明本次私密图片发布成功；不要用残留 toast 判定失败。
 - 证据文件：`docs/evidence/sns-share-image-private-ui-2026-12-22.txt`。
+
+## 公开图片朋友圈 Agent/Probe 实现与真机验收（2026-12-22 20:14，Agent m27 / Probe m49）
+
+- 实现：Agent 新增 `com.salespartner.workphone.agent.action.SNS_PUBLISH_IMAGE`（extras `sns_image_path`、`sns_text`）与 `CapabilityRuntime.publishSnsImage(String,String)`；Probe 新增事务 `+38`（interface token + protocol=3 + imagePath + text）及 `WechatSnsPublisher.publishImageJson(Context,String,String)`，复用 `SnsUploadUI` Flow。图片模式设置 `Ksnsupload_type=0`、`sns_kemdia_path`、`Kdescription`、`KFilterId=-1`、`KSnsPostManu=true`，并继续用 `setPrivated(false)` 与 `SnsVisibilityData=SNS_VISIBILITY_PUBLIC` 校验公开可见；路径只允许 `/storage/emulated/0/Pictures/` 或 `/sdcard/Pictures/` 下的可读文件。此通道不伪造媒体对象，图片上传与发布由微信自身完成。
+- 构建/安装：Agent `1.15.35-rt-m27`（versionCode `2000064`，signed sha256 `3b8e0ba8c4f8fea557a5b67add91cd2ba1230a864208d316fd4a2ee732ee7fdd`）、Probe `1.11.56-rt-m49-probe`（versionCode `2000083`，signed sha256 `dc80b120f6cd8fb16a216a391ad6a0cf8725ead6f193e8460181f78f6edd7e7b`），WorkPhone 签名证书 `07ead975...`；契约测试与 `bash -n` PASS；仅安装 wx2，重启后恢复 Wi-Fi，wx1 未动。
+- 触发：`SNS_PUBLISH_IMAGE`，相册图片 `/storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg`（124961B，1080x1440），文案 `G98 image publish m27 2026-12-22 20:15`。Probe `sns_publish stage=prepared ... visibility=public visibility_scope=public media=image`、`sns_publish_image state=ui_submitted image_count=1 text_length=38 visibility=public`；Agent `sns_write_publish_image stage=result image_count=1 ... state=ui_submitted queued=true`。
+- xlog（源 `tmp/wx2_after_agent_image_m27.xlog`，76,794,651B，sha256 `52b0ceb4b53592219077c3b3e0a33cc6f93d10b4d5d0786d97c04bfa24b4f6ad`；解码文件 `tmp/wx2_after_agent_image_m27_3d08dd2c0168f59ab3435170fb331b8c.decoded.log`，10,076,526B，sha256 `5aa7c8d4e10ea3fe99e058e3796a501f3385e45e9d953d18ee0d99c9fae63d1f`）确认：20:14:18.484 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；20:14:20.274 `NetSceneSnsUpload upload ok`；20:14:21.306 upload xml `<private>0</private>`、`contentDesc=G98 image publish m27 2026-12-22 20:15`；20:14:21.311 `post add mediaInfo ... MediaType: 2`、20:14:21.312 `post mediaCount: 1`；20:14:22.085 `post netId : 0 errType :0 errCode: 0 errMsg :null`；20:14:22.123 `onGYNetEnd snsObj Id=-3364516266631556442`；20:14:22.130 `update local snsInfo localId:61`；20:14:22.150 `SnsPostSceneEnd errType:0 errCode:0`。
+- 落库：WAL-inclusive `SnsMicroMsg.db` 在触发前 `SnsInfo count=55`，触发后 `count=56`，新 rowid=61：`snsId=-3364516266631556442, createTime=1797941658, localFlag=2, likeFlag=0, type=1, sourceType=70, attrBuf_len=123, localPrivate=0, pravited=0, postBuf_len=152`。图片帖正文不在 `content` 列中（在 TimelineObject/contentDesc），因此 `content LIKE` 不命中属正常。
+- 证据：`docs/evidence/sns-publish-image-agent-m27-m49-2026-12-22.txt`；代码提交 app `9d479ef feat-sns-image-publish-m27-m49`。限制：仅公开单图已验证，私密图片、多图、视频未实现/未验收。
 
 ## 取消点赞实现与真机验收（2026-12-22，Agent m24 / Probe m46）
 

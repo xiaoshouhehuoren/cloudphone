@@ -1,0 +1,84 @@
+SNS 公开图片朋友圈发布真机验收（Agent m27 / Probe m49，2026-12-22 20:14，wx2）
+======================================================================
+
+范围
+- 仅 wx2；wx1 未改动。
+- 用户授权：wx2 / Rosetta 写入测试（m29909）；用户 m44191 继续 SNS，m44310 要求图片/视频发布。
+- 验收：Agent 的 SNS_PUBLISH_IMAGE 独立通道发布一条公开可见图片朋友圈；微信网络层成功。
+
+构建
+- Agent: 1.15.35-rt-m27 / versionCode 2000064
+  unsigned sha256 4048749d6d6f9388732a8e500cb71f0f665df8abdc8fde1c36492de077316044
+  signed   sha256 3b8e0ba8c4f8fea557a5b67add91cd2ba1230a864208d316fd4a2ee732ee7fdd
+- Probe: 1.11.56-rt-m49-probe / versionCode 2000083
+  unsigned sha256 a1b7c1b42d24647455ee6d1cfd1a5946c8ee016a5c62dbd1813e309558bd4ef1
+  signed   sha256 dc80b120f6cd8fb16a216a391ad6a0cf8725ead6f193e8460181f78f6edd7e7b
+- 签名证书 SHA-256: 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+- 离线契约测试: PASS: Agent/Probe Binder contract (12 shared transactions), system-control actions, retry gate
+- bash -n build-common-agent.sh / build-common-probe.sh: PASS
+- 安装: wx2 only；备份 /root/backup-wx2-before-image-m27m49-20261222-2009
+- 安装后版本确认: Agent 1.15.35-rt-m27 (2000064), Probe 1.11.56-rt-m49-probe (2000083)
+- 重启后 Wi-Fi 已恢复：wlan0 10.88.0.197/24；ping 223.5.5.5 0% loss。
+
+新增通道
+- Agent: com.salespartner.workphone.agent.action.SNS_PUBLISH_IMAGE
+  extras: sns_image_path / sns_text
+- CapabilityRuntime.publishSnsImage(String imagePath, String text)
+  → Probe Binder TRANSACTION_EXECUTE_SNS_PUBLISH_IMAGE = FIRST+38
+  (interface token + protocol=3 + imagePath + text)
+- Probe WechatSnsPublisher.publishImageJson(Context, String, String)
+  复用 SnsUploadUI Flow：Ksnsupload_type=0、sns_kemdia_path、Kdescription、
+  KFilterId=-1、KSnsPostManu=true；公开可见仍通过 setPrivated(false) 与
+  SnsVisibilityData=SNS_VISIBILITY_PUBLIC 校验。图片路径只接受
+  /storage/emulated/0/Pictures/ 或 /sdcard/Pictures/ 下可读文件。
+
+触发
+- wx2 前台启动到 LauncherUI，Agent/Probe ready 后：
+  am startservice -a com.salespartner.workphone.agent.action.SNS_PUBLISH_IMAGE
+    -n com.salespartner.workphone.agent/.WorkPhoneAgentService
+    --es sns_image_path /storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg
+    --es sns_text 'G98 image publish m27 2026-12-22 20:15'
+- 测试图: 124961 bytes, 1080x1440 JPEG, 设备相册文件可读。
+- Agent log:
+  12-22 20:14:21.452 WorkPhoneSns: sns_write_publish_image stage=result image_count=1
+    text_length=38 visibility=public state=ui_submitted queued=true error_class=
+- Probe log:
+  12-22 20:14:17.826 sns_publish stage=prepared text_length=38 applied_length=38 visibility=public visibility_scope=public media=image
+  12-22 20:14:21.452 sns_publish_image state=ui_submitted image_count=1 text_length=38 visibility=public error_class=
+
+微信 xlog 网络回执（解码）
+- 源 xlog: tmp/wx2_after_agent_image_m27.xlog, 76,794,651 bytes
+  sha256 52b0ceb4b53592219077c3b3e0a33cc6f93d10b4d5d0786d97c04bfa24b4f6ad
+- 解码 key: 3d08dd2c0168f59ab3435170fb331b8c（本轮 keyhunt 从 wx2 进程内存找回）
+- 解码文件: tmp/wx2_after_agent_image_m27_3d08dd2c0168f59ab3435170fb331b8c.decoded.log
+  10,076,526 bytes
+  sha256 5aa7c8d4e10ea3fe99e058e3796a501f3385e45e9d953d18ee0d99c9fae63d1f
+- 关键行（微信本地时间 +8）:
+  20:14:18.484 SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC
+  20:14:18.931 SnsPublish.MultiPicCommitPc mediaPath = /storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg, isExist = 124961
+  20:14:20.061 NetSceneSnsUpload request upload type 2 md5: 618a05e3378c92b48ad967ca37ddfee0
+  20:14:20.274 NetSceneSnsUpload upload ok http://shmmsns.qpic.cn/mmsns/3dR7CK4AyzRvkfYn3UMJXlFfryetic18YZ7KIRFI5SuW5dOutseKlooTKwxtb9YjIAKvd250B9rM/0
+  20:14:20.284 NetSceneSnsUpload uploadsns cdndone pass: 235 618a05e3378c92b48ad967ca37ddfee0
+  20:14:21.306 UploadManager upload xmlsns ... <private><![CDATA[0]]></private> ... <contentDesc><![CDATA[G98 image publish m27 2026-12-22 20:15]]></contentDesc> ...
+  20:14:21.309 NetSceneSnsPost SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC
+  20:14:21.311 NetSceneSnsPost post add mediaInfo, Source: 2, videoPlayLength: 0, MediaType: 2
+  20:14:21.312 NetSceneSnsPost post mediaCount: 1
+  20:14:22.085 RemoteOnGYNetEnd sceneType:209 (mmsnspost) errType:0 errCode:0
+  20:14:22.085 NetSceneSnsPost post netId : 0 errType :0 errCode: 0 errMsg :null
+  20:14:22.123 NetSceneSnsPost onGYNetEnd snsObj Id=-3364516266631556442
+  20:14:22.130 NetSceneSnsPost onGYNEnd, update local snsInfo localId:61, snsInfo.snsId:-3364516266631556442
+  20:14:22.150 SnsPostSceneEnd errType:0 errCode:0
+  20:14:22.864 NetSceneMultiMediaReport ... mediaid:-3364516266631556442, MediaType:1, MediaSource:2, media_width:1080, media_height:1440, createtime:1797941661
+- 结论：本次不是仅 UI 入队；图片上传成功、SNS post 网络回执 errType=0/errCode=0，且服务端回执 snsId 与本地落库一致。
+
+WAL-inclusive SnsMicroMsg.db（触发前/后）
+- 触发前 SnsInfo count=55；最新 row60 / 59 / 58。
+- 触发后 SnsInfo count=56；最新 row61：
+  rowid=61, snsId=-3364516266631556442, createTime=1797941658 (20:14:18 +08),
+  localFlag=2, likeFlag=0, type=1, sourceType=70, attrBuf_len=123,
+  localPrivate=0, pravited=0, postBuf_len=152
+- 说明：图片帖的 content 不保存可匹配正文，caption 在 TimelineObject/contentDesc 与 xlog 中；因此 SQL content LIKE 未命中不代表失败。
+
+备注
+- 20:14:20.048 附近日志出现 UploadManager startPost, canPost is false, snsInfoId: sns_table_61（媒体上传完成前的正常状态），随后上传完成并提交成功。
+- 本次未测试私密图片、多图、视频；仅公开单图通过 Agent/Probe 通道验收。
