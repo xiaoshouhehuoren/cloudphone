@@ -26,7 +26,7 @@
   - `OPENIM_NAME_CACHE` 每群缓存 10 分钟，成功后只在缓存刷新时打印一次
     `openim_nickname_resolved`；
   - 临时诊断（数据库表、lvbuff、联系人运行时、roomdata 十六进制、群消息）已全部删除。
-- Probe 版本：`1.11.50-rt-m43-probe`（versionCode `2000077`）；Agent 沿用 m23。
+- Agent 版本：`1.15.31-rt-m23`（versionCode `2000060`）；Probe 版本：`1.11.50-rt-m43-probe`（versionCode `2000077`）。
 
 ## 验证
 

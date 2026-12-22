@@ -3,6 +3,8 @@
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
 本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
+> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.31-rt-m23`（versionCode `2000060`）/ Probe `1.11.50-rt-m43-probe`（versionCode `2000077`）。m23 仅增加 `@openim` 群成员用户名兼容，m43 仅增加 OpenIM 群昵称解析；SNS 实现与下方 m22/m33 验收一致。
+
 ## 当前已完成
 
 - Probe m20：`AgentCommandCallbackBinder` +29 只读查询，`WechatSnsSnapshotReader.snapshotJson(offset, limit)`，支持 0/20 默认页和 offset/limit 分页；新增 +31 文字评论 WIP。
@@ -108,7 +110,7 @@
 - Probe `WechatSnsWriter.deleteJson` 在微信主线程按 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`；对 `isWaitPost`/`isDieItem` 的帖子返回 `post_not_deletable`；否则按 8.0.79 删除 UI 路径调用 `m4.c(snsId)` 登记本地待删队列，并构造 `r2(snsId, 1)` 经 `pp0.i1.q().b` 队列提交 `mmsnsobjectop`（op1）。`queued=true` 只表示微信接受本地/网络队列，必须另查 xlog 和数据库确认服务端成功。
 - wx2 验证：Agent `1.15.26-rt-m18` (2000055) / Probe `1.11.29-rt-m22-probe` (2000056)；先在 wx2 微信 UI 手工发表一条仅自己可见的临时文字帖 `deletetestd`（snsId=-3365382389022125401，rowid=32，createTime=1797838410），15:35:03 通过 `ACTION_SNS_DELETE` 删除一次。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp snsId:... op:1`、`onGYNetEnd type:218 errType:0 errCode:0`、`SnsInfoStorage delete snsId:...`；`SnsInfo` 总数 33→32、目标行不存在、全文 `deletetest` 0 行；wx1 未改动。
 - 离线契约回归已覆盖 `+32`、`ACTION_SNS_DELETE`、`deleteSnsPost`/`deleteJson` 及 `m4.c`/`r2(snsId,1)` 调用（`agent_probe_contract_test.py` PASS）。证据：`docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt`、`docs/evidence/sns-delete-before-private-post-2026-12-21.png`、`docs/evidence/sns-delete-after-2026-12-21.png`。
-- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（Agent m22 / Probe m32/m33，见下）；点赞、评论、删除和只读浏览亦已完成真机验收。Agent/Probe 的图片/视频等富媒体发布仍待实现；图片发布的手工 UI 验证见文末。
+- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（验收版本 Agent m22 / Probe m32/m33，见下；当前 wx2 运行 Agent m23 / Probe m43）；点赞、评论、删除和只读浏览亦已完成真机验收。Agent/Probe 的图片/视频等富媒体发布仍待实现；图片发布的手工 UI 验证见文末。
 
 ## 发布 UI 手工验证（2026-12-21）
 
@@ -130,7 +132,7 @@
 - 微信“我→朋友圈”时间线截图显示两条带锁的“今天天气不错”私密帖；`tmp/g98_wx2_moments_own_m32.png` 已归档为 `docs/evidence/wx2-sns-publish-agent-m22-m32-2026-12-22.png`。
 - 证据文件：`docs/evidence/sns-publish-agent-m22-m32-2026-12-22.txt`。m32 验收的是文字私密发布；m33 已验收公开可见，其他可见范围、图片/视频/链接仍未实现。
 
-## 公开可见文字发布（2026-12-22，Agent m22 / Probe m33）
+## 公开可见文字发布（2026-12-22，验收版本 Agent m22 / Probe m33；当前 Agent m23 / Probe m43）
 
 - 用户 m41078 要求把朋友圈文字发布改为公开可见。`WechatSnsPublisher` 将 `setPrivated(false)` 并校验 `getPrivated()==0`，可见范围改为 `SNS_VISIBILITY_PUBLIC`（详情 widget y=0，日志 `visibility=public`）；同步 `agent_probe_contract_test.py` 的公开可见契约断言。Probe 升至 `1.11.40-rt-m33-probe` / 2000067（Agent 仍 `1.15.30-rt-m22`），离线契约测试 PASS；仅安装 wx2。
 - 08:34:09 触发 `ACTION_SNS_PUBLISH` 正文“今天天气不错”。Probe `sns_publish stage=prepared ... visibility=public visibility_scope=public`，`state=ui_submitted text_length=6 visibility=public queued=true`。解码 xlog：08:34:21.325 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；08:34:22.956 `NetSceneSnsPost post netId : 1 errType :0 errCode: 0 errMsg :null`；08:34:23.004 `onGYNetEnd snsObj Id=-3364868582322400604`；08:34:23.074 `SnsPostSceneEnd errType:0 errCode:0`。
@@ -139,7 +141,7 @@
 
 ## 公开可见图片朋友圈手工 UI 验证（2026-12-22，wx2）
 
-- 用户 m41388 要求用 wx2 发一条公开可见的图片。本轮是微信 UI 手工验证；Agent/Probe 图片发布尚未实现（m22/m33 仍只支持纯文字）。
+- 用户 m41388 要求用 wx2 发一条公开可见的图片。本轮是微信 UI 手工验证；Agent/Probe 图片发布尚未实现（验收版本 m22/m33 与当前运行版本 m23/m43 均只支持纯文字）。
 - 测试图 `tmp/wx2_sns_image_test_20261222.jpg`（1080x1440 JPEG，124961B，sha256 `5e544fb608963fb901f2ecf59e3f07b34ddbb585889f78c4120b882f59c0873d`）经 `/storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg` 注入 wx2 相册。UI 从手机相册选择图片，保留草稿文案“G98 private-only publish test 2026-12-22 03:24”（尝试清空但未聚焦成功），可见范围保持“公开”，09:20:09 点击发表。
 - xlog（`wx2_after_image.decoded.log`，源 `MM_20261222.xlog` 25,354,918B，sha256 `bfe705f42cb67c7f32af0dc518486291777d6c7df9031c8da11231d78292460e`）确认：09:20:10.839 `NetSceneSnsUpload upload ok`（CDN retCode 0）；09:20:11.893 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；09:20:11.894 `post add mediaInfo ... MediaType: 2`、`post mediaCount: 1`；09:20:12.672 `post netId : 0 errType :0 errCode: 0 errMsg :null`；09:20:12.710 `onGYNetEnd snsObj Id=-3364845514559843688`；09:20:12.719 `update local snsInfo localId:49`；09:20:12.738 `snsPostSceneEnd errType:0 errCode:0`。
 - WAL-inclusive `SnsMicroMsg.db`：`SnsInfo count=48`，新 rowid=49，`snsId=-3364845514559843688, createTime=1797902409 (09:20:09 +08), localFlag=2, likeFlag=0, type=1, sourceType=70, localPrivate=0, pravited=0, content_len=855, postBuf=152`。
