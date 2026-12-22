@@ -37,7 +37,7 @@
   - `com.tencent.mm.plugin.sns.model.p3` = 上传场景，CGI `/cgi-bin/micromsg-bin/mmsnsupload`，负责图片/媒体上传（`doScene`、`cancel`、`securityVerificationChecked`）。
   - 另外同包还有 `/cgi-bin/micromsg-bin/mmsnstimeline`、`/mmsnssync`、`/mmsnsbatchobjectdetail` 等时间线/同步接口。
 - 结论：发布不是单个静态方法可安全调用；需要理解 `model.y7`/`model.p4` 的加密上传、CDN、草稿、隐私可见范围与风控。未找到可复用的稳定外部 API。
-- 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求；发布能力仍未实现。Agent/Probe 发布链路尚未执行过；只有用户授权下通过微信 UI 手工发布的一次真机验证，详见“发布 UI 手工验证”。
+- 2026-12-21 对 classes12 全量反编译复核：`NetSceneSnsPost`（`model.s2`）在本 dex 中唯一的直接构造调用位于 `model/y7.smali:3272`；`y7` 以 `TimeLineObject`、`bs4` 上传状态、`SnsInfo.localid` 等 18 个实参组装请求，并交给 `pp0.x.b.s1.g(s2)` 入网。调用前需要已准备好的 `SnsInfo`、内容对象和本地发布状态，不能像文字评论那样从空上下文安全构造单次请求。该结论为 2026-12-21 初查；后续已通过 `SnsUploadUI` Flow 实现文字、公开单图和公开单视频发布并验收，见文末。
 - 2026-12-21 继续追踪 `y7` 发布入口：`y7.a(y7,SnsInfo)`（`y7.smali:161`）是私有静态 `startPost`，唯一调用者是上传队列 `model/b8.run`（`b8.smali:680`）。它先从 `SnsInfo.getPostBuf()` 反序列化 `nd5.bs4`，把尝试次数 `n` 加一并经 `f2.C5(localid,SnsInfo)` 写回；随后做 `isTimeLimit` 检查，并进入 `canPost` 读取 `SnsInfo.getTimeLine().ContentObj.e`（内容样式）及各媒体/草稿状态，最后才构造 `s2`。因此发布必须由合法的本地 `SnsInfo`、`postBuf`、`TimeLineObject.ContentObj` 和上传队列驱动；直接反射调用 `s2` 或 `y7.a` 会绕过上传状态机，不能作为 Agent 的发布实现。当前仍无可安全复用的发布入口。
 
 ### 评论
@@ -121,7 +121,7 @@
 - 发布后 `SnsMicroMsg.db.SnsInfo` 由 31 行增至 32 行；新行 rowid=32、snsId=-3365454728365993312、userName=wxid_6eg7mpu3hmja22、createTime=1797829786（13:09:46 +08）、localFlag=2、localPrivate=1、pravited=1、likeFlag=0、content BLOB 含 UTF-8 正文“测试发布”。
 - 微信 xlog：13:09:47.931 `NetSceneSnsPost` 组装 `mmsnspost` 请求并记录 `visibilityType: SNS_VISIBILITY_PRIVATE`；13:09:48.882 `post ... errType:0 errCode: 0`；13:09:48.905 更新本地 snsInfo localId:32；13:09:48.946 `snsPostSceneEnd ... errType:0 errCode:0`。
 - 只读快照 13:11:55：`state=ok total_posts=32 authors=10 text_posts=21 liked_posts=1 content_bytes=97732 newest_create_time=1797829786`。
-- 结论：微信 UI 手工私密发布成功，数据库、xlog 和只读快照一致；Agent/Probe 发布能力仍未实现，发布测试只能作为链路与隐私参数验证，不替代发布实现。
+- 结论：微信 UI 手工私密发布成功，数据库、xlog 和只读快照一致；当时 Agent/Probe 发布能力尚未实现，后续已实现文字、公开单图与公开单视频发布并验收，见文末。
 - 证据文件：`docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
 
 ## 发布 WIP 与 Agent/Probe 真机验收（2026-12-22）
@@ -203,4 +203,4 @@
 - xlog（源 `tmp/wx2_after_agent_video_m28.xlog`，81,830,653B，sha256 `04a262994f92e4e382d21b6174bf9762183ec2aae60efe62e936158d24142171`；解码 key `ddec38a7d5fe031addd8f00dc36b52d4`；解码文件 9,428,192B，sha256 `cbab63a2cdf14d2f3dc714b47821be03e81f30c938e5abcb4e1ed7e1bdcf4bfd`）确认：21:01:48.611 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；21:01:48.626 `post add mediaInfo ... videoPlayLength: 3 ... MediaType: 1`、`post mediaCount: 1`；21:01:49.416 scene 209 `errType:0 errCode:0`；`post netId : 0 errType :0 errCode: 0 errMsg :null`；21:01:49.442 `onGYNetEnd snsObj Id=-3364492381785812318`；21:01:49.449 `update local snsInfo localId:62`；21:01:49.463 `post done copy file .../sight_15082251692618945181`、`needUploadData:1`；21:01:49.473 `SnsPostSceneEnd errType:0 errCode:0`。
 - 落库：WAL-inclusive `SnsMicroMsg.db` 触发前 count=56，触发后 count=57；新 rowid=62：`snsId=-3364492381785812318, createTime=1797944505, localFlag=2, likeFlag=0, type=15, sourceType=70, attrBuf_len=123, localPrivate=0, pravited=0, postBuf_len=112`。视频帖正文/媒体元数据不在 `SnsInfo.content`，SQL `content LIKE` 未命中属正常。
 - 截图：`docs/evidence/wx2-sns-publish-video-public-2026-12-22.png`（sha256 `6db6884928230b9a7c2f5178103e0930eb085e9f977a23c14efac28277d4abc5`）显示 wx2 的“moist 朱飞”发布 G98 视频测试帖（文案与色条视频缩略图）。截图上仍有此前两次指定评论回复失败残留的“评论未发送”toast 和旧“内容未发表”toast；本次发布成功以 xlog 回执、row62 与帖子可见为准，不依据残留 toast。
-- 证据：`docs/evidence/sns-publish-video-agent-m28-m50-2026-12-22.txt`；代码提交 app `b24a4d0 feat-sns-video-publish-m28-m50`。限制：仅公开单视频已验证；私密视频、多视频、图片+视频混合未实现/未验收。指定评论回复仍被服务端 `errCode=-2` 拒绝。
+- 证据：`docs/evidence/sns-publish-video-agent-m28-m50-2026-12-22.txt`；代码提交 app `b24a4d0 feat-sns-video-publish-m28-m50`。限制：仅公开单视频已验证；私密视频、多视频、图片+视频混合未实现/未验收。指定评论回复已于 21:36 对 Rosetta 评论验收成功，见上节。
