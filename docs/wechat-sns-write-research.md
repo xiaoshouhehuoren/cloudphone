@@ -122,10 +122,17 @@
 
 ## 发布 WIP 与 Agent/Probe 真机验收（2026-12-22）
 
-- Agent 新增 `ACTION_SNS_PUBLISH`（extra `sns_text`）、`CapabilityRuntime.publishSnsText(String)` 与独立 SNS 写队列 `workphone-sns-publish`，经 Probe 回调事务 `+34`（interface token + protocol=3 + String text）调用。仅支持纯文字且可见范围固定为“仅自己可见”，正文不写入日志。
+- Agent 新增 `ACTION_SNS_PUBLISH`（extra `sns_text`）、`CapabilityRuntime.publishSnsText(String)` 与独立 SNS 写队列 `workphone-sns-publish`，经 Probe 回调事务 `+34`（interface token + protocol=3 + String text）调用。初版仅支持纯文字且可见范围固定为“仅自己可见”（m32）；2026-12-22 08:34 经 Probe m33 改为公开可见（见下节），正文不写入日志。
 - Probe 新增 `WechatSnsPublisher`：反射进入 `SnsUploadUI`，写入文字编辑器与私密可见范围，使用微信自己的提交按钮完成发布。关键修复：`Ksnsupload_type=10` 会进入非纯文字编辑器并被服务端拒绝（errType=4、errCode=-2）；改为 `Ksnsupload_type=9` 并补充 `KSnsPostManu=true`，以匹配微信“发表文字”手动入口。
 - 构建：Agent `1.15.30-rt-m22`（versionCode 2000059）signed sha256 `f4e5c1df264802dd4fec35e58fd2204b97fd1c08cf16b77ed5e822b08c00275a`；Probe `1.11.39-rt-m32-probe`（versionCode 2000066）signed sha256 `b46fb3a619d5a149aa17213096e9af02bf7c4744f3136c953812501ebb7b0453`；签名证书 `07ead975...`；离线契约测试 PASS。仅安装 wx2，wx1 未改动。
 - wx2 实测：05:57:09 触发 `ACTION_SNS_PUBLISH`，正文“今天天气不错”，仅自己可见。Probe 日志 `sns_publish state=ui_submitted visibility=private queued=true`；xlog 05:57:16.142 `NetSceneSnsPost ... SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE`，05:57:17.088 `post netId : 0 errType :0 errCode: 0`，随后 `onGYNetEnd snsObj Id=-3364947651421728099`、`update local snsInfo localId:46`、`snsPostSceneEnd errType:0 errCode:0`。这是微信网络层成功回执，不是仅 UI 入队。
 - 落库与重启对照：WAL-inclusive 的 SNS 数据库副本显示 row46 为 `snsId=-3364947651421728099, createTime=1797890236, localFlag=2, localPrivate=1, pravited=1, type=2, sourceType=4`，content 含正文“今天天气不错”；另有 row47 为 `localFlag=2` 的真实私密文字帖。重启微信后 Agent 只读快照 `state=ok total_posts=46 authors=14 text_posts=33 liked_posts=1 content_bytes=129503 newest_create_time=1797890236`，SnsInfo 计数 46，确认发布落库并跨重启保留。此前通过 SQLite 只读连接读 main db 曾误报 count=44/45，实际新行还在 WAL 中，必须连同 WAL 或重启 checkpoint 后核对。
 - 微信“我→朋友圈”时间线截图显示两条带锁的“今天天气不错”私密帖；`tmp/g98_wx2_moments_own_m32.png` 已归档为 `docs/evidence/wx2-sns-publish-agent-m22-m32-2026-12-22.png`。
-- 证据文件：`docs/evidence/sns-publish-agent-m22-m32-2026-12-22.txt`。当前仅验收文字私密发布；其他可见范围、图片/视频/链接等仍未实现。
+- 证据文件：`docs/evidence/sns-publish-agent-m22-m32-2026-12-22.txt`。m32 验收的是文字私密发布；m33 已验收公开可见，其他可见范围、图片/视频/链接仍未实现。
+
+## 公开可见文字发布（2026-12-22，Agent m22 / Probe m33）
+
+- 用户 m41078 要求把朋友圈文字发布改为公开可见。`WechatSnsPublisher` 将 `setPrivated(false)` 并校验 `getPrivated()==0`，可见范围改为 `SNS_VISIBILITY_PUBLIC`（详情 widget y=0，日志 `visibility=public`）；同步 `agent_probe_contract_test.py` 的公开可见契约断言。Probe 升至 `1.11.40-rt-m33-probe` / 2000067（Agent 仍 `1.15.30-rt-m22`），离线契约测试 PASS；仅安装 wx2。
+- 08:34:09 触发 `ACTION_SNS_PUBLISH` 正文“今天天气不错”。Probe `sns_publish stage=prepared ... visibility=public visibility_scope=public`，`state=ui_submitted text_length=6 visibility=public queued=true`。解码 xlog：08:34:21.325 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；08:34:22.956 `NetSceneSnsPost post netId : 1 errType :0 errCode: 0 errMsg :null`；08:34:23.004 `onGYNetEnd snsObj Id=-3364868582322400604`；08:34:23.074 `SnsPostSceneEnd errType:0 errCode:0`。
+- WAL-inclusive 数据库：`SnsInfo count=47`，新 `rowid=48` 为 `snsId=-3364868582322400604, createTime=1797899661, localFlag=2, likeFlag=0, type=2, sourceType=4, localPrivate=0, pravited=0`，content 含正文；旧成功私密帖 row46/47 仍 `localPrivate=1,pravited=1`。08:48:59 只读快照 `state=ok total_posts=47 authors=14 text_posts=34 liked_posts=1 content_bytes=129881 newest_create_time=1797899661`。wx2 朋友圈时间线截图最上方“今天天气不错”无锁，下方两条旧帖带锁。
+- 证据：`docs/evidence/sns-publish-public-agent-m22-m33-2026-12-22.txt`、`docs/evidence/wx2-sns-publish-public-agent-m22-m33-2026-12-22.png`。

@@ -1,0 +1,49 @@
+SNS 公开可见文字发布：Agent m22 / Probe m33 真机验收（2026-12-22，wx2）
+
+目标账号：wx2（moist 朱飞，wxid_6eg7mpu3hmja22）
+授权：用户 m41078 明确要求把朋友圈文字发布改为公开可见；仅 wx2 写入，wx1 未改动。
+正文：今天天气不错
+
+修改
+- android/common/probe/.../WechatSnsPublisher.java：setPrivated(false)，校验 getPrivated()==0；
+  visibility 由 SNS_VISIBILITY_PRIVATE 改为 SNS_VISIBILITY_PUBLIC，详情 widget y=0，日志 visibility=public。
+- android/common/tests/agent_probe_contract_test.py：同步 public 可见范围契约断言。
+- android/common/probe/AndroidManifest.xml：1.11.40-rt-m33-probe / versionCode 2000067；Agent 仍为 1.15.30-rt-m22 / 2000059。
+- 离线契约测试：PASS。
+
+构建与安装
+- Probe unsigned sha256 73392642e80f4e7d598a9d66bdb9c0195f305a6c97969b3401d7c4583ddf7bff
+- Probe signed   sha256 5c88ad962273d62f0eea5cd7598e97f9942b3365a9e15ab6f1e0d6aba33c12af
+- 签名证书 SHA-256 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+- 仅安装 wx2：1.11.40-rt-m33-probe / 2000067；备份 /root/backup-wx2-before-probe-m33-20261222-0828。安装重启后 Wi-Fi 用 /root/g98-wifi-rebuild.sh 与 _wx2_wifi_restore.sh 恢复，wlan0 10.88.0.197/24。
+
+触发（2026-12-22 08:34:09 +08）
+am startservice -a com.salespartner.workphone.agent.action.SNS_PUBLISH -n com.salespartner.workphone.agent/.WorkPhoneAgentService --es sns_text '今天天气不错'
+- Probe 日志：sns_publish stage=prepared ... visibility=public visibility_scope=public；state=ui_submitted text_length=6 visibility=public queued=true。
+- 发布后 top activity 回到 launcher，提交 UI 已自动关闭。
+
+微信网络回执（decoded xlog，08:34:21–23 +08）
+- [08:34:21.325] UploadPackHelper SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC
+- [08:34:21.771] NetSceneSnsPost ... visibilityType: SNS_VISIBILITY_PUBLIC
+- [08:34:22.956] NetSceneSnsPost post netId : 1 errType :0 errCode: 0 errMsg :null
+- [08:34:23.004] NetSceneSnsPost onGYNetEnd snsObj Id=-3364868582322400604
+- [08:34:23.074] SnsPostSceneEnd snsPostSceneEnd, errType:0, errCode:0, errMsg:null
+- 08:34:23.0x update local snsInfo localId:48
+原始 xlog：tmp/_wx2_after_m33.xlog；解码文件：tmp/_test_m33_8374cd0cc38ac0e2d9e7f1278f28bff7.log。
+说明：初次用旧 key 解码的 _test_after_m33.log 只有 05:09 旧日志；换当前候选 key（TEA key 8374cd0cc38ac0e2d9e7f1278f28bff7）后得到上述记录。
+
+数据库（WAL inclusive，08:49 复核）
+- SnsInfo count=47，max rowid=48。
+- 新 rowid=48：snsId=-3364868582322400604, createTime=1797899661（00:34:21 UTC）, localFlag=2, likeFlag=0,
+  type=2, sourceType=4, localPrivate=0, pravited=0, content_len=378，content 含“今天天气不错”。
+  对比此前私密成功帖 row46/47：localPrivate=1, pravited=1。
+- 08:48:59 Agent 只读快照：sns_capability_stage=read state=ok sources=1 returned_posts=20
+  total_posts=47 authors=14 text_posts=34 liked_posts=1 content_bytes=129881
+  oldest_create_time=1634658914 newest_create_time=1797899661 offset=0 limit=20 has_more=true truncated=true。
+- 旧失败行 row44/45（localFlag=48, snsId=0）仍在；成功行是 row48。
+
+用户可见结果
+- wx2 微信“我 → 朋友圈 → 前往朋友圈”时间线截图：最上方“今天天气不错”没有锁图标；下方两条“今天天气不错”带锁（旧私密）。
+- 截图：docs/evidence/wx2-sns-publish-public-agent-m22-m33-2026-12-22.png（原 tmp/g98_wx2_m33_step4.png，
+  sha256 8698776ceadecd347d86fbbe110992404551a850864d5f23ea4b98645dcffa5c）。
+- 结论：纯文字公开可见朋友圈发布经微信网络层 errCode=0、SnsInfo localFlag=2/localPrivate=0、只读快照和用户可见时间线四重验证；wx1 未改。
