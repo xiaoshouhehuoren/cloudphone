@@ -3,7 +3,7 @@
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
 本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
-> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.31-rt-m23`（versionCode `2000060`）/ Probe `1.11.50-rt-m43-probe`（versionCode `2000077`）。m23 仅增加 `@openim` 群成员用户名兼容，m43 仅增加 OpenIM 群昵称解析；SNS 实现与下方 m22/m33 验收一致。
+> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.32-rt-m24`（versionCode `2000061`）/ Probe `1.11.53-rt-m46-probe`（versionCode `2000080`）。相较下方 m22/m33 发布验收，m24/m46 新增并已验证取消点赞（unlike，事务 +35、动作 `SNS_UNLIKE`）；m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
 
 ## 当前已完成
 
@@ -15,6 +15,7 @@
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。随后用户 m32305 明确选择测试文案“测试一下”，已于 11:50:05 通过 wx2 真实提交一次评论并收到微信网络成功回执；详见下方“评论真实网络回执”。
 - 发布产品能力仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证。2026-12-21 13:09 又在用户明确授权下，通过 wx2 微信 UI 手工完成一次纯文字私密发布真机验证（“测试发布”，仅自己可见）；该验证不经过 Agent/Probe 发布实现，证据见 `docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
 - 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
+- 取消点赞已完成真机验收（2026-12-22，Agent m24 / Probe m46）：新增 `ACTION_SNS_UNLIKE`、事务 `+35` 与 `WechatSnsWriter.unlikeJson`；wx2 对 Rosetta 帖子 `snsId=-3374282455202852185` 执行，xlog `NetSceneSnsObjectOp op:5`、scene 218 `errType:0 errCode:0`，随后 `likeFlag` 1→0、attrBuf 342→262 字节、`liked_posts` 1→0，详情页变为空心“♡ 赞”。详见文末“取消点赞实现与真机验收”与 `docs/evidence/sns-unlike-network-success-m24-m46-2026-12-22.txt`。
 - 删除已完成真机验收（2026-12-21）：Agent m18 `1.15.26-rt-m18` (2000055) / Probe m22 `1.11.29-rt-m22-probe` (2000056) 新增 `ACTION_SNS_DELETE` 与独立事务 `+32`；`WechatSnsWriter.deleteJson` 先 `m4.c(snsId)` 登记待删队列，再构造 `r2(snsId, 1)` 提交 `mmsnsobjectop`。wx2 对一条临时私密帖（`deletetestd`，`snsId=-3365382389022125401`）执行一次，xlog `errType=0 errCode=0`、`SnsInfoStorage delete`，数据库该行删除、全文 `deletetest` 0 行；wx1 未动。证据见 `docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt` 与 before/after 截图。
 
 ## 静态反编译产物
@@ -148,3 +149,12 @@
 - 09:38 重进朋友圈并下滑后的截图 `docs/evidence/wx2-sns-publish-image-public-2026-12-22.png`（sha256 `3ac29ae03d78c747697d5bdf16c4341c4653a1a3b1a4191fd676463dc1b1a1da`）显示：好友较新的帖子之后，wx2“moist 朱飞”的测试图片帖完整可见，18分钟前，只有删除按钮、无锁图标（公开）。先前残留的“内容未发表”toast 在重新进入并刷新后消失。
 - 注意：同一 xlog 在 09:20:12.706 出现 `WvReportPublisherIdListener` 内的 NPE（`s2.onGYNetEnd` 调用栈），09:20:12.726 有 `VFSFileOp` 移动 sns 缓存临时文件失败警告；提交后 UI 一度仍显示旧的“内容未发表”toast。服务端回执、DB 新行和刷新后的公开时间线三处一致证明发布成功；这些非致命警告留待后续健壮性清理。
 - 证据文件：`docs/evidence/sns-publish-image-public-ui-2026-12-22.txt`。
+
+## 取消点赞实现与真机验收（2026-12-22，Agent m24 / Probe m46）
+
+- 用户 m43454 要求继续 SNS 浏览/点赞/评论的下一项功能；本轮选择取消点赞（unlike）。Agent 新增 `com.salespartner.workphone.agent.action.SNS_UNLIKE`（extra `sns_id`）、`CapabilityRuntime.unlikeSnsPost(long)` 与 `snsWriteThread` 串行执行，日志只记录 `sns_id` 和状态；Probe 新增事务 `+35`（interface token + protocol=3 + long snsId）及 `WechatSnsWriter.unlikeJson`。
+- 静态根因：微信 8.0.79 的 `h6.a(String)` 需要 `SnsInfo.getSnsId()` 返回的 `sns_table_<id>` 键；直接传十进制会在 `isAd()` 触发 NPE。实现改为反射 `getSnsId()` 取键后调用 `h6.a(String)`，已由契约测试覆盖；`likeFlag==0` 返回 `not_liked`，帖子不存在返回 `post_not_found`。
+- 构建/安装：Agent `1.15.32-rt-m24`（2000061）、Probe `1.11.53-rt-m46-probe`（2000080），签名证书 `07ead975...`；离线契约测试与 `bash -n` 通过，仅安装 wx2、wx1 未改动。
+- wx2 真机：目标为 Rosetta（`wair56`）rowid=15、`snsId=-3374282455202852185`。触发前 `likeFlag=1`、attrBuf 342 字节、`liked_total=1`；15:16:26 触发后 xlog `NetSceneSnsObjectOp snsId:... op:5`、scene 218 `errType:0 errCode:0`。
+- 落库与快照：服务端回执即时成功；本地数据库与 UI 刷新异步（15:32 仍读到旧值，15:39 重进 Rosetta 朋友圈后更新）。最终 DB 为 `likeFlag=0`、attrBuf 262 字节、`liked_total=0`、`snsAsyncQueue.data` 0 字节；15:44:29 只读快照 `state=ok ... total_posts=50 authors=16 text_posts=37 liked_posts=0`；详情页底部为空心“♡ 赞”。
+- 证据：`docs/evidence/sns-unlike-network-success-m24-m46-2026-12-22.txt`、`docs/evidence/wx2-sns-unlike-result-2026-12-22.png`；xlog `tmp/wx2_after_unlike.decoded.log`（源 xlog sha256 `ec0862bfacbc4608c54c2507b5ce4640bd8e3db858d76c9d46c7b1380d7ef792`）保留在本地 tmp，不入 Git。

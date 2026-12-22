@@ -1,0 +1,26 @@
+# wx2 朋友圈取消点赞真机验收（2026-12-22）
+
+## 版本与环境
+- Agent：1.15.32-rt-m24（versionCode 2000061）；Probe：1.11.53-rt-m46-probe（versionCode 2000080）。
+- 仅在 wx2 上操作；wx1 未改动。目标为 Rosetta（wair56）帖子 rowid=15、snsId=-3374282455202852185。
+- 触发前：SnsInfo.likeFlag=1、attrBuf 342 字节、liked_total=1；snsAsyncQueue.data 21 字节。
+
+## 触发与网络回执
+- 15:16:26 通过 Agent 动作 `ACTION_SNS_UNLIKE`（extra sns_id=-3374282455202852185）触发。
+- Agent/Probe 日志：`sns_unlike state=submitted`、`sns_write_unlike stage=result ... state=submitted queued=true`。
+- 解码 xlog `tmp/wx2_after_unlike.decoded.log`（由 MM_20261222.xlog sha256 ec0862bfacbc4608c54c2507b5ce4640bd8e3db858d76c9d46c7b1380d7ef792 解码）：
+  - 15:16:26.039 `SELECT ... FROM SnsInfo WHERE snsId = ?`
+  - 15:16:26.041 `MicroMsg.NetSceneSnsObjectOp ... snsId : -3374282455202852185  op : 5`
+  - 15:16:26.042 `snsId:-3374282455202852185 type:5 ... model.r2 ... h6:a`
+  - 15:16:26.320 `MicroMsg.NetSceneSnsObjectOp ... netId : 0 errType :0 errCode: 0`
+  - 15:16:26.321 `onSceneEnd ... type:218 ... [0,0,null]`
+
+## 落库与只读快照
+- 15:32 查询仍见旧值 likeFlag=1、attrBuf 342 字节；随后重新打开 Rosetta 朋友圈，15:39 数据库更新。
+- 最终查询：`TARGET (15, -3374282455202852185, 'wair56', 0, 262)`；`liked_total 0`；`snsAsyncQueue.data` 0 字节。
+- 15:44:29 触发只读快照：`sns_capability_stage=read state=ok ... total_posts=50 authors=16 text_posts=37 liked_posts=0 ...`。
+- 详情页截图显示底部为空心“♡ 赞”，不再显示已点赞；归档为 `docs/evidence/wx2-sns-unlike-result-2026-12-22.png`，sha256 102f4dc36e45dedbc72e1a3d49bf01cb20fc9fc7fef8b4baa04e7ef95d7f8abe。
+
+## 实现要点
+- `WechatSnsWriter.unlikeJson` 在微信主线程用 `getSnsId()` 返回的 `sns_table_...` 键调用 `l1.a(String)` 取 SnsInfo，再反射 `h6.a(String)`；不能传裸 snsId，否则 h6.a 在 `isAd()` 处 NPE。
+- `likeFlag==0` 返回 `not_liked`；帖子不存在返回 `post_not_found`；`AgentCommandCallbackBinder` 使用独立事务 `+35`。
