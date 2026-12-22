@@ -1,0 +1,31 @@
+SNS 朋友圈删除当前版本回归验收
+时间：2026-12-22 16:28–16:36 +08:00
+设备：wx2（未操作 wx1）
+运行版本：Agent 1.15.32-rt-m24 (2000061) / Probe 1.11.53-rt-m46-probe (2000080)
+
+结论：删除能力在当前 m24/m46 版本仍可用；本轮无需修改代码。
+
+1. 准备临时测试帖（Agent SNS_PUBLISH，仅用于本次回归）
+- 临时文本：G98-DELREG-20261222-1625
+- 日志：sns_publish stage=prepared visibility=public visibility_scope=public text_length=24
+- 日志：sns_publish state=ui_submitted text_length=24 visibility=public; sns_write_publish stage=result state=ui_submitted queued=true
+- 删除前数据库：SnsInfo 共 51 条；rowid=56, snsId=-3364629945822080345, userName=wxid_6eg7mpu3hmja22, createTime=1797928108, localFlag=2, type=2
+
+2. 触发删除（Agent ACTION_SNS_DELETE，extra sns_id=-3364629945822080345）
+- 2026-12-22 16:35:39 Probe 日志：sns_delete state=submitted sns_id=-3364629945822080345
+- 2026-12-22 16:35:39 Agent 日志：sns_write_delete stage=result sns_id=-3364629945822080345 state=submitted queued=true submitted=true
+- 解码后的微信 xlog（MM_20261222.xlog，原始 sha256 9e41e2fcb8f1ac0bb3bd64e163bc2d328a3651c136afba92b81185b9acf685e1）：
+  [2026-12-22 16:35:39.112] MicroMsg.NetSceneSnsObjectOp: snsId : -3364629945822080345  op : 1
+  [2026-12-22 16:35:39.249] MicroMsg.NetSceneSnsObjectOp: doScene:
+  [2026-12-22 16:35:39.942] MicroMsg.NetSceneSnsObjectOp: netId : 0 errType :0 errCode: 0 errMsg :null
+  [2026-12-22 16:35:39.942] MicroMsg.SnsInfoStorage: delete snsId:-3364629945822080345
+  [2026-12-22 16:35:39.973] MicroMsg.SnsStarSnsInfoStorage: deleteStarSnsInfo >> -3364629945822080345 result: 0
+
+3. 删除后验收
+- SnsInfo 总数：51 -> 50
+- 目标查询 (snsId=-3364629945822080345)：None
+- rowid=56 查询：None
+- snsAsyncQueue.data：0 字节（队列已消费）
+- Agent SNS_READ_SNAPSHOT：state=ok total_posts=50 authors=16 text_posts=37 liked_posts=0 content_bytes=149274
+
+原始证据脚本（本地临时）：tmp/_wx2_sns_delreg_publish.sh、tmp/_wx2_sns_delreg_delete.sh、tmp/_wx2_export_delreg_xlog.sh
