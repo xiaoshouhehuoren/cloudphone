@@ -30,3 +30,20 @@ raw refermsg: type=1, svrid=3186467679046916634, fromusr=43736864245@chatroom,
               content=wx2群聊@提醒测试，请忽略 @Rosetta, createtime=1797852072
 screenshot: wx2-group-inbound-quote-2026-12-22.png（Rosetta 白色气泡“哦哦哦”带引用卡片）
 说明: 证明该带 @ 消息已送达 Rosetta 并被其引用回复；不单凭此证明系统级 @ 通知/提醒一定触发。
+
+3) 群聊主动引用回复（wx2 引用 Rosetta 的群消息）
+POST /api/channel/workphone/chat/v2/accounts/{account}/messages?device_id={device}
+contact_hash=2565c3be10ff35ae93666825591ccc066654d6e8afb2e2d34868ab5e1893a653
+quoted_event_id=wpin:9a2c6608bb3bdd316dad635b05ca3496da79318e048fcd68abcf7e06e412feee
+text=wx2群聊引用回复测试，请忽略
+POST 200; command_id=901f594c437b439fabb1087e95f183bf
+delivery: status=server_acked, terminal=true, local_msg_id=92, server_msg_id=3500629071140052076,
+          wechat_status=2, is_send=1, persisted=true, persisted_ack=true
+history: direction=outbound, message_kind=quote, wechat_type=822083633, wechat_subtype=57,
+         delivery_status=server_acked, quote_eligible=false,
+         event_id=common-probe:d5fa4108e84631368c440b64fe4cdac0cf09908ab8c0941ac4da9404a4c98e55
+raw refermsg: type=49, svrid=8136737908605217333, fromusr=43736864245@chatroom,
+              chatusr=wair56, displayname=Rosetta, content=哦哦哦
+screenshot: wx2-group-quote-reply-2026-12-22.png（绿色气泡“wx2群聊引用回复测试，请忽略”下方显示“Rosetta：哦哦哦”引用卡片）
+说明: 确认 wx2 在群聊中主动引用回复成功；群聊 @ 仍为既有两条已 server_acked 的 @Rosetta 文本消息，
+      且 Rosetta 已引用其中一条回复，但 wx2 端无法独立确认 Rosetta 设备的系统级 @ 通知/提醒。
