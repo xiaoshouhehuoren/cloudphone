@@ -1,0 +1,43 @@
+wx2 SNS private image publish via ShareToTimeLineUI - manual UI verification - 2026-12-22 19:33 (Asia/Shanghai)
+
+Scope
+- wx2 only (moist 朱飞, wxid_6eg7mpu3hmja22). wx1 was not touched.
+- This is a manual WeChat UI test of sharing an image into Moments. The Agent/Probe SNS publish command still supports only plain text as of Agent m26 / Probe m48; rich-media Agent/Probe publish remains to be implemented.
+
+Test image
+- Existing wx2 image: /storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg (1080x1440 JPEG, 124961 bytes).
+- Same file previously published public at 09:20; see sns-publish-image-public-ui-2026-12-22.txt.
+
+Launch / compose
+- Started WeChat's image share activity directly from wx2 shell:
+  am start -a android.intent.action.SEND -t image/jpeg -n com.tencent.mm/.ui.tools.ShareToTimeLineUI \
+    --eu android.intent.extra.STREAM file:///sdcard/Pictures/WeiXin/wp_sns_image_test_20261222.jpg \
+    --es Kdescription 'G98 image share test 2026-12-22'
+- SnsUploadUI opened with the image thumbnail and caption "G98 image share test 2026-12-22", visibility default 公开.
+- Tapped visibility row -> NewSnsLabelUI -> selected 私密 (仅自己可见) -> 完成. SnsUploadUI then showed 私密发表.
+- Tapped 发表 at 19:33:32. SnsUploadUI closed and the app returned to the Moments timeline. The immediately captured screenshot still showed old "评论未发送" / "内容未发表" toasts; those are stale UI toasts and were not used as the success criterion.
+
+Server / xlog evidence
+- Source xlog: /tmp/wx2_after_image_share.xlog (wx2 MM_20261222.xlog snapshot), 74,579,606 bytes.
+  sha256 0014ce3275b5e3adf13a010d3f9c667508048525a6e3a97f5a08619b866d14f3
+- Decoded log: tmp/wx2_after_image_share_2021fec967312ba855608f43b35f3d6f.decoded.log, 13,488,320 bytes, sha256 02f1fe17caf1723593a8437a7d5aef1aeaff590ca730c10806d1e9d56909462f.
+- 19:33:32.699 NetSceneSnsPost: contentLength 2098, skbLength 2098.
+- 19:33:32.700 SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE (include/exclude/interact counts all 0).
+- 19:33:32.704 post add mediaInfo ... MediaType: 2; 19:33:32.705 post mediaCount: 1.
+- 19:33:34.315 NetSceneSnsPost: post netId : 0 errType :0 errCode: 0 errMsg :null.
+- 19:33:34.402 onGYNetEnd snsObj Id=-3364536801249062240, ExtFlag=1.
+- 19:33:34.701 onGYNEnd, update local snsInfo localId:58, snsInfo.snsId:-3364536801249062240.
+- 19:33:34.938 needUploadData:1; 19:33:38.191 androidSystemShareFixed(13717) fileToIndex:0 ... G98+image+share+test+2026-12-22.
+- Thus the image upload was accepted and the post request returned success. The stale toast was not a failure.
+
+Local database after publish (read-only, WAL-inclusive)
+- SnsInfo total 55.
+- rowid 58: snsId=-3364536801249062240, createTime=1797939210, localFlag=2, likeFlag=0, type=1, sourceType=68,
+  length(attrBuf)=123, localPrivate=1, pravited=1, length(postBuf)=152.
+- localPrivate=1 / pravited=1 agree with the chosen 私密 scope.
+
+Screenshots
+- Compose with image + caption: tmp/wx2_share_timeline_test.png (local tmp, not committed).
+- Visibility menu: tmp/wx2_visibility_menu.png (local tmp, not committed).
+- After choosing 私密: tmp/wx2_after_private_select.png (local tmp, not committed).
+- Immediately after submit: docs/evidence/wx2-sns-share-image-private-2026-12-22.png (contains stale toast; see xlog for actual result), sha256 aba4caf2e95a865ecd2c94335346c00ae28edc7c267edd82ac14aa4fc55860a1.

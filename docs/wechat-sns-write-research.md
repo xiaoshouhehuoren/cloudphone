@@ -151,6 +151,13 @@
 - 注意：同一 xlog 在 09:20:12.706 出现 `WvReportPublisherIdListener` 内的 NPE（`s2.onGYNetEnd` 调用栈），09:20:12.726 有 `VFSFileOp` 移动 sns 缓存临时文件失败警告；提交后 UI 一度仍显示旧的“内容未发表”toast。服务端回执、DB 新行和刷新后的公开时间线三处一致证明发布成功；这些非致命警告留待后续健壮性清理。
 - 证据文件：`docs/evidence/sns-publish-image-public-ui-2026-12-22.txt`。
 
+## 私密图片朋友圈手工 UI 验证（2026-12-22 19:33，wx2）
+
+- 用 wx2 shell 直接启动微信图片分享入口 `com.tencent.mm/.ui.tools.ShareToTimeLineUI`（`ACTION_SEND`、`image/jpeg`、`EXTRA_STREAM=file:///sdcard/Pictures/WeiXin/wp_sns_image_test_20261222.jpg`、`Kdescription='G98 image share test 2026-12-22'`），`SnsUploadUI` 自动带入图片与文案；在 `NewSnsLabelUI` 选择“私密 仅自己可见”并完成，界面显示“私密发表”，19:33:32 点击发表。这是手工 UI 验证；Agent/Probe 富媒体发布尚未实现。
+- xlog（`tmp/wx2_after_image_share.xlog`，74,579,606B，sha256 `0014ce3275b5e3adf13a010d3f9c667508048525a6e3a97f5a08619b866d14f3`；解码文件 `tmp/wx2_after_image_share_2021fec967312ba855608f43b35f3d6f.decoded.log`）确认：19:33:32.700 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PRIVATE`；19:33:32.704 `post add mediaInfo ... MediaType: 2`；19:33:32.705 `post mediaCount: 1`；19:33:34.315 `NetSceneSnsPost post netId : 0 errType :0 errCode: 0 errMsg :null`；19:33:34.402 `onGYNetEnd snsObj Id=-3364536801249062240`；19:33:34.701 `update local snsInfo localId:58`；19:33:34.938 `needUploadData:1`。
+- WAL-inclusive `SnsMicroMsg.db`：`SnsInfo count=55`，rowid=58 为 `snsId=-3364536801249062240, createTime=1797939210, localFlag=2, likeFlag=0, type=1, sourceType=68, attrBuf_len=123, localPrivate=1, pravited=1, postBuf_len=152`。提交后截图仍有旧的“评论未发送/内容未发表”toast（`docs/evidence/wx2-sns-share-image-private-2026-12-22.png`），但 xlog 回执与 `localPrivate=1` 证明本次私密图片发布成功；不要用残留 toast 判定失败。
+- 证据文件：`docs/evidence/sns-share-image-private-ui-2026-12-22.txt`。
+
 ## 取消点赞实现与真机验收（2026-12-22，Agent m24 / Probe m46）
 
 - 用户 m43454 要求继续 SNS 浏览/点赞/评论的下一项功能；本轮选择取消点赞（unlike）。Agent 新增 `com.salespartner.workphone.agent.action.SNS_UNLIKE`（extra `sns_id`）、`CapabilityRuntime.unlikeSnsPost(long)` 与 `snsWriteThread` 串行执行，日志只记录 `sns_id` 和状态；Probe 新增事务 `+35`（interface token + protocol=3 + long snsId）及 `WechatSnsWriter.unlikeJson`。
