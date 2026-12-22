@@ -1,0 +1,38 @@
+wx2 SNS public image publish - manual WeChat UI verification - 2026-12-22 (Asia/Shanghai)
+Scope: wx2 only (moist 朱飞, wxid_6eg7mpu3hmja22). wx1 was not touched.
+This is a manual WeChat UI test. Agent/Probe SNS publish still only supports plain text (m22/m33); rich-media publish is not implemented by Agent/Probe yet.
+
+Test image
+- tmp/wx2_sns_image_test_20261222.jpg: 1080x1440 JPEG, 124961 bytes
+- sha256 5e544fb608963fb901f2ecf59e3f07b34ddbb585889f78c4120b882f59c0873d
+- Content: blue background with yellow frame, text "WorkPhone / 朋友圈图片测试 / wx2 2026-12-22 09:03 / 公开可见·IMAGE TEST".
+- Injected to wx2 at /storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg; WeChat's system gallery picker showed it.
+
+Manual UI result
+- Entered WeChat Moments compose via Discover -> Moments -> camera -> "我知道了"; old draft caption remained: "G98 private-only publish test 2026-12-22 03:24".
+- Selected image via plus -> 从手机相册选择 -> granted photo permission -> thumbnail -> 选择 -> 完成(1).
+- Visibility remained 公开. Tried to clear the old caption but the EditText did not take focus; kept it unchanged.
+- Tapped 发表 at 09:20:09. Returned to the Moments timeline.
+
+Server / DB evidence
+- WAL-inclusive SnsMicroMsg.db after publish: SnsInfo count=48.
+- New row: rowid=49, snsId=-3364845514559843688, createTime=1797902409 (2026-12-22 09:20:09 +08),
+  localFlag=2, likeFlag=0, type=1, sourceType=70, localPrivate=0, pravited=0, content_len=855, postBuf=152.
+- Decoded xlog: wx2 MM_20261222.xlog 25,354,918 bytes, sha256 bfe705f42cb67c7f32af0dc518486291777d6c7df9031c8da11231d78292460e.
+  - 09:20:10.839 NetSceneSnsUpload: upload ok (image uploaded to shmmsns.qpic.cn; CDN retCode 0).
+  - 09:20:11.893 NetSceneSnsPost: SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC.
+  - 09:20:11.894 NetSceneSnsPost: post add mediaInfo ... MediaType: 2; post mediaCount: 1.
+  - 09:20:12.672 NetSceneSnsPost: post netId : 0 errType :0 errCode: 0 errMsg :null.
+  - 09:20:12.710 onGYNetEnd snsObj Id=-3364845514559843688, ExtFlag=1 ...
+  - 09:20:12.719 onGYNEnd, update local snsInfo localId:49, snsInfo.snsId:-3364845514559843688.
+  - 09:20:12.738 SnsPostSceneEnd: errType:0, errCode:0, errMsg:null.
+
+UI confirmation
+- Screenshot docs/evidence/wx2-sns-publish-image-public-2026-12-22.png
+  sha256 3ac29ae03d78c747697d5bdf16c4341c4653a1a3b1a4191fd676463dc1b1a1da
+- Captured 09:38 after re-entering Moments and scrolling. It shows a friend's newer post above, then wx2's post by "moist 朱飞" with the test image, the caption, "18分钟前", the delete icon, and no lock icon (public). The earlier toast "内容未发表" was gone after reload/scroll.
+- The xlog also contains non-fatal warnings at 09:20:12.706 (WvReportPublisherIdListener NPE in s2.onGYNetEnd) and 09:20:12.726 (VFSFileOp failed to move sns temp cache files). Immediately after submit the UI still showed the old "内容未发表" toast; after leaving/re-entering Moments and scrolling, the post was displayed and the toast was gone. These warnings deserve later robustness cleanup, but server response, DB row and visible public feed all agree the post succeeded.
+
+Conclusion
+- wx2 manually published a PUBLIC image Moments post (image + caption) successfully.
+- This does not claim Agent/Probe rich-media publish support.
