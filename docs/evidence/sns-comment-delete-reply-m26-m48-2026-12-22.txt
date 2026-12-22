@@ -1,0 +1,32 @@
+# wx2 朋友圈评论回复/删除真机验证（2026-12-22）
+
+## 版本与范围
+- Agent：`1.15.34-rt-m26`（versionCode `2000063`）；Probe：`1.11.55-rt-m48-probe`（versionCode `2000082`）。
+- 仅在 wx2 上操作；wx1 未改动。目标为 Rosetta（wair56）帖子 rowid=15、snsId=`-3374282455202852185`。
+- 触发前 SnsInfo.attrBuf 为 471 字节，包含三条评论：cid=1（测试一下）、cid=33（回复删除测试1222）、cid=65（回复删除测试1222B）。`SnsComment` 独立表为 0 行，评论内容在 `SnsInfo.attrBuf` 的 CommentList 中。
+- Agent 源码提交：`7c89e0e feat-sns-comment-reply-delete`（含评论/回复/删除事务、Manifest m26/m48、契约测试）。
+
+## 指定评论回复（未成功）
+- 18:36:30 通过 Agent `ACTION_SNS_REPLY_COMMENT`，`comment_id=33`，触发回复；Agent 日志 `sns_write_reply_comment stage=result ... state=submitted ...`，但微信 xlog：
+  - `18:36:30.241 MicroMsg.NetSceneSnsComment ... from:wxid_6eg7mpu3hmja22 to:wair56 type:2`
+  - `18:36:30.670 MicroMsg.NetSceneSnsComment netId : 0 errType :4 errCode: -2 errMsg :null`
+  - `18:36:30.673 MicroMsg.SnsAsyncQueueMgr failedComment snsId:-3374282455202852185, type:2, failOpTime:1797935790`
+- 18:40:06 再次用 `comment_id=33` 回复，同样 `type:213 errType:4 errCode:-2`，`failedComment`；`snsAsyncQueue.data` 由 21B 增至 42B，证明两次请求均已发送但被服务端拒绝。
+- 结论：`SNS_REPLY_COMMENT` 的 Binder/事务链路可达、请求可发出，但真实回复尚未成功。失败原因未确认（可能是不能回复自己的评论，或 reply-to 字段语义还需调整）；不能宣称回复功能已验收。
+
+## 评论发送与评论删除（成功）
+- 18:37:32 一次误触发的 `SNS_COMMENT`（文本“回复删除测试1222B”）在 18:37:33.338 收到服务端成功回执：`NetSceneSnsComment netId : 0 errType :0 errCode: 0`；随后 `snsComment:15072461618506699431 0 4`。落库后 attrBuf 576 字节，新增第 4 条评论 cid=97（time=1797935853）。
+- 18:52:35 通过 Agent `ACTION_SNS_DELETE_COMMENT`、`comment_id=97` 触发删除。Agent/Probe 日志 `sns_delete_comment state=submitted ... submitted=true`。
+- 解码 xlog：
+  - `18:52:35.906 MicroMsg.NetSceneSnsObjectOp snsId : -3374282455202852185  op : 4`
+  - `18:52:35.907 ... getSnsObjectOp 4 ... model.r2 ...`
+  - `18:52:36.254 onGYNetEnd ... type:218 errType:0 errCode:0`
+  - `18:52:36.256 MicroMsg.NetSceneSnsObjectOp netId : 0 errType :0 errCode: 0`
+- 删除后查询 SnsInfo row15：attrBuf 缩回 471 字节，CommentList 只剩 cid=1/33/65，cid=97 消失。`snsAsyncQueue.data` 在回复失败后为 42B，删除操作未清掉旧回复失败队列。
+- xlog 另有微信对空 `SnsComment` 表执行 `delete from SnsComment ... and type in` 报 `incomplete input` 的内部错误（type 列表为空），但 `SnsInfo.attrBuf` 已正确移除目标评论，评论删除的用户数据结果正确。
+
+## 证据来源
+- xlog 源：`MM_20261222.xlog`，删除后导出 sha256 `c563e4b713e8a208183069f54820c7b49937c4ee0cb7814bba3cd506d20a98d8`；解码为 `tmp/wx2_after_comment_delete.decoded.log`。
+- 回复尝试 xlog 解码文件：`tmp/wx2_after_reply_2021fec967312ba855608f43b35f3d6f.decoded.log`；源 xlog `tmp/wx2_after_reply.xlog`，sha256 `da3558d4...`。
+- 解码日志和原始 xlog 保留在本地 `tmp/`，未入库。
+

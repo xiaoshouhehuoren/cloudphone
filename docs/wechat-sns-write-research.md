@@ -3,7 +3,7 @@
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
 本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
-> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.32-rt-m24`（versionCode `2000061`）/ Probe `1.11.53-rt-m46-probe`（versionCode `2000080`）。相较下方 m22/m33 发布验收，m24/m46 新增并已验证取消点赞（unlike，事务 +35、动作 `SNS_UNLIKE`）；m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
+> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.34-rt-m26`（versionCode `2000063`）/ Probe `1.11.55-rt-m48-probe`（versionCode `2000082`）。相较下方 m24/m46 取消点赞验收，m25/m47 增加评论回复/删除通道；m26/m48 增加评论结果日志并完成评论删除真机验收；指定评论回复被服务端 `errCode=-2` 拒绝，仍未成功。m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
 
 ## 当前已完成
 
@@ -92,7 +92,7 @@
 ## 评论 WIP（2026-12-21）
 
 - Agent 新增独立动作 `com.salespartner.workphone.agent.action.SNS_COMMENT`，extras 为 `--el sns_id <long>`、`--es sns_text <text>`；`CapabilityRuntime.commentSnsPost(long, String)` 走 Probe 回调事务 `+31`：`interface token + protocol=3 + long snsId + String text`。`WorkPhoneAgentService` 用既有 `snsWriteThread` 串行化点赞与评论，日志只记录 `text_length`，不打印正文。
-- Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、回复指定评论、广告类型 8/0x10 未实现；帖子删除已另行实现并验证（见下）。
+- Probe `WechatSnsWriter.commentJson` 在微信主线程调用 `p4.gk()->f2.l2(snsId)` 取 `SnsInfo`，反射 `fk4.a` 无参构造并设置 public `d=正文`、`e=0`（文本），再调 `h6.n(info, 2, fk4.a, null, true, 0, 0)`；`queued = 非空 jj6`。只证明微信接受入队，不证明服务端发布；图片/表情评论、广告类型 8/0x10 未实现；评论删除和回复指定评论已分别接入 `SNS_DELETE_COMMENT`/`SNS_REPLY_COMMENT`（见文末 m26/m48 验收：删除成功、回复被服务端拒绝）；帖子删除已另行实现并验证（见下）。
 - 构建/签名/安装证据见 `docs/evidence/sns-comment-wip-m16-m20-2026-12-21.txt`；签名证书 `07ead975...`。该版本为 WIP，不应被当作生产验收。
 - 离线契约回归 `android/common/tests/agent_probe_contract_test.py` 已覆盖 +30/+31、`ACTION_SNS_LIKE`/`ACTION_SNS_COMMENT`、`likeSnsPost`/`commentSnsPost` 签名、Probe 分支、`fk4.a` 调用、`text_length` 审计字段及“不记录评论正文”约束（提交 `a82bed2`）。
 
@@ -159,3 +159,13 @@
 - wx2 真机：目标为 Rosetta（`wair56`）rowid=15、`snsId=-3374282455202852185`。触发前 `likeFlag=1`、attrBuf 342 字节、`liked_total=1`；15:16:26 触发后 xlog `NetSceneSnsObjectOp snsId:... op:5`、scene 218 `errType:0 errCode:0`。
 - 落库与快照：服务端回执即时成功；本地数据库与 UI 刷新异步（15:32 仍读到旧值，15:39 重进 Rosetta 朋友圈后更新）。最终 DB 为 `likeFlag=0`、attrBuf 262 字节、`liked_total=0`、`snsAsyncQueue.data` 0 字节；15:44:29 只读快照 `state=ok ... total_posts=50 authors=16 text_posts=37 liked_posts=0`；详情页底部为空心“♡ 赞”。
 - 证据：`docs/evidence/sns-unlike-network-success-m24-m46-2026-12-22.txt`、`docs/evidence/wx2-sns-unlike-result-2026-12-22.png`；xlog `tmp/wx2_after_unlike.decoded.log`（源 xlog sha256 `ec0862bfacbc4608c54c2507b5ce4640bd8e3db858d76c9d46c7b1380d7ef792`）保留在本地 tmp，不入 Git。
+
+## 评论回复与评论删除（2026-12-22，Agent m26 / Probe m48）
+
+- 实现：Agent 新增 `ACTION_SNS_REPLY_COMMENT`（extras `sns_id`/`comment_id`/`sns_text`）、`ACTION_SNS_DELETE_COMMENT`（extras `sns_id`/`comment_id`）、`CapabilityRuntime.replySnsComment(long,long,String)`/`deleteSnsComment(long,long)`；Probe 新增事务 `+36`（删除评论）与 `+37`（回复指定评论），`WechatSnsWriter.replyCommentJson` 走 `h6.n` 的 reply-to 字段，`deleteCommentJson` 对普通帖使用 `r2(snsId,4)`、广告帖使用 op6。`SnsInfo.attrBuf` 的 CommentList 是评论 ID 的权威来源，`h6.n` 返回的 jj6 不带真实评论 ID。
+- 构建与提交：Agent `1.15.34-rt-m26`（2000063）、Probe `1.11.55-rt-m48-probe`（2000082），离线契约测试与 `bash -n` 通过，仅安装 wx2；Agent 代码提交 `7c89e0e feat-sns-comment-reply-delete`。
+- 评论删除真机成功：对 wx2 目标帖子 rowid=15 的测试评论 cid=97 触发 `SNS_DELETE_COMMENT`。xlog 18:52:35.906 显示 `NetSceneSnsObjectOp op:4`，18:52:36.254 scene 218 返回 `errType:0 errCode:0`；随后 SnsInfo attrBuf 由 576 字节缩回 471 字节，CommentList 中 cid=97 消失（cid=1/33/65 保留）。
+- 指定评论回复未成功：18:36:30 和 18:40:06 两次以 `comment_id=33` 触发 `SNS_REPLY_COMMENT`，请求均由 `wxid_6eg7mpu3hmja22` 发往 `wair56`，但 xlog `NetSceneSnsComment` scene 213 均返回 `errType:4 errCode:-2 errMsg:null`，并记录 `failedComment`；`snsAsyncQueue.data` 21B→42B。回复请求已发出但被服务端拒绝，原因未确认（可能不允许回复自己的评论，或 reply-to 字段还需调整）；目前不能宣称回复功能已验收。
+- 误触发的普通评论验证了评论发送成功路径：18:37:33 scene 213 `errType:0 errCode:0`，attrBuf 新增 cid=97（576 字节）；该条随后按上面步骤删除。`SnsComment` 独立表为空，删除回执后微信对空表执行 `DELETE ... type in` 出现内部 `incomplete input` 警告，但 `SnsInfo.attrBuf` 已正确更新。
+- 全库扫描显示当前 wx2 只有作者自己的评论，没有他人评论可供测试真实回复。下一步需 Rosetta 或其他联系人先在 wx2 的帖子下评论，再用该评论 ID 复测 reply-to；发布图片/视频仍未实现。
+- 证据：`docs/evidence/sns-comment-delete-reply-m26-m48-2026-12-22.txt`；xlog 与解码文件保留在本地 `tmp/`，不入 Git。
