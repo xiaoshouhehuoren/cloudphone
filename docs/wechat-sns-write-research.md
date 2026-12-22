@@ -3,7 +3,7 @@
 目标：在 Agent↔Probe 独立 SNS 通道上继续实现浏览、点赞、评论、发布、删除。
 本文件记录静态反编译结论与真机验收状态；只有明确标注已验证的条目才表示已通过真实网络/落库确认。
 
-> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.35-rt-m27`（versionCode `2000064`）/ Probe `1.11.56-rt-m49-probe`（versionCode `2000083`）。相较 m24/m46 取消点赞验收，m25/m47 增加评论回复/删除通道；m26/m48 增加评论结果日志并完成评论删除真机验收；m27/m49 新增公开可见单图朋友圈发布通道并完成真机验收。指定评论回复被服务端 `errCode=-2` 拒绝，仍未成功；视频发布尚未实现。m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
+> 当前 wx2 运行版本（2026-12-22）：Agent `1.15.36-rt-m28`（versionCode `2000065`）/ Probe `1.11.57-rt-m50-probe`（versionCode `2000084`）。相较 m24/m46 取消点赞验收，m25/m47 增加评论回复/删除通道；m26/m48 增加评论结果日志并完成评论删除真机验收；m27/m49 新增公开可见单图朋友圈发布通道并完成真机验收；m28/m50 新增公开可见视频朋友圈发布通道并完成真机验收。指定评论回复被服务端 `errCode=-2` 拒绝，仍未成功。m23/m43 的 OpenIM 群成员兼容与昵称解析见聊天记录文档。
 
 ## 当前已完成
 
@@ -13,7 +13,7 @@
 - 只读提交：app `8a445c4`；cloudphone 文档 `4adad0b`。
 - 点赞 WIP 提交：app `47f8509`；`wx2` 旧 m15/m19 在断网期间曾触发 `sns_like state=submitted queued=true`，`snsAsyncQueue.data` 有 3 条旧待发且 `likeFlag` 仍为 0。**仅凭 `queued=true` 不能证明服务端成功**。2026-12-21 用户恢复网络后，对同一目标重新执行点赞，微信 xlog 回执 `errType=0 errCode=0`，`likeFlag` 由 0 变为 1；详见下方“点赞真实网络回执”。
 - 评论 WIP（2026-12-21）：Agent m16 `2000052 / 1.15.24-rt-m16`、Probe m20 `2000053 / 1.11.27-rt-m20-probe` 已构建并安装 wx2，wx1 未动；空文本无效请求自检返回 `sns_write_stage=rejected reason=invalid_sns_comment_request`；用不存在的 `sns_id=9223372036854775807` 走真实文本 Binder 探针返回 `sns_comment state=post_not_found`，证明 +31 事务与 `f2.l2` 查找可达且未调用 `h6.n`。两次自检后 `snsAsyncQueue.data` 未改变。随后用户 m32305 明确选择测试文案“测试一下”，已于 11:50:05 通过 wx2 真实提交一次评论并收到微信网络成功回执；详见下方“评论真实网络回执”。
-- 发布产品能力仍未实现；wx2 已恢复网络并完成一次真实点赞与一次真实评论回执验证。2026-12-21 13:09 又在用户明确授权下，通过 wx2 微信 UI 手工完成一次纯文字私密发布真机验证（“测试发布”，仅自己可见）；该验证不经过 Agent/Probe 发布实现，证据见 `docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。
+- 2026-12-21 13:09 用户明确授权下，通过 wx2 微信 UI 手工完成一次纯文字私密发布真机验证（“测试发布”，仅自己可见）；该验证不经过 Agent/Probe 发布实现，证据见 `docs/evidence/sns-publish-ui-verification-2026-12-21.txt`。后续已实现并验收纯文字公开/私密、公开单图与公开单视频 Agent/Probe 发布（见文末）。
 - 点赞回执只读字段（2026-12-21）：Probe m21 的 `WechatSnsSnapshotReader` 在只读查询中同时读取 `SnsInfo.likeFlag`，每条帖子 JSON 输出 `like_flag`、聚合输出 `liked_post_count`；Agent m17 的 `SnsCapabilitySnapshot` 解析并在日志摘要输出 `liked_posts`，仍不把正文/作者写入聚合日志。wx2 安装 Agent m17 / Probe m21 后自检 `liked_posts=0`，默认 read 和 offset 0/10/50 分页均 `state=ok` 且 `liked_posts=0`。该阶段只证明字段链路可用；后续真实点赞后同一快照读到 `liked_posts=1`，与数据库 `likeFlag=1` 和微信网络回执一致。证据见 `docs/evidence/sns-like-readback-m17-m21-2026-12-21.txt` 与 `docs/evidence/sns-like-network-success-m17-m21-2026-12-21.txt`。
 - 取消点赞已完成真机验收（2026-12-22，Agent m24 / Probe m46）：新增 `ACTION_SNS_UNLIKE`、事务 `+35` 与 `WechatSnsWriter.unlikeJson`；wx2 对 Rosetta 帖子 `snsId=-3374282455202852185` 执行，xlog `NetSceneSnsObjectOp op:5`、scene 218 `errType:0 errCode:0`，随后 `likeFlag` 1→0、attrBuf 342→262 字节、`liked_posts` 1→0，详情页变为空心“♡ 赞”。详见文末“取消点赞实现与真机验收”与 `docs/evidence/sns-unlike-network-success-m24-m46-2026-12-22.txt`。
 - 删除已完成真机验收（2026-12-21）：Agent m18 `1.15.26-rt-m18` (2000055) / Probe m22 `1.11.29-rt-m22-probe` (2000056) 新增 `ACTION_SNS_DELETE` 与独立事务 `+32`；`WechatSnsWriter.deleteJson` 先 `m4.c(snsId)` 登记待删队列，再构造 `r2(snsId, 1)` 提交 `mmsnsobjectop`。wx2 对一条临时私密帖（`deletetestd`，`snsId=-3365382389022125401`）执行一次，xlog `errType=0 errCode=0`、`SnsInfoStorage delete`，数据库该行删除、全文 `deletetest` 0 行；wx1 未动。证据见 `docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt` 与 before/after 截图。
@@ -58,7 +58,7 @@
 - 旧结论已证伪：`ui/listener/f.smali` 的 `r2 op=4/op=6` 是普通评论/取消操作链路，保留既有 8.0.79 实现时不能当作普通点赞的 op 使用。`r2` 仍为 `NetSceneSnsObjectOp`（`/cgi-bin/micromsg-bin/mmsnsobjectop`）。
 - 8.0.79 普通点赞实际入口：`ui` 点赞监听经 `model.h6.m(SnsInfo, 1, null, 0)` 到 `h6.n(info,1,fk4a,null,returnResult,0,0)`；`m4.b` 识别 `type=1` 后把请求加入本机 `cj4/j.d` 异步队列并写 `snsAsyncQueue.data`，`h6.n` 直接提交 `model.o2=NetSceneSnsComment`（`/cgi-bin/micromsg-bin/mmsnscomment`）或广告分支 `j2`。`h6.m` 的末位 false 会让 `h6.n` 无条件返回 null，不能据此判失败；当前 Probe 改调 `h6.n(..., returnResult=true, 0, 0)`，用非空 `jj6` 判“已入队”。
 - 当前 Probe `WechatSnsWriter.likeJson` 反射调用 `p4.gk()`→`f2.l2(snsId)`→`h6.n(info,1,null,null,true,0,0)`；Agent 增 `ACTION_SNS_LIKE` / `CapabilityRuntime.likeSnsPost` / 回调事务 `+30`。wx2 实机只读对照目标 `wair56` / `sns_id=-3374282455202852185`，点赞前 `likeFlag=0`。
-- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；纯文字仅自己可见/公开可见发布已通过 Agent m22 / Probe m32/m33 实测；公开单图发布已通过 Agent m27 / Probe m49 实测（见下）；视频发布仍未实现。
+- 下一步：真实点赞已在用户恢复网络后验证成功（见下）；`snsAsyncQueue.data` 的 3 条断网期间旧失败记录已备份并清理。评论已按用户指定文案“测试一下”完成真实网络回执验证；删除已另行实现并验收（见下）；纯文字仅自己可见/公开可见发布已通过 Agent m22 / Probe m32/m33 实测；公开单图发布已通过 Agent m27 / Probe m49 实测（见下）；公开单视频发布已通过 Agent m28 / Probe m50 实测（见文末）。
 
 ## 风险与下一步
 
@@ -112,7 +112,7 @@
 - wx2 验证：Agent `1.15.26-rt-m18` (2000055) / Probe `1.11.29-rt-m22-probe` (2000056)；先在 wx2 微信 UI 手工发表一条仅自己可见的临时文字帖 `deletetestd`（snsId=-3365382389022125401，rowid=32，createTime=1797838410），15:35:03 通过 `ACTION_SNS_DELETE` 删除一次。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp snsId:... op:1`、`onGYNetEnd type:218 errType:0 errCode:0`、`SnsInfoStorage delete snsId:...`；`SnsInfo` 总数 33→32、目标行不存在、全文 `deletetest` 0 行；wx1 未改动。
 - 离线契约回归已覆盖 `+32`、`ACTION_SNS_DELETE`、`deleteSnsPost`/`deleteJson` 及 `m4.c`/`r2(snsId,1)` 调用（`agent_probe_contract_test.py` PASS）。证据：`docs/evidence/sns-delete-network-success-m18-m22-2026-12-21.txt`、`docs/evidence/sns-delete-before-private-post-2026-12-21.png`、`docs/evidence/sns-delete-after-2026-12-21.png`。
 - 当前版本回归（2026-12-22，Agent m24 / Probe m46）：通过 `ACTION_SNS_PUBLISH` 准备公开临时文字帖 `G98-DELREG-20261222-1625`（snsId=-3364629945822080345，rowid=56，SnsInfo 共 51 条），随后执行 `ACTION_SNS_DELETE`。Agent/Probe 日志 `state=submitted queued=true submitted=true`；xlog `NetSceneSnsObjectOp op:1 errType:0 errCode:0`、`SnsInfoStorage delete snsId:-3364629945822080345`；SnsInfo 51→50、目标行与 rowid 56 均不存在、待删队列 0 字节、快照 `total_posts=50`。本轮无代码改动；证据 `docs/evidence/sns-delete-regression-m24-m46-2026-12-22.txt`。
-- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（验收版本 Agent m22 / Probe m32/m33）；公开单图发布已由 Agent m27 / Probe m49 实现并真机验收（见文末）；点赞、评论、删除和只读浏览亦已完成真机验收。视频发布仍待实现；早期手工 UI 验证见文末。
+- 已完成：纯文字仅自己可见/公开可见发布已实现并真机验证（验收版本 Agent m22 / Probe m32/m33）；公开单图发布已由 Agent m27 / Probe m49 实现并真机验收；公开单视频发布已由 Agent m28 / Probe m50 实现并真机验收（均见文末）；点赞、评论、删除和只读浏览亦已完成真机验收。早期手工 UI 验证见文末。
 
 ## 发布 UI 手工验证（2026-12-21）
 
@@ -183,5 +183,15 @@
 - 评论删除真机成功：对 wx2 目标帖子 rowid=15 的测试评论 cid=97 触发 `SNS_DELETE_COMMENT`。xlog 18:52:35.906 显示 `NetSceneSnsObjectOp op:4`，18:52:36.254 scene 218 返回 `errType:0 errCode:0`；随后 SnsInfo attrBuf 由 576 字节缩回 471 字节，CommentList 中 cid=97 消失（cid=1/33/65 保留）。
 - 指定评论回复未成功：18:36:30 和 18:40:06 两次以 `comment_id=33` 触发 `SNS_REPLY_COMMENT`，请求均由 `wxid_6eg7mpu3hmja22` 发往 `wair56`，但 xlog `NetSceneSnsComment` scene 213 均返回 `errType:4 errCode:-2 errMsg:null`，并记录 `failedComment`；`snsAsyncQueue.data` 21B→42B。回复请求已发出但被服务端拒绝，原因未确认（可能不允许回复自己的评论，或 reply-to 字段还需调整）；目前不能宣称回复功能已验收。
 - 误触发的普通评论验证了评论发送成功路径：18:37:33 scene 213 `errType:0 errCode:0`，attrBuf 新增 cid=97（576 字节）；该条随后按上面步骤删除。`SnsComment` 独立表为空，删除回执后微信对空表执行 `DELETE ... type in` 出现内部 `incomplete input` 警告，但 `SnsInfo.attrBuf` 已正确更新。
-- 全库扫描显示当前 wx2 只有作者自己的评论，没有他人评论可供测试真实回复。下一步需 Rosetta 或其他联系人先在 wx2 的帖子下评论，再用该评论 ID 复测 reply-to；发布图片/视频仍未实现。
+- 全库扫描显示当前 wx2 只有作者自己的评论，没有他人评论可供测试真实回复。下一步需 Rosetta 或其他联系人先在 wx2 的帖子下评论，再用该评论 ID 复测 reply-to；发布图片/视频已在后续实现并验收（见文末）。
 - 证据：`docs/evidence/sns-comment-delete-reply-m26-m48-2026-12-22.txt`；xlog 与解码文件保留在本地 `tmp/`，不入 Git。
+
+## 公开视频朋友圈 Agent/Probe 实现与真机验收（2026-12-22 21:01，Agent m28 / Probe m50）
+
+- 实现：Agent 新增 `com.salespartner.workphone.agent.action.SNS_PUBLISH_VIDEO`（extras `sns_video_path`、`sns_video_thumb_path`、`sns_text`）与 `CapabilityRuntime.publishSnsVideo(String,String,String)`；Probe 新增事务 `+39`（interface token + protocol=3 + videoPath + thumbPath + text）及 `WechatSnsPublisher.publishVideoJson(Context,String,String,String)`，复用 `SnsUploadUI` Flow。视频模式设置 `Ksnsupload_type=14`、`KSightPath`、`KSightThumbPath`、`sight_md5`、`Kdescription`、`KFilterId=-1`、`KSnsPostManu=true`；视频路径只允许 `/storage/emulated/0/Movies/` 或 `/sdcard/Movies/` 下的可读文件，缩略图只允许 `/storage/emulated/0/Pictures/` 或 `/sdcard/Pictures/` 下的可读文件；MD5 由 Probe 计算。媒体上传与发布仍由微信自身完成。
+- 构建/安装：Agent `1.15.36-rt-m28`（versionCode `2000065`，signed sha256 `8619115064a277c7a4ae7e7ec48ab22a6c3d45cbde09ea9bbe84b31aedc2fab6`）、Probe `1.11.57-rt-m50-probe`（versionCode `2000084`，signed sha256 `363bdb37465625924cac801a95814aea18b1d08c195c081ecccab55f6aca2fc4`），WorkPhone 签名证书 `07ead975...`；契约测试与 `bash -n` PASS；仅安装 wx2，重启后恢复 Wi-Fi，wx1 未动。
+- 触发：`SNS_PUBLISH_VIDEO`，视频 `/storage/emulated/0/Movies/WeiXin/wp_sns_video_test_20261222.mp4`（214418B，MD5 `37c111866b353248fd3f1fd8b42b940a`），缩略图 `/storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg`，文案 `G98 video publish m28 2026-12-22 21:02`。Probe `sns_publish stage=prepared ... visibility=public visibility_scope=public media=video`、`sns_publish_video state=ui_submitted video_count=1 text_length=38 visibility=public`；Agent `sns_write_publish_video stage=result video_count=1 ... state=ui_submitted queued=true`。
+- xlog（源 `tmp/wx2_after_agent_video_m28.xlog`，81,830,653B，sha256 `04a262994f92e4e382d21b6174bf9762183ec2aae60efe62e936158d24142171`；解码 key `ddec38a7d5fe031addd8f00dc36b52d4`；解码文件 9,428,192B，sha256 `cbab63a2cdf14d2f3dc714b47821be03e81f30c938e5abcb4e1ed7e1bdcf4bfd`）确认：21:01:48.611 `SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC`；21:01:48.626 `post add mediaInfo ... videoPlayLength: 3 ... MediaType: 1`、`post mediaCount: 1`；21:01:49.416 scene 209 `errType:0 errCode:0`；`post netId : 0 errType :0 errCode: 0 errMsg :null`；21:01:49.442 `onGYNetEnd snsObj Id=-3364492381785812318`；21:01:49.449 `update local snsInfo localId:62`；21:01:49.463 `post done copy file .../sight_15082251692618945181`、`needUploadData:1`；21:01:49.473 `SnsPostSceneEnd errType:0 errCode:0`。
+- 落库：WAL-inclusive `SnsMicroMsg.db` 触发前 count=56，触发后 count=57；新 rowid=62：`snsId=-3364492381785812318, createTime=1797944505, localFlag=2, likeFlag=0, type=15, sourceType=70, attrBuf_len=123, localPrivate=0, pravited=0, postBuf_len=112`。视频帖正文/媒体元数据不在 `SnsInfo.content`，SQL `content LIKE` 未命中属正常。
+- 截图：`docs/evidence/wx2-sns-publish-video-public-2026-12-22.png`（sha256 `6db6884928230b9a7c2f5178103e0930eb085e9f977a23c14efac28277d4abc5`）显示 wx2 的“moist 朱飞”发布 G98 视频测试帖（文案与色条视频缩略图）。截图上仍有此前两次指定评论回复失败残留的“评论未发送”toast 和旧“内容未发表”toast；本次发布成功以 xlog 回执、row62 与帖子可见为准，不依据残留 toast。
+- 证据：`docs/evidence/sns-publish-video-agent-m28-m50-2026-12-22.txt`；代码提交 app `b24a4d0 feat-sns-video-publish-m28-m50`。限制：仅公开单视频已验证；私密视频、多视频、图片+视频混合未实现/未验收。指定评论回复仍被服务端 `errCode=-2` 拒绝。

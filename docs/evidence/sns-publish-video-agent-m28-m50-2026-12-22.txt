@@ -1,0 +1,91 @@
+SNS 公开视频朋友圈发布真机验收（Agent m28 / Probe m50，2026-12-22 21:01，wx2）
+======================================================================
+
+范围与授权
+- 仅 wx2；wx1 未改动。
+- 用户 m29909 授权 wx2 / Rosetta 写入测试；m44191 继续做 SNS；m44310 要求图片/视频发布。
+- 验收对象：Agent 的 SNS_PUBLISH_VIDEO 独立通道发布一条公开可见的视频朋友圈；由微信自身完成媒体上传和 mmsnspost。
+
+构建
+- Agent: 1.15.36-rt-m28 / versionCode 2000065
+  unsigned sha256 e3c50add97e51e5296b7d5aad01e91246669239f97e16ac892410ab5a4f62f00
+  signed   sha256 8619115064a277c7a4ae7e7ec48ab22a6c3d45cbde09ea9bbe84b31aedc2fab6
+- Probe: 1.11.57-rt-m50-probe / versionCode 2000084
+  unsigned sha256 1567b1aa542c57c17da8ebebac8ed9def5b140878d92131f21e431309fe2a99a
+  signed   sha256 363bdb37465625924cac801a95814aea18b1d08c195c081ecccab55f6aca2fc4
+- 签名证书 SHA-256: 07ead97511f90d9424fb0ab2caa96a0edea3dc670a82670513e01e426ef22c91
+- 离线契约测试: PASS；bash -n build-common-agent.sh / build-common-probe.sh: PASS
+- 安装: wx2 only；备份 /root/backup-wx2-before-video-m28m50-20261222-2058
+- 安装后确认 Agent 1.15.36-rt-m28 (2000065)、Probe 1.11.57-rt-m50-probe (2000084)
+- 重启后恢复 Wi-Fi：wlan0 10.88.0.197/24；WeChat / Agent / Probe ready。
+
+新增通道
+- Agent: com.salespartner.workphone.agent.action.SNS_PUBLISH_VIDEO
+  extras: sns_video_path / sns_video_thumb_path / sns_text
+- CapabilityRuntime.publishSnsVideo(String videoPath, String thumbPath, String text)
+  -> Probe Binder TRANSACTION_EXECUTE_SNS_PUBLISH_VIDEO = FIRST+39
+  (interface token + protocol=3 + videoPath + thumbPath + text)
+- Probe WechatSnsPublisher.publishVideoJson(Context, String videoPath, String thumbPath, String text)
+  复用 SnsUploadUI Flow；Ksnsupload_type=14、KSightPath、KSightThumbPath、sight_md5、
+  Kdescription、KFilterId=-1、KSnsPostManu=true。视频路径只允许
+  /storage/emulated/0/Movies/ 或 /sdcard/Movies/ 下可读文件；缩略图只允许
+  /storage/emulated/0/Pictures/ 或 /sdcard/Pictures/ 下可读文件；MD5 由 Probe 对视频文件计算。
+  不伪造媒体对象，不绕过微信上传与公开可见校验。
+
+媒体与触发
+- 视频: /storage/emulated/0/Movies/WeiXin/wp_sns_video_test_20261222.mp4
+  214418 bytes；MD5 37c111866b353248fd3f1fd8b42b940a
+- 缩略图: /storage/emulated/0/Pictures/WeiXin/wp_sns_image_test_20261222.jpg
+  124961 bytes；sha256 5e544fb608963fb901f2ecf59e3f07b34ddbb585889f78c4120b882f59c0873d
+- 文案: G98 video publish m28 2026-12-22 21:02
+- am startservice -a com.salespartner.workphone.agent.action.SNS_PUBLISH_VIDEO
+    -n com.salespartner.workphone.agent/.WorkPhoneAgentService
+    --es sns_video_path <video>
+    --es sns_video_thumb_path <thumbnail>
+    --es sns_text <caption>
+- Agent log:
+  21:01:50.583 WorkPhoneSns: sns_write_publish_video stage=result video_count=1
+    text_length=38 visibility=public state=ui_submitted queued=true error_class=
+- Probe log:
+  21:01:44.970 sns_publish stage=prepared text_length=38 applied_length=38 visibility=public visibility_scope=public media=video
+  21:01:45.572 sns_publish stage=commit_probe ... before_commit=true before_commit_error= click_age_ms=...
+  21:01:50.582 sns_publish_video state=ui_submitted video_count=1 text_length=38 visibility=public error_class=
+
+微信 xlog 网络回执（解码）
+- 源 xlog: tmp/wx2_after_agent_video_m28.xlog，81,830,653 bytes
+  sha256 04a262994f92e4e382d21b6174bf9762183ec2aae60efe62e936158d24142171
+- 解码 key: ddec38a7d5fe031addd8f00dc36b52d4（本轮 keyhunt 候选；另一候选解出内容过短，未采用）
+- 解码文件: tmp/wx2_after_agent_video_m28_ddec38a7d5fe031addd8f00dc36b52d4.decoded.log
+  9,428,192 bytes
+  sha256 cbab63a2cdf14d2f3dc714b47821be03e81f30c938e5abcb4e1ed7e1bdcf4bfd
+- 关键行（微信本地时间 +8）：
+  21:01:48.611 NetSceneSnsPost, contentLength:2534, skbLength:2534
+  21:01:48.611 SnsVisibilityData >> visibilityType: SNS_VISIBILITY_PUBLIC
+  21:01:48.626 post add mediaInfo, Source: 2, videoPlayLength: 3, MediaType: 1
+  21:01:48.626 post mediaCount: 1
+  21:01:49.416 RemoteOnGYNetEnd sceneType:209 (mmsnspost) errType:0 errCode:0
+  21:01:49.416 NetSceneSnsPost post netId : 0 errType :0 errCode: 0 errMsg :null
+  21:01:49.442 onGYNetEnd snsObj Id=-3364492381785812318
+  21:01:49.449 onGYNEnd, update local snsInfo localId:62, snsInfo.snsId:-3364492381785812318
+  21:01:49.463 post done copy file .../sns/a/f/sight_15082251692618945181
+  21:01:49.463 needUploadData:1
+  21:01:49.473 SnsPostSceneEnd errType:0 errCode:0
+- 结论：不是仅 UI 入队；视频媒体上传和 mmsnspost 均获微信网络成功回执，服务端返回 snsId 与本地落库一致。
+
+WAL-inclusive SnsMicroMsg.db（触发前/后）
+- 触发前 SnsInfo count=56；最新 row61 / 60 / 59。
+- 触发后 SnsInfo count=57；最新 row62：
+  rowid=62, snsId=-3364492381785812318, createTime=1797944505,
+  localFlag=2, likeFlag=0, type=15, sourceType=70,
+  attrBuf_len=123, localPrivate=0, pravited=0, postBuf_len=112
+- 视频帖正文/媒体元数据不存于 SnsInfo.content；SQL content LIKE 未命中属正常，以 xlog 和 row62 为准。
+
+截图证据
+- docs/evidence/wx2-sns-publish-video-public-2026-12-22.png
+  1080x2400，sha256 6db6884928230b9a7c2f5178103e0930eb085e9f977a23c14efac28277d4abc5
+- 画面显示 wx2 的 “moist 朱飞” 发布 G98 视频测试帖（文案与色条视频缩略图）。
+- 截图顶部仍有此前两次指定评论回复失败残留的 “评论未发送” toast，以及旧 “内容未发表” toast；本次视频发布的成功依据是 xlog 的 errType=0/errCode=0、row62 与帖子可见，不依据残留 toast。
+
+限制
+- 本次仅验证公开单视频；私密视频、多视频、图片+视频混合、跨账号可见性未验收。
+- 指定评论回复仍被服务端拒绝（见 sns-comment-delete-reply-m26-m48 证据）；不因本次视频验收而改变该结论。
